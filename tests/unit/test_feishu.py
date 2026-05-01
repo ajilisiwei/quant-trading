@@ -1,0 +1,301 @@
+"""signals.feishu 单元测试 (mock requests + Webhook 解析)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+import pytest
+import requests
+
+from signals import feishu
+
+pytestmark = pytest.mark.unit
+
+
+WEBHOOK = "https://open.feishu.cn/open-apis/bot/v2/hook/test-token"
+
+
+# ---------------------------------------------------------------------- #
+# Webhook 解析
+# ---------------------------------------------------------------------- #
+class TestGetWebhookUrl:
+    def test_env_var_wins(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(feishu.ENV_FEISHU_WEBHOOK, WEBHOOK)
+        assert feishu.get_webhook_url() == WEBHOOK
+
+    def test_falls_back_to_yaml(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text(
+            f"feishu:\n  webhook_url: {WEBHOOK}\n",
+            encoding="utf-8",
+        )
+        monkeypatch.delenv(feishu.ENV_FEISHU_WEBHOOK, raising=False)
+        monkeypatch.setattr(feishu, "DEFAULT_CONFIG_PATH", cfg)
+        assert feishu.get_webhook_url() == WEBHOOK
+
+    def test_resolves_env_placeholder_in_yaml(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text(
+            'feishu:\n  webhook_url: "${MY_HOOK}"\n',
+            encoding="utf-8",
+        )
+        monkeypatch.delenv(feishu.ENV_FEISHU_WEBHOOK, raising=False)
+        monkeypatch.setenv("MY_HOOK", WEBHOOK)
+        monkeypatch.setattr(feishu, "DEFAULT_CONFIG_PATH", cfg)
+        assert feishu.get_webhook_url() == WEBHOOK
+
+    def test_missing_returns_empty(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(feishu.ENV_FEISHU_WEBHOOK, raising=False)
+        monkeypatch.setattr(feishu, "DEFAULT_CONFIG_PATH", tmp_path / "missing.yaml")
+        assert feishu.get_webhook_url() == ""
+
+    def test_empty_string_in_yaml_is_treated_as_missing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text('feishu:\n  webhook_url: ""\n', encoding="utf-8")
+        monkeypatch.delenv(feishu.ENV_FEISHU_WEBHOOK, raising=False)
+        monkeypatch.setattr(feishu, "DEFAULT_CONFIG_PATH", cfg)
+        assert feishu.get_webhook_url() == ""
+
+
+# ---------------------------------------------------------------------- #
+# _post_card：HTTP 行为
+# ---------------------------------------------------------------------- #
+def _ok_response() -> MagicMock:
+    resp = MagicMock(spec=requests.Response)
+    resp.status_code = 200
+    resp.json.return_value = {"code": 0, "msg": "success"}
+    resp.text = '{"code":0}'
+    return resp
+
+
+def _err_response(code: int = 19021, status: int = 200) -> MagicMock:
+    resp = MagicMock(spec=requests.Response)
+    resp.status_code = status
+    resp.json.return_value = {"code": code, "msg": "bad"}
+    resp.text = f'{{"code":{code}}}'
+    return resp
+
+
+class TestPostCard:
+    def test_no_webhook_returns_false(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(feishu.ENV_FEISHU_WEBHOOK, raising=False)
+        monkeypatch.setattr(
+            feishu, "DEFAULT_CONFIG_PATH", Path("/nonexistent.yaml")
+        )
+        assert feishu._post_card({"any": "payload"}) is False
+
+    def test_success(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(feishu.ENV_FEISHU_WEBHOOK, WEBHOOK)
+        with patch.object(
+            feishu.requests, "post", return_value=_ok_response()
+        ) as mocked:
+            ok = feishu._post_card({"k": "v"})
+        assert ok is True
+        mocked.assert_called_once()
+        args, kwargs = mocked.call_args
+        assert args[0] == WEBHOOK
+        assert kwargs["json"] == {"k": "v"}
+        assert kwargs["timeout"] == feishu.HTTP_TIMEOUT
+
+    def test_request_exception_returns_false(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(feishu.ENV_FEISHU_WEBHOOK, WEBHOOK)
+        with patch.object(
+            feishu.requests,
+            "post",
+            side_effect=requests.ConnectionError("dns fail"),
+        ):
+            assert feishu._post_card({"x": 1}) is False
+
+    def test_non_200_returns_false(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(feishu.ENV_FEISHU_WEBHOOK, WEBHOOK)
+        with patch.object(
+            feishu.requests, "post", return_value=_err_response(status=500)
+        ):
+            assert feishu._post_card({"x": 1}) is False
+
+    def test_business_error_returns_false(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(feishu.ENV_FEISHU_WEBHOOK, WEBHOOK)
+        with patch.object(
+            feishu.requests, "post", return_value=_err_response(code=19021)
+        ):
+            assert feishu._post_card({"x": 1}) is False
+
+    def test_non_json_response_returns_false(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(feishu.ENV_FEISHU_WEBHOOK, WEBHOOK)
+        resp = MagicMock(spec=requests.Response)
+        resp.status_code = 200
+        resp.json.side_effect = ValueError("not json")
+        resp.text = "<html>error</html>"
+        with patch.object(feishu.requests, "post", return_value=resp):
+            assert feishu._post_card({"x": 1}) is False
+
+
+# ---------------------------------------------------------------------- #
+# 高层 API：卡片结构
+# ---------------------------------------------------------------------- #
+def _capture_payload(monkeypatch: pytest.MonkeyPatch) -> dict:
+    """让 _post_card 在不发起请求的前提下捕获 payload."""
+    monkeypatch.setenv(feishu.ENV_FEISHU_WEBHOOK, WEBHOOK)
+    captured: dict = {}
+
+    def fake_post(url, json, timeout):  # noqa: ARG001 — 接口签名兼容 requests.post
+        captured["url"] = url
+        captured["payload"] = json
+        return _ok_response()
+
+    monkeypatch.setattr(feishu.requests, "post", fake_post)
+    return captured
+
+
+class TestSendFeishuSignal:
+    @pytest.mark.parametrize(
+        "sig, color",
+        [("BUY", "green"), ("SELL", "red"), ("HOLD", "grey"), ("buy", "green")],
+    )
+    def test_signal_color_matches_type(
+        self, sig: str, color: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured = _capture_payload(monkeypatch)
+        ok = feishu.send_feishu_signal(
+            signal_type=sig,
+            stock_code="600519",
+            stock_name="贵州茅台",
+            price=1700.0,
+            reason="测试",
+            strategy="SmaCross",
+        )
+        assert ok is True
+        card = captured["payload"]["card"]
+        assert card["header"]["template"] == color
+        assert "贵州茅台" in card["header"]["title"]["content"]
+        body = card["elements"][0]["text"]["content"]
+        assert "600519" in body
+        assert "1700.00" in body
+
+    def test_unknown_signal_falls_back_to_grey(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured = _capture_payload(monkeypatch)
+        feishu.send_feishu_signal("UNKNOWN", "000001", "平安银行", 11.4, "x")
+        assert captured["payload"]["card"]["header"]["template"] == "grey"
+
+
+class TestSendDailySummary:
+    def test_summary_with_positive_pnl_uses_green(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured = _capture_payload(monkeypatch)
+        feishu.send_daily_summary(
+            "2026-05-01",
+            stats={
+                "net_value": 102_000.0,
+                "daily_pnl": 1500.0,
+                "daily_pnl_pct": 1.5,
+                "positions": 2,
+                "positions_detail": [
+                    {"code": "600519", "name": "贵州茅台", "qty": 100, "cost": 1650.0}
+                ],
+            },
+            signals_today=[
+                {"type": "BUY", "code": "600519", "name": "贵州茅台", "price": 1700.0}
+            ],
+        )
+        card = captured["payload"]["card"]
+        assert card["header"]["template"] == "green"
+        body = card["elements"][0]["text"]["content"]
+        assert "102000.00" in body
+        assert "贵州茅台(600519)" in body
+
+    def test_summary_with_negative_pnl_uses_red(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured = _capture_payload(monkeypatch)
+        feishu.send_daily_summary(
+            "2026-05-01",
+            stats={
+                "daily_pnl": -300.0,
+                "daily_pnl_pct": -0.3,
+                "positions": 0,
+            },
+        )
+        assert captured["payload"]["card"]["header"]["template"] == "red"
+
+    def test_summary_no_pnl_uses_blue(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured = _capture_payload(monkeypatch)
+        feishu.send_daily_summary("2026-05-01", stats={"positions": 0})
+        assert captured["payload"]["card"]["header"]["template"] == "blue"
+
+
+class TestSendBacktestReport:
+    def test_positive_return(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        captured = _capture_payload(monkeypatch)
+        ok = feishu.send_backtest_report(
+            report_data={
+                "total_return_pct": 12.34,
+                "annual_return_pct": 8.0,
+                "max_drawdown_pct": 5.0,
+                "sharpe_ratio": 1.4,
+                "win_rate": 55.0,
+                "total_trades": 10,
+            },
+            trades=[
+                {"date": "2025-03-01", "side": "BUY", "price": 100.0, "size": 100},
+                {"date": "2025-04-01", "side": "SELL", "price": 112.0, "size": 100},
+            ],
+            strategy_name="SmaCross",
+            stock_code="600519",
+        )
+        assert ok is True
+        card = captured["payload"]["card"]
+        assert card["header"]["template"] == "green"
+        body = card["elements"][0]["text"]["content"]
+        assert "SmaCross" in body
+        assert "12.34" in body
+
+    def test_negative_return_uses_red(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured = _capture_payload(monkeypatch)
+        feishu.send_backtest_report(
+            report_data={"total_return_pct": -5.5, "total_trades": 3},
+            trades=[],
+            strategy_name="MeanReversion",
+            stock_code="000001",
+        )
+        assert captured["payload"]["card"]["header"]["template"] == "red"
+
+    def test_truncates_trade_list(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured = _capture_payload(monkeypatch)
+        many_trades = [
+            {"date": f"2025-{i:02d}-01", "side": "BUY", "price": 10.0, "size": 100}
+            for i in range(1, 13)  # 12 条
+        ]
+        feishu.send_backtest_report(
+            report_data={"total_return_pct": 0.0},
+            trades=many_trades,
+            strategy_name="X",
+            stock_code="000001",
+        )
+        body = captured["payload"]["card"]["elements"][0]["text"]["content"]
+        assert "共 12 条" in body

@@ -59,8 +59,11 @@ def _resolve_env_placeholder(raw: str) -> str:
     return _PLACEHOLDER_RE.sub(repl, raw)
 
 
-def _load_webhook_from_yaml(config_path: Path = DEFAULT_CONFIG_PATH) -> str:
+def _load_webhook_from_yaml(config_path: Path | None = None) -> str:
     """从 YAML 配置文件读取 ``feishu.webhook_url`` 字段."""
+    # 默认值在调用时解析，便于测试通过 monkeypatch 覆盖 ``DEFAULT_CONFIG_PATH``
+    if config_path is None:
+        config_path = DEFAULT_CONFIG_PATH
     if not config_path.exists():
         return ""
     try:

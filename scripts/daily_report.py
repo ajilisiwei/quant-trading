@@ -44,8 +44,11 @@ def _setup_logging() -> None:
     )
 
 
-def _load_watchlist(config_path: Path = DEFAULT_CONFIG_PATH) -> list[dict[str, str]]:
+def _load_watchlist(config_path: Path | None = None) -> list[dict[str, str]]:
     """从 ``config.yaml`` 读取 ``portfolio.watchlist``."""
+    # 默认值在调用时解析，便于测试通过 monkeypatch 覆盖 ``DEFAULT_CONFIG_PATH``
+    if config_path is None:
+        config_path = DEFAULT_CONFIG_PATH
     if not config_path.exists():
         logger.warning("配置文件不存在: %s", config_path)
         return []

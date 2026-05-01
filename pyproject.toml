@@ -31,7 +31,26 @@ dev = [
 
 [tool.setuptools]
 # 显式声明顶层包，避免与 data/ 数据目录冲突
-packages = ["config", "data"]
+packages = [
+    "config",
+    "data",
+    "strategies",
+    "backtest",
+    "signals",
+    "scripts",
+    "risk",
+    "broker",
+    "utils",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-ra -q"
+markers = [
+    "unit: fast unit tests with no external IO",
+    "integration: tests that hit local files or network",
+]
 
 [tool.black]
 line-length = 100

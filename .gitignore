@@ -35,7 +35,9 @@ logs/
 
 # API keys
 .env
+.env.local
 *.env.local
+!.env.example
 
 # Notebooks checkpoints
 .ipynb_checkpoints/
@@ -47,3 +49,11 @@ reports/*.pdf
 # Backtest artifacts
 backtest_results/
 optimization_results/
+
+# Coverage / pytest
+.coverage
+.pytest_cache/
+htmlcov/
+
+# Claude local settings
+.claude/settings.local.json

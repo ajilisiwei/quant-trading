@@ -1,7 +1,7 @@
 # A 股量化交易系统 — 项目进度
 
 > 项目路径: /Users/daiweiwei/workbench/ai/quant-trading
-> 更新时间: 2026-05-01
+> 更新时间: 2026-05-02
 
 ## 总览
 
@@ -56,7 +56,10 @@
 | 飞书 Bot 通知 | ✅ | `signals/feishu.py` | 交易信号卡片推送（BUY/SELL/HOLD） |
 | 每日收盘简报 | ✅ | `scripts/daily_report.py` | 定时任务入口，支持 cron 调度 |
 | 回测报告推送 | ✅ | `signals/feishu.py` | 回测完成后自动推送到飞书 |
-| 回测 → 飞书集成 | ❌ | — | 回测运行时自动推送结果（待实现） |
+| 回测 → 飞书集成 | ✅ | `examples/run_backtest.py` | 回测结束后自动调用 `send_backtest_report` |
+| 每日信号扫描 | ✅ | `scripts/daily_signal_scan.py` | watchlist × 所有策略扫描当日信号并推送 |
+| 测试覆盖率 ≥ 80% | ✅ | `tests/` | 139 个单测，整体 85% / 核心模块 ≥ 90% |
+| 环境变量集中管理 | ✅ | `.env.example` | 所有 `QT_*` 变量集中说明 |
 
 ## 阶段六：实时数据 + 交易 ❌
 

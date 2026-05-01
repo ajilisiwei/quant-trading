@@ -27,6 +27,7 @@ from backtest.metrics import (
     attach_analyzers,
     format_report,
 )
+from signals.feishu import get_webhook_url, send_backtest_report
 from strategies.mean_reversion import MeanReversion
 from strategies.sma_cross import SmaCross
 
@@ -88,12 +89,45 @@ def _build_cerebro(strategy_cls: type[bt.Strategy], target: StockSpec) -> bt.Cer
     return cerebro
 
 
+@dataclass(frozen=True)
+class BacktestRun:
+    """单次回测的输出."""
+
+    label: str
+    report: PerformanceReport
+    trades: list[dict]
+
+
+class _TradeRecorder(bt.Analyzer):
+    """收集每笔成交，便于推送到飞书报告中."""
+
+    def __init__(self) -> None:
+        self.trades: list[dict] = []
+
+    def notify_order(self, order: bt.Order) -> None:
+        if order.status != order.Completed:
+            return
+        side = "BUY" if order.isbuy() else "SELL"
+        dt = bt.num2date(order.executed.dt).strftime("%Y-%m-%d")
+        self.trades.append(
+            {
+                "date": dt,
+                "side": side,
+                "price": float(order.executed.price),
+                "size": int(abs(order.executed.size)),
+            }
+        )
+
+    def get_analysis(self) -> list[dict]:
+        return list(self.trades)
+
+
 def _run_one(
     strategy_cls: type[bt.Strategy],
     label: str,
     target: StockSpec,
-) -> PerformanceReport:
-    """跑一次回测并返回绩效报表."""
+) -> BacktestRun:
+    """跑一次回测并返回 (绩效报表, 成交明细)."""
     log = logging.getLogger(__name__)
     log.info("=" * 60)
     log.info(">>> 启动回测: %s | 标的=%s(%s) 区间=%s~%s",
@@ -101,6 +135,7 @@ def _run_one(
     log.info("=" * 60)
 
     cerebro = _build_cerebro(strategy_cls, target)
+    cerebro.addanalyzer(_TradeRecorder, _name="trade_recorder")
     initial_value = cerebro.broker.getvalue()
     results = cerebro.run()
     final_value = cerebro.broker.getvalue()
@@ -112,21 +147,38 @@ def _run_one(
         final_value=final_value,
         risk_free_rate=RISK_FREE_RATE,
     )
+    trades = strategy.analyzers.trade_recorder.get_analysis()
     log.info("\n" + format_report(label, report))
-    return report
+    return BacktestRun(label=label, report=report, trades=trades)
+
+
+def _push_to_feishu(run: BacktestRun, target: StockSpec) -> None:
+    """将单次回测结果推送到飞书；未配置 Webhook 时静默跳过."""
+    log = logging.getLogger(__name__)
+    if not get_webhook_url():
+        log.info("未配置飞书 Webhook (QT_FEISHU_WEBHOOK)，跳过 %s 报告推送", run.label)
+        return
+
+    ok = send_backtest_report(
+        report_data=run.report.as_dict(),
+        trades=run.trades,
+        strategy_name=run.label,
+        stock_code=f"{target.code} {target.name}",
+    )
+    log.info("飞书推送 [%s]: %s", run.label, "成功" if ok else "失败")
 
 
 # ---------------------------------------------------------------------- #
 # 主入口
 # ---------------------------------------------------------------------- #
-def main() -> None:
+def main(push_feishu: bool = True) -> None:
     _setup_logging()
     log = logging.getLogger(__name__)
 
     target = DEFAULT_TARGET
 
-    sma_report = _run_one(SmaCross, "SmaCross 双均线策略", target)
-    mr_report = _run_one(MeanReversion, "MeanReversion 布林带均值回归策略", target)
+    sma_run = _run_one(SmaCross, "SmaCross 双均线策略", target)
+    mr_run = _run_one(MeanReversion, "MeanReversion 布林带均值回归策略", target)
 
     # ---- 汇总对比 ---------------------------------------------------- #
     log.info("")
@@ -140,10 +192,11 @@ def main() -> None:
     )
     log.info(header)
     log.info("-" * 70)
-    for label, rep in [("SmaCross", sma_report), ("MeanReversion", mr_report)]:
+    for run in (sma_run, mr_run):
+        rep = run.report
         log.info(
             "%-28s%12.2f%12.2f%14.2f%10.2f%8d%10.2f",
-            label,
+            run.label,
             rep.total_return_pct,
             rep.annual_return_pct,
             rep.max_drawdown_pct,
@@ -152,6 +205,11 @@ def main() -> None:
             rep.win_rate,
         )
     log.info("=" * 70)
+
+    # ---- 飞书推送 ---------------------------------------------------- #
+    if push_feishu:
+        for run in (sma_run, mr_run):
+            _push_to_feishu(run, target)
 
 
 if __name__ == "__main__":
