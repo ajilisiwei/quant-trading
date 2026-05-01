@@ -64,6 +64,12 @@ python -m examples.demo_data
 # 回测演示（双均线 + 均值回归 各跑一遍，结束后自动推送报告到飞书）
 python -m examples.run_backtest
 
+# 网格搜索：穷举 SMA 参数组合，按夏普排序，找最优 + 暴露过拟合
+python -m examples.run_optimization
+
+# 组合回测：watchlist 多只股票同时跑同一策略，资金等权分配
+python -m examples.run_portfolio
+
 # 单条信号推送（飞书 Webhook 已配置时生效）
 python -m examples.send_signal
 

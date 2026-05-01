@@ -1,0 +1,228 @@
+"""backtest.optimizer 单元测试."""
+
+from __future__ import annotations
+
+from unittest.mock import patch
+
+import backtrader as bt
+import numpy as np
+import pandas as pd
+import pytest
+
+from backtest import optimizer as opt
+from backtest.feed import AStockData
+from backtest.metrics import PerformanceReport
+from strategies.sma_cross import SmaCross
+
+pytestmark = pytest.mark.unit
+
+
+# ---------------------------------------------------------------------- #
+# _expand_grid
+# ---------------------------------------------------------------------- #
+class TestExpandGrid:
+    def test_two_keys(self) -> None:
+        result = opt._expand_grid({"a": [1, 2], "b": [10, 20]})
+        assert {(d["a"], d["b"]) for d in result} == {(1, 10), (1, 20), (2, 10), (2, 20)}
+
+    def test_single_key(self) -> None:
+        assert opt._expand_grid({"a": [1, 2]}) == [{"a": 1}, {"a": 2}]
+
+    def test_empty_grid(self) -> None:
+        assert opt._expand_grid({}) == [{}]
+
+    def test_empty_value_list_raises(self) -> None:
+        with pytest.raises(ValueError, match="空值列表"):
+            opt._expand_grid({"a": []})
+
+
+# ---------------------------------------------------------------------- #
+# _sort_trials
+# ---------------------------------------------------------------------- #
+def _trial(metric_value: float, **report_kwargs) -> opt.TrialResult:
+    defaults = dict(
+        total_return_pct=0.0,
+        annual_return_pct=0.0,
+        max_drawdown_pct=0.0,
+        sharpe_ratio=0.0,
+        win_rate=0.0,
+        total_trades=0,
+        avg_holding_days=0.0,
+        initial_cash=100_000.0,
+        final_value=100_000.0,
+    )
+    defaults.update(report_kwargs)
+    return opt.TrialResult(
+        params={"x": metric_value},
+        report=PerformanceReport(**defaults),
+    )
+
+
+class TestSortTrials:
+    def test_sort_by_sharpe_desc(self) -> None:
+        trials = [
+            _trial(1.0, sharpe_ratio=0.5),
+            _trial(2.0, sharpe_ratio=1.5),
+            _trial(3.0, sharpe_ratio=1.0),
+        ]
+        sorted_ = opt._sort_trials(trials, "sharpe_ratio")
+        sharpes = [t.report.sharpe_ratio for t in sorted_]
+        assert sharpes == [1.5, 1.0, 0.5]
+
+    def test_sort_by_drawdown_asc(self) -> None:
+        trials = [
+            _trial(1.0, max_drawdown_pct=10.0),
+            _trial(2.0, max_drawdown_pct=2.0),
+            _trial(3.0, max_drawdown_pct=20.0),
+        ]
+        sorted_ = opt._sort_trials(trials, "max_drawdown_pct")
+        dds = [t.report.max_drawdown_pct for t in sorted_]
+        assert dds == [2.0, 10.0, 20.0]
+
+
+# ---------------------------------------------------------------------- #
+# grid_search 集成
+# ---------------------------------------------------------------------- #
+def _df_from_closes(closes: list[float]) -> pd.DataFrame:
+    n = len(closes)
+    dates = pd.date_range("2025-01-02", periods=n, freq="B")
+    arr = np.array(closes, dtype=float)
+    df = pd.DataFrame(
+        {
+            "open": arr,
+            "high": arr * 1.005,
+            "low": arr * 0.995,
+            "close": arr,
+            "volume": np.full(n, 1_000_000.0),
+        },
+        index=dates,
+    )
+    df.index.name = "date"
+    return df
+
+
+def _trending_closes() -> list[float]:
+    """先跌后涨再跌，能让 SmaCross 走完一次 BUY/SELL."""
+    return (
+        [12.0 - 0.05 * i for i in range(40)]
+        + [10.0 + 0.30 * j for j in range(30)]
+        + [19.0 - 0.30 * j for j in range(25)]
+    )
+
+
+class TestGridSearch:
+    def test_invalid_metric_raises(self) -> None:
+        with pytest.raises(ValueError, match="不支持的优化指标"):
+            opt.grid_search(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20251231",
+                param_grid={"fast": [3]},
+                metric="bogus",
+            )
+
+    def test_empty_grid_raises(self) -> None:
+        with pytest.raises(ValueError, match="不能为空|empty|空"):
+            opt.grid_search(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20251231",
+                param_grid={"fast": []},
+            )
+
+    def test_runs_all_combos_and_sorts(self) -> None:
+        df = _df_from_closes(_trending_closes())
+
+        def fake_loader(stock_code, start_date, end_date, name=None, **_):
+            return AStockData(dataname=df, name=stock_code)
+
+        with patch.object(opt, "load_backtrader_data", side_effect=fake_loader):
+            result = opt.grid_search(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20251231",
+                param_grid={"fast": [3, 5], "slow": [15, 20]},
+                metric="sharpe_ratio",
+            )
+        assert len(result.trials) == 4
+        assert result.best is result.trials[0]
+        # 已按 sharpe 降序排列
+        sharpes = [t.report.sharpe_ratio for t in result.trials]
+        assert sharpes == sorted(sharpes, reverse=True)
+
+    def test_top_n(self) -> None:
+        df = _df_from_closes(_trending_closes())
+
+        def fake_loader(stock_code, start_date, end_date, name=None, **_):
+            return AStockData(dataname=df, name=stock_code)
+
+        with patch.object(opt, "load_backtrader_data", side_effect=fake_loader):
+            result = opt.grid_search(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20251231",
+                param_grid={"fast": [3, 5, 8], "slow": [15, 20, 30]},
+            )
+        assert len(result.top(3)) == 3
+
+    def test_failure_does_not_break_search(self) -> None:
+        df = _df_from_closes(_trending_closes())
+        loader_calls = {"n": 0}
+
+        def fake_loader(stock_code, start_date, end_date, name=None, **_):
+            loader_calls["n"] += 1
+            if loader_calls["n"] == 2:
+                raise RuntimeError("simulated failure")
+            return AStockData(dataname=df, name=stock_code)
+
+        with patch.object(opt, "load_backtrader_data", side_effect=fake_loader):
+            result = opt.grid_search(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20251231",
+                param_grid={"fast": [3, 5, 8]},
+            )
+        # 3 个组合，失败 1 个，剩 2 个有效
+        assert len(result.trials) == 2
+
+    def test_all_failures_raises(self) -> None:
+        with patch.object(
+            opt, "load_backtrader_data", side_effect=RuntimeError("nope")
+        ):
+            with pytest.raises(RuntimeError, match="所有参数组合"):
+                opt.grid_search(
+                    strategy_cls=SmaCross,
+                    stock_code="X",
+                    start_date="20250101",
+                    end_date="20251231",
+                    param_grid={"fast": [3, 5]},
+                )
+
+
+# ---------------------------------------------------------------------- #
+# format_optimization_table
+# ---------------------------------------------------------------------- #
+class TestFormatOptimizationTable:
+    def test_renders_top_n(self) -> None:
+        df = _df_from_closes(_trending_closes())
+
+        def fake_loader(stock_code, start_date, end_date, name=None, **_):
+            return AStockData(dataname=df, name=stock_code)
+
+        with patch.object(opt, "load_backtrader_data", side_effect=fake_loader):
+            result = opt.grid_search(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20251231",
+                param_grid={"fast": [3, 5], "slow": [15, 20]},
+            )
+        text = opt.format_optimization_table(result, top_n=3)
+        assert "BEST" in text
+        assert "X" in text
+        assert "sharpe" in text.lower()
