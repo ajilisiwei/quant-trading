@@ -2,9 +2,11 @@
 
 单用户本地部署，仅做"防误访问"：
 
-1. 启动时如未配置 ``QT_API_TOKEN`` 环境变量，自动生成一个并打印到 stdout。
-2. 所有 ``/api/*`` 请求必须带 ``Authorization: Bearer <token>`` header。
-3. ``/api/health`` 与 ``/docs`` ``/redoc`` ``/openapi.json`` 不需要 token。
+1. 启动时优先级：``QT_API_TOKEN`` env > ``data/.api_token`` 缓存文件 > 自动生成。
+2. 自动生成的 token 会**自动写入** ``data/.api_token``（``.gitignore`` 已忽略
+   ``*.api_token`` 模式），下次重启不再变化。
+3. 所有 ``/api/*`` 请求必须带 ``Authorization: Bearer <token>`` 或 ``?token=`` 查询。
+4. ``/api/health`` 与 ``/docs`` ``/redoc`` ``/openapi.json`` 不需要 token。
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from __future__ import annotations
 import logging
 import os
 import secrets
+from pathlib import Path
 
 from fastapi import Header, HTTPException, Query, status
 
@@ -22,6 +25,9 @@ logger = logging.getLogger(__name__)
 
 
 ENV_TOKEN = "QT_API_TOKEN"
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+TOKEN_FILE = PROJECT_ROOT / "data" / ".api_token"
 
 # 不需要鉴权的前缀（用于 main.py 中的中间件）
 PUBLIC_PREFIXES: tuple[str, ...] = (
@@ -38,23 +44,70 @@ def _generate_token() -> str:
     return secrets.token_hex(32)
 
 
+def _read_token_file() -> str | None:
+    """从 ``data/.api_token`` 读取已持久化的 token；不存在 / 损坏时返回 None."""
+    try:
+        if not TOKEN_FILE.exists():
+            return None
+        content = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        # 简单校验：64 hex 字符（与 _generate_token 一致）
+        if len(content) >= 32 and all(c in "0123456789abcdefABCDEF" for c in content):
+            return content
+        logger.warning("token 文件 %s 内容不合法，忽略", TOKEN_FILE)
+        return None
+    except OSError as exc:
+        logger.warning("读取 token 文件失败 %s: %s", TOKEN_FILE, exc)
+        return None
+
+
+def _write_token_file(token: str) -> None:
+    """把 token 写入 ``data/.api_token``（仅 owner 可读）.
+
+    失败仅记日志，不抛 — 持久化只是"省事"，不是必须项。
+    """
+    try:
+        TOKEN_FILE.parent.mkdir(parents=True, exist_ok=True)
+        TOKEN_FILE.write_text(token, encoding="utf-8")
+        # 0600：仅 owner 读写
+        try:
+            os.chmod(TOKEN_FILE, 0o600)
+        except OSError:
+            pass  # Windows 等不支持
+    except OSError as exc:
+        logger.warning("写入 token 文件失败 %s: %s", TOKEN_FILE, exc)
+
+
 def get_or_create_token() -> str:
     """读取 / 生成全局 API token.
 
-    - 如果 ``QT_API_TOKEN`` 已设置，直接使用
-    - 否则随机生成一个，**写入进程内存**（不写到磁盘 / 日志文件）
-      并打印到 stdout 一次，方便用户复制
+    优先级：
+    1. ``QT_API_TOKEN`` env 已设置 → 直接使用（不落盘）
+    2. ``data/.api_token`` 已存在 → 复用（升级到 env 供进程内子模块共享）
+    3. 都没有 → 随机生成 + 落盘 + 打印
     """
     existing = os.environ.get(ENV_TOKEN, "").strip()
     if existing:
         return existing
+
+    persisted = _read_token_file()
+    if persisted:
+        os.environ[ENV_TOKEN] = persisted
+        logger.info(
+            "复用持久化 token（来自 %s）。如需轮转，删除该文件或导出 %s.",
+            TOKEN_FILE,
+            ENV_TOKEN,
+        )
+        return persisted
+
     new_token = _generate_token()
     os.environ[ENV_TOKEN] = new_token
+    _write_token_file(new_token)
     logger.warning(
-        "QT_API_TOKEN 未配置，已生成临时 token（仅本次进程有效）：\n"
+        "已自动生成 API token 并落到 %s：\n"
         "    %s\n"
         "前端 / curl 请求需要带 Authorization: Bearer <token>。"
-        "若希望固定 token，请在 .env 中配置 %s。",
+        "若希望固定 token，可在 .env 中显式配置 %s。",
+        TOKEN_FILE,
         new_token,
         ENV_TOKEN,
     )

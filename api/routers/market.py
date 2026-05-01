@@ -62,6 +62,46 @@ def add_watchlist(body: WatchlistItem) -> Envelope:
     return get_watchlist()
 
 
+class WatchlistOrderRequest(BaseModel):
+    """新顺序：``codes`` 数组按目标顺序排列。
+
+    必须包含且只包含当前 watchlist 中的全部 code（不能新增 / 删除）。
+    """
+
+    codes: list[str] = Field(..., min_length=0)
+
+
+@router.put(
+    "/watchlist/order",
+    response_model=Envelope,
+    summary="重排 watchlist 顺序（保留全部条目）",
+)
+def reorder_watchlist(body: WatchlistOrderRequest) -> Envelope:
+    raw = _read_yaml()
+    portfolio = raw.get("portfolio") or {}
+    wl = portfolio.get("watchlist") if isinstance(portfolio, dict) else None
+    if not isinstance(wl, list) or not wl:
+        raise APIError("watchlist 为空", code=Code.NOT_FOUND)
+
+    by_code: dict[str, Any] = {}
+    for it in wl:
+        if isinstance(it, dict) and it.get("code"):
+            by_code[str(it["code"])] = it
+
+    incoming = list(body.codes)
+    if set(incoming) != set(by_code.keys()):
+        missing = set(by_code.keys()) - set(incoming)
+        extra = set(incoming) - set(by_code.keys())
+        raise APIError(
+            f"重排数组与现有 watchlist 不一致 · missing={sorted(missing)} extra={sorted(extra)}",
+            code=Code.BAD_REQUEST,
+        )
+
+    portfolio["watchlist"] = [by_code[c] for c in incoming]
+    _write_yaml(raw)
+    return get_watchlist()
+
+
 @router.delete(
     "/watchlist/{code}", response_model=Envelope, summary="移除 watchlist"
 )
@@ -133,6 +173,74 @@ def stock_daily(
             },
         }
     )
+
+
+_INDEX_CACHE: dict[str, Any] = {"ts": 0.0, "items": []}
+_INDEX_TTL = 60.0  # 秒
+
+
+@router.get(
+    "/indexes",
+    response_model=Envelope,
+    summary="大盘指数（SH/SZ/CSI300）实时点位 + 涨跌幅",
+)
+def get_indexes() -> Envelope:
+    """从 AKShare 拉沪深主要指数实时数据；60s 内存缓存，失败回空数组.
+
+    前端 TickerTape 右侧固定区使用。
+    """
+    import time
+
+    now = time.time()
+    if now - float(_INDEX_CACHE["ts"]) < _INDEX_TTL and _INDEX_CACHE["items"]:
+        return success({"items": _INDEX_CACHE["items"], "cached": True})
+
+    items: list[dict[str, Any]] = []
+    note: str | None = None
+    try:
+        import akshare as ak  # 延迟 import，启动时不付出代价
+
+        # AKShare 实时指数：返回带涨跌幅的 spot 数据
+        df = ak.stock_zh_index_spot_em(symbol="沪深重要指数")
+        if df is not None and not df.empty:
+            target = {
+                "000001": "SH",
+                "399001": "SZ",
+                "000300": "CSI300",
+            }
+            for _, row in df.iterrows():
+                code = str(row.get("代码") or "").zfill(6)
+                if code in target:
+                    items.append(
+                        {
+                            "code": code,
+                            "label": target[code],
+                            "name": str(row.get("名称") or ""),
+                            "last": _to_float(row.get("最新价")),
+                            "change_pct": _to_float(row.get("涨跌幅")),
+                        }
+                    )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("AKShare 指数拉取失败: %s", exc)
+        note = "akshare unavailable"
+
+    _INDEX_CACHE["ts"] = now
+    _INDEX_CACHE["items"] = items
+    return success(
+        {"items": items, "cached": False, **({"note": note} if note else {})}
+    )
+
+
+def _to_float(v: Any) -> float | None:
+    if v is None:
+        return None
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    if f != f:  # NaN
+        return None
+    return f
 
 
 @router.get(

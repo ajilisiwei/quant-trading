@@ -39,6 +39,8 @@ logs/
 .env.local
 *.env.local
 !.env.example
+data/.api_token
+*.api_token
 
 # Notebooks checkpoints
 .ipynb_checkpoints/
