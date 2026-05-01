@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Send, RefreshCw } from "lucide-react";
+import { Send, RefreshCw, AlertTriangle, X } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type {
@@ -315,8 +315,205 @@ function SystemTab() {
           手动刷新
         </button>
       </div>
+
+      <DangerZone />
     </div>
   );
+}
+
+// ─────────────────────────────────────────────────────────── //
+// DangerZone — 三个破坏性操作（broker reset / signals clear / cache clear）
+// ─────────────────────────────────────────────────────────── //
+interface DangerOp {
+  kind: "broker_reset" | "signals_clear" | "cache_clear";
+  label: string;
+  description: string;
+  endpoint: string;
+}
+
+const DANGER_OPS: DangerOp[] = [
+  {
+    kind: "broker_reset",
+    label: "重置 Paper 账户",
+    description:
+      "清空所有 trades / positions / 净值快照，cash 回到 initial_cash。",
+    endpoint: "/api/settings/broker/reset",
+  },
+  {
+    kind: "signals_clear",
+    label: "清空信号历史",
+    description: "删除 data/signals.db 全部历史信号；扫描记录将从零开始。",
+    endpoint: "/api/settings/signals/clear",
+  },
+  {
+    kind: "cache_clear",
+    label: "清空数据缓存",
+    description: "删除 data/cache/ 下所有文件；下次取数会重新拉取并缓存。",
+    endpoint: "/api/settings/cache/clear",
+  },
+];
+
+function DangerZone() {
+  const [activeOp, setActiveOp] = useState<DangerOp | null>(null);
+  return (
+    <Frame title="dangerous_ops" meta="confirm required">
+      <div className="px-4 pb-4 space-y-2">
+        <div className="flex items-center gap-2 text-down/80 mono text-[11px] mb-1">
+          <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.5} />
+          以下操作不可撤销
+        </div>
+        {DANGER_OPS.map((op) => (
+          <div
+            key={op.kind}
+            className="flex items-center justify-between gap-3 py-2 border-b border-line-subtle last:border-b-0"
+          >
+            <div className="min-w-0">
+              <div className="text-[12.5px] font-medium">{op.label}</div>
+              <div className="text-[11px] text-ink-tertiary truncate">
+                {op.description}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveOp(op)}
+              className="h-7 px-3 border border-down/40 hover:border-down hover:bg-down/10 text-down text-[11.5px] mono flex-shrink-0"
+            >
+              执行…
+            </button>
+          </div>
+        ))}
+      </div>
+      {activeOp && (
+        <ConfirmDialog op={activeOp} onClose={() => setActiveOp(null)} />
+      )}
+    </Frame>
+  );
+}
+
+function ConfirmDialog({
+  op,
+  onClose,
+}: {
+  op: DangerOp;
+  onClose: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const [resultLine, setResultLine] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+
+  const exec = useMutation({
+    mutationFn: () =>
+      api<Record<string, unknown>>(op.endpoint, {
+        method: "POST",
+        body: { confirm: op.kind },
+      }),
+    onSuccess: (data) => {
+      setResultLine(formatResult(op.kind, data));
+      queryClient.invalidateQueries({ queryKey: ["settings"] });
+      queryClient.invalidateQueries({ queryKey: ["account"] });
+      queryClient.invalidateQueries({ queryKey: ["signals"] });
+      // 2.5s 后自动关闭
+      setTimeout(onClose, 2500);
+    },
+  });
+
+  const canExecute = typed === op.kind && !exec.isPending;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[60] flex items-center justify-center px-4 bg-base/70 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-[460px] bg-elevated border border-down/40"
+        style={{ boxShadow: "0 24px 64px rgba(0,0,0,0.6)" }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-4 py-3 border-b border-line-subtle">
+          <div className="flex items-center gap-2 text-down">
+            <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <span className="text-[13px] font-medium">{op.label}</span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="关闭"
+            className="text-ink-tertiary hover:text-ink-primary"
+          >
+            <X className="w-4 h-4" strokeWidth={1.5} />
+          </button>
+        </div>
+        <div className="px-4 py-3 space-y-3">
+          <p className="text-[12px] text-ink-secondary leading-relaxed">
+            {op.description}
+          </p>
+          <p className="text-[11.5px] text-ink-tertiary">
+            为确认本次操作，请在下面输入：{" "}
+            <code className="mono text-down">{op.kind}</code>
+          </p>
+          <input
+            type="text"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            placeholder={op.kind}
+            autoFocus
+            className="w-full h-9 px-3 mono text-[12px] bg-base border border-line text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-down"
+          />
+          {exec.error && <ErrorBanner error={exec.error} />}
+          {resultLine && (
+            <div className="mono text-[11.5px] text-up">✓ {resultLine}</div>
+          )}
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onClose}
+              className="h-8 px-3 border border-line-subtle hover:border-line text-[12px] text-ink-secondary"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={() => exec.mutate()}
+              disabled={!canExecute}
+              className={cn(
+                "h-8 px-3 text-[12px] mono",
+                canExecute
+                  ? "bg-down/15 hover:bg-down/25 border border-down/40 text-down"
+                  : "bg-elevated border border-line-subtle text-ink-tertiary cursor-not-allowed",
+              )}
+            >
+              {exec.isPending ? "执行中…" : "执行"}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function formatResult(
+  kind: DangerOp["kind"],
+  data: Record<string, unknown>,
+): string {
+  if (kind === "broker_reset") {
+    const cash = data["cash"];
+    return `已重置 · cash=${
+      typeof cash === "number" ? cash.toLocaleString() : "?"
+    }`;
+  }
+  if (kind === "signals_clear") {
+    return `已删除 ${data["deleted"] ?? 0} 行历史`;
+  }
+  if (kind === "cache_clear") {
+    return `已清理 ${data["files_removed"] ?? 0} 项 · ${
+      typeof data["bytes_freed"] === "number"
+        ? `${(Number(data["bytes_freed"]) / 1024).toFixed(1)} KB`
+        : "?"
+    }`;
+  }
+  return "完成";
 }
 
 function StatusBadge({ ok }: { ok: boolean }) {

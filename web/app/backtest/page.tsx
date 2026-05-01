@@ -612,16 +612,26 @@ function OptimizeTab() {
           </Frame>
         )}
         {(trials.length > 0 || result) && (
-          <Frame
-            title="trials"
-            meta={`${(result?.trials ?? trials).length} 组 · sorted by ${metric}`}
-          >
-            <TrialsTable
-              trials={result?.trials ?? trials}
-              metric={metric}
-              best={result?.best}
-            />
-          </Frame>
+          <>
+            <Frame title="scatter" meta="sharpe × return%">
+              <div className="px-3 pb-3">
+                <ScatterPlot
+                  trials={result?.trials ?? trials}
+                  best={result?.best}
+                />
+              </div>
+            </Frame>
+            <Frame
+              title="trials"
+              meta={`${(result?.trials ?? trials).length} 组 · sorted by ${metric}`}
+            >
+              <TrialsTable
+                trials={result?.trials ?? trials}
+                metric={metric}
+                best={result?.best}
+              />
+            </Frame>
+          </>
         )}
       </div>
     </div>
@@ -655,6 +665,199 @@ function OptimizeProgressBar({ progress }: { progress: OptimizeProgress }) {
         />
       </div>
     </div>
+  );
+}
+
+function ScatterPlot({
+  trials,
+  best,
+  height = 240,
+}: {
+  trials: OptimizeTrial[];
+  best?: OptimizeTrial;
+  height?: number;
+}) {
+  if (trials.length < 2) {
+    return (
+      <div
+        className="flex items-center justify-center text-[12px] text-ink-tertiary"
+        style={{ height }}
+      >
+        至少 2 组结果才能绘制散点
+      </div>
+    );
+  }
+
+  const W = 1000;
+  const padL = 48;
+  const padR = 16;
+  const padT = 12;
+  const padB = 28;
+  const usableW = W - padL - padR;
+  const usableH = height - padT - padB;
+
+  const xs = trials.map((t) => t.report.sharpe_ratio);
+  const ys = trials.map((t) => t.report.total_return_pct);
+  const sizes = trials.map((t) => t.report.total_trades);
+
+  const xMin = Math.min(...xs);
+  const xMax = Math.max(...xs);
+  const yMin = Math.min(...ys);
+  const yMax = Math.max(...ys);
+  const sMax = Math.max(...sizes, 1);
+  const xRange = xMax - xMin || 1;
+  const yRange = yMax - yMin || 1;
+  // padding 4%
+  const xPadding = xRange * 0.05;
+  const yPadding = yRange * 0.05;
+  const xLo = xMin - xPadding;
+  const xHi = xMax + xPadding;
+  const yLo = yMin - yPadding;
+  const yHi = yMax + yPadding;
+
+  const sx = (v: number) => padL + ((v - xLo) / (xHi - xLo)) * usableW;
+  const sy = (v: number) =>
+    padT + (1 - (v - yLo) / (yHi - yLo)) * usableH;
+  const sr = (v: number) => 3 + (v / sMax) * 6; // 3..9 px
+
+  const bestKey = best ? JSON.stringify(best.params) : null;
+
+  // 4 条 y 网格
+  const yTicks: number[] = [];
+  for (let i = 0; i <= 4; i++) yTicks.push(yLo + ((yHi - yLo) * i) / 4);
+  const xTicks: number[] = [];
+  for (let i = 0; i <= 4; i++) xTicks.push(xLo + ((xHi - xLo) * i) / 4);
+
+  return (
+    <svg
+      viewBox={`0 0 ${W} ${height}`}
+      preserveAspectRatio="none"
+      className="w-full"
+      style={{ height }}
+    >
+      {/* 网格 */}
+      {yTicks.map((tv, i) => (
+        <g key={`y${i}`}>
+          <line
+            x1={padL}
+            x2={W - padR}
+            y1={sy(tv)}
+            y2={sy(tv)}
+            stroke="#1A1D21"
+            strokeDasharray="2 3"
+          />
+          <text
+            x={padL - 6}
+            y={sy(tv) + 3}
+            fontSize={10}
+            fill="#6B7280"
+            textAnchor="end"
+            fontFamily="Geist Mono, monospace"
+          >
+            {tv.toFixed(1)}%
+          </text>
+        </g>
+      ))}
+      {xTicks.map((tv, i) => (
+        <g key={`x${i}`}>
+          <line
+            x1={sx(tv)}
+            x2={sx(tv)}
+            y1={padT}
+            y2={padT + usableH}
+            stroke="#1A1D21"
+            strokeDasharray="2 3"
+          />
+          <text
+            x={sx(tv)}
+            y={padT + usableH + 14}
+            fontSize={10}
+            fill="#6B7280"
+            textAnchor="middle"
+            fontFamily="Geist Mono, monospace"
+          >
+            {tv.toFixed(2)}
+          </text>
+        </g>
+      ))}
+
+      {/* 0% 参考线（return） */}
+      {yLo < 0 && yHi > 0 && (
+        <line
+          x1={padL}
+          x2={W - padR}
+          y1={sy(0)}
+          y2={sy(0)}
+          stroke="#3A3F47"
+          strokeDasharray="4 3"
+        />
+      )}
+
+      {/* 数据点 */}
+      {trials.map((t, i) => {
+        const isBest =
+          bestKey !== null && JSON.stringify(t.params) === bestKey;
+        const cx = sx(t.report.sharpe_ratio);
+        const cy = sy(t.report.total_return_pct);
+        const r = sr(t.report.total_trades);
+        const fill =
+          t.report.total_return_pct > 0
+            ? "rgba(34,197,94,0.5)"
+            : t.report.total_return_pct < 0
+              ? "rgba(239,68,68,0.5)"
+              : "rgba(156,163,175,0.4)";
+        return (
+          <g key={i}>
+            <circle
+              cx={cx}
+              cy={cy}
+              r={r}
+              fill={fill}
+              stroke={isBest ? "#10B981" : "transparent"}
+              strokeWidth={isBest ? 2 : 0}
+            >
+              <title>
+                {`params=${formatParams(t.params)} · sharpe=${t.report.sharpe_ratio.toFixed(2)} · return%=${t.report.total_return_pct.toFixed(2)} · trades=${t.report.total_trades}`}
+              </title>
+            </circle>
+            {isBest && (
+              <text
+                x={cx}
+                y={cy - r - 4}
+                fontSize={9}
+                fill="#10B981"
+                textAnchor="middle"
+                fontFamily="Geist Mono, monospace"
+              >
+                BEST
+              </text>
+            )}
+          </g>
+        );
+      })}
+
+      {/* 轴标签 */}
+      <text
+        x={padL}
+        y={padT - 2}
+        fontSize={10}
+        fill="#6B7280"
+        fontFamily="Geist Mono, monospace"
+        textAnchor="start"
+      >
+        return %
+      </text>
+      <text
+        x={W - padR}
+        y={height - 4}
+        fontSize={10}
+        fill="#6B7280"
+        fontFamily="Geist Mono, monospace"
+        textAnchor="end"
+      >
+        sharpe →
+      </text>
+    </svg>
   );
 }
 
