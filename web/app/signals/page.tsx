@@ -192,7 +192,7 @@ function SignalGrid({
   blocked?: boolean;
 }) {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-px bg-line-subtle border-t border-line-subtle">
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-px bg-line-subtle border-t border-line-subtle">
       {items.map((sig, i) => (
         <SignalCard key={`${sig.code}-${i}`} sig={sig} blocked={blocked} />
       ))}

@@ -8,7 +8,15 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Sidebar />
       <main className="flex-1 overflow-y-auto bg-base">
         <TopBar />
-        <div className="px-5 py-5 max-w-[1480px]">{children}</div>
+        {/*
+          自适应宽度：
+          - <= 1920：填满，左对齐（宽屏不浪费像素）
+          - >  1920：max-w-[1920px] 居中（4K/超宽屏避免行长过宽影响阅读）
+          内边距随屏幕递进：5/6/8/10
+        */}
+        <div className="px-5 sm:px-6 xl:px-8 2xl:px-10 py-5 max-w-[1920px] mx-auto">
+          {children}
+        </div>
       </main>
     </div>
   );
