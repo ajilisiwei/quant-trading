@@ -31,6 +31,7 @@ import backtrader as bt
 import yaml
 
 from backtest.feed import load_backtrader_data
+from risk import RiskContext, filter_signals, load_risk_rules
 from signals.feishu import (
     ENV_FEISHU_WEBHOOK,
     get_webhook_url,
@@ -246,13 +247,19 @@ def _scan_all(
 # ---------------------------------------------------------------------- #
 # 推送
 # ---------------------------------------------------------------------- #
-def _push_signals(signals: list[dict[str, Any]]) -> None:
-    """逐条推送 + 末尾汇总."""
-    if not signals:
+def _push_signals(
+    signals: list[dict[str, Any]],
+    blocked: list[dict[str, Any]] | None = None,
+) -> None:
+    """逐条推送放行的信号，并在汇总卡片中标注被风控拦截的条目."""
+    blocked = blocked or []
+
+    if not signals and not blocked:
         logger.info("今日无信号触发")
         return
 
     for sig in signals:
+        # 在原始 reason 后追加策略名称，方便接收方识别
         ok = send_feishu_signal(
             signal_type=sig["type"],
             stock_code=sig["code"],
@@ -263,12 +270,32 @@ def _push_signals(signals: list[dict[str, Any]]) -> None:
         )
         logger.info("推送 %s %s(%s) -> %s", sig["type"], sig["name"], sig["code"], ok)
 
-    # 汇总卡片：使用 send_daily_summary 复用每日简报模板
-    date = signals[0].get("date") or datetime.now().strftime("%Y-%m-%d")
+    # 汇总卡片：放行 + 拦截
+    all_signals = list(signals)
+    for b in blocked:
+        all_signals.append(
+            {
+                **b,
+                # 在 type 上加前缀让收件人一眼看到被拦截
+                "type": f"BLOCKED-{b.get('type', '')}",
+                # reason 字段用风控原因覆盖
+                "reason": b.get("risk_reason", b.get("reason", "")),
+            }
+        )
+
+    base_date = (
+        (signals[0].get("date") if signals else None)
+        or (blocked[0].get("date") if blocked else None)
+        or datetime.now().strftime("%Y-%m-%d")
+    )
     send_daily_summary(
-        date=date,
-        stats={"positions": 0, "positions_detail": []},
-        signals_today=signals,
+        date=base_date,
+        stats={
+            "positions": 0,
+            "positions_detail": [],
+            "daily_pnl": None,
+        },
+        signals_today=all_signals,
     )
 
 
@@ -309,7 +336,20 @@ def main(lookback_days: int = LOOKBACK_DAYS) -> None:
     )
     signals = _scan_all(watchlist, lookback_days=lookback_days)
     logger.info("扫描结束，共命中 %d 条信号", len(signals))
-    _push_signals(signals)
+
+    # 风控过滤：黑名单 / 单股仓位 / 日亏损熔断
+    rules = load_risk_rules()
+    # 信号扫描场景没有真实账户，使用零持仓零亏损上下文 → 仅黑名单生效；
+    # 接入实盘后这里替换为真实 RiskContext。
+    context = RiskContext()
+    passed, blocked = filter_signals(signals, context=context, rules=rules)
+    logger.info(
+        "风控结果：放行 %d 条 / 拦截 %d 条",
+        len(passed),
+        len(blocked),
+    )
+
+    _push_signals(passed, blocked=blocked)
 
 
 if __name__ == "__main__":

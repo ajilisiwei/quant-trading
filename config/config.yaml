@@ -30,3 +30,17 @@ portfolio:
       name: "贵州茅台"
     - code: "600506"
       name: "统一股份"
+
+# 风控规则（用于 scripts/daily_signal_scan.py 信号过滤，未来对接实盘下单）
+risk:
+  # 单股最大仓位占比（占组合净值），0~1；当前没有真实账户时仅作为占位
+  max_position_pct: 0.30
+  # 日亏损熔断阈值（负百分比），低于此值拒绝任何 BUY 信号；null 表示不启用
+  daily_loss_limit_pct: -3.0
+  # 代码黑名单：永远不允许产生 BUY/SELL 信号
+  blacklist: []
+    # 示例：
+    # - code: "688999"
+    #   reason: "ST 风险"
+    # - code: "300999"
+    #   reason: "停牌中"

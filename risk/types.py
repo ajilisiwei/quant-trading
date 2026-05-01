@@ -1,0 +1,86 @@
+"""风控数据结构.
+
+所有结构均使用 ``@dataclass(frozen=True)``，保证不可变性，便于在多线程/缓存中安全传递。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass(frozen=True)
+class Position:
+    """单只标的的当前持仓快照."""
+
+    code: str
+    name: str
+    qty: int                 # 持仓股数
+    cost: float              # 平均成本价
+    market_value: float      # 当前市值（最近收盘价 × qty）
+
+
+@dataclass(frozen=True)
+class RiskContext:
+    """风控决策所需的账户上下文.
+
+    在没有真实账户接入前（即纯信号扫描场景），可以传入一个零持仓、零亏损的"空仓上下文"，
+    仍能让黑名单与（未来）入场资金检查生效。
+    """
+
+    portfolio_value: float = 0.0          # 组合当前净值
+    daily_pnl_pct: float = 0.0            # 当日组合盈亏百分比（-3.0 表示亏 3%）
+    positions: dict[str, Position] = field(default_factory=dict)
+
+    def position_of(self, code: str) -> Position | None:
+        return self.positions.get(code)
+
+
+@dataclass(frozen=True)
+class BlacklistEntry:
+    """黑名单条目."""
+
+    code: str
+    reason: str = ""
+
+
+@dataclass(frozen=True)
+class RiskRules:
+    """风控规则集合.
+
+    - ``max_position_pct``: 单股最大仓位占比 (0~1)。0 = 不允许任何持仓；1 = 不限制。
+    - ``daily_loss_limit_pct``: 日亏损上限（负百分比）。低于此阈值后熔断 BUY 信号。
+      为 ``None`` 表示不启用熔断。
+    - ``blacklist``: 代码黑名单。
+    """
+
+    max_position_pct: float = 1.0
+    daily_loss_limit_pct: float | None = None
+    blacklist: tuple[BlacklistEntry, ...] = ()
+
+    @property
+    def blacklist_codes(self) -> frozenset[str]:
+        return frozenset(b.code for b in self.blacklist)
+
+    def blacklist_reason(self, code: str) -> str | None:
+        for entry in self.blacklist:
+            if entry.code == code:
+                return entry.reason or "在黑名单"
+        return None
+
+
+@dataclass(frozen=True)
+class RiskDecision:
+    """单条信号的风控决策结果."""
+
+    passed: bool
+    reason: str = ""           # 拦截原因；passed=True 时为空
+    rule: str = ""             # 触发的规则名（blacklist / position_limit / daily_loss）
+
+
+__all__ = [
+    "Position",
+    "RiskContext",
+    "BlacklistEntry",
+    "RiskRules",
+    "RiskDecision",
+]

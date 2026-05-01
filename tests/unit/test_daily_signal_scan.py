@@ -308,4 +308,40 @@ class TestMain:
         ):
             dss.main()
         mocked_scan.assert_called_once()
-        mocked_push.assert_called_once_with(fake_signals)
+        # 默认风控规则不限制，全部信号放行
+        mocked_push.assert_called_once_with(fake_signals, blocked=[])
+
+    def test_blocked_signals_are_passed_to_push(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # 在配置文件里设置黑名单，验证扫描后被拦截
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text(
+            'portfolio:\n'
+            '  watchlist:\n'
+            '    - {code: "600519", name: "贵州茅台"}\n'
+            'risk:\n'
+            '  blacklist:\n'
+            '    - {code: "600519", reason: "测试拦截"}\n',
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(dss, "DEFAULT_CONFIG_PATH", cfg)
+        # 风控配置文件路径与 watchlist 同一个
+        from risk import config_loader as risk_cfg
+        monkeypatch.setattr(risk_cfg, "DEFAULT_CONFIG_PATH", cfg)
+        monkeypatch.setattr(dss, "get_webhook_url", lambda: "https://x")
+
+        fake_signals = [
+            {"type": "BUY", "code": "600519", "name": "贵州茅台", "price": 1700.0}
+        ]
+        with (
+            patch.object(dss, "_scan_all", return_value=fake_signals),
+            patch.object(dss, "_push_signals") as mocked_push,
+        ):
+            dss.main()
+
+        passed_arg, _ = mocked_push.call_args
+        blocked_kwarg = mocked_push.call_args.kwargs["blocked"]
+        assert passed_arg[0] == []  # 全部被拦截
+        assert len(blocked_kwarg) == 1
+        assert blocked_kwarg[0]["risk_rule"] == "blacklist"

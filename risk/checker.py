@@ -1,0 +1,160 @@
+"""风控检查核心.
+
+接受单条信号 + 账户上下文 + 风控规则，返回 :class:`RiskDecision`。
+
+规则顺序（短路）:
+    1. 黑名单（对所有方向均生效）；
+    2. 日亏损熔断（仅拦截 ``BUY``，``SELL`` 总是允许止损/平仓）；
+    3. 单股仓位上限（仅对 ``BUY`` 生效，参考"已持有市值 vs 组合净值 × 上限"）。
+
+未来扩展点：
+    - 单笔下单上限；
+    - 总仓位上限（已持有总市值 / 组合净值）；
+    - 涨跌停 / 流动性过滤（需要分钟数据）。
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from risk.types import RiskContext, RiskDecision, RiskRules
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------- #
+# 单规则函数（保持纯函数，便于单测）
+# ---------------------------------------------------------------------- #
+def _check_blacklist(
+    signal: dict[str, Any], rules: RiskRules
+) -> RiskDecision | None:
+    """命中黑名单时返回 fail 决策，否则返回 ``None`` 表示通过."""
+    code = str(signal.get("code", ""))
+    if code in rules.blacklist_codes:
+        return RiskDecision(
+            passed=False,
+            rule="blacklist",
+            reason=f"{code} {rules.blacklist_reason(code) or '在黑名单'}",
+        )
+    return None
+
+
+def _check_daily_loss(
+    signal: dict[str, Any],
+    context: RiskContext,
+    rules: RiskRules,
+) -> RiskDecision | None:
+    """日亏损熔断：组合当日亏损过深时拒绝任何 ``BUY``."""
+    if rules.daily_loss_limit_pct is None:
+        return None
+    if str(signal.get("type", "")).upper() != "BUY":
+        return None
+    if context.daily_pnl_pct <= rules.daily_loss_limit_pct:
+        return RiskDecision(
+            passed=False,
+            rule="daily_loss",
+            reason=(
+                f"当日组合亏损 {context.daily_pnl_pct:.2f}% "
+                f"≤ 阈值 {rules.daily_loss_limit_pct:.2f}%，熔断 BUY"
+            ),
+        )
+    return None
+
+
+def _check_position_limit(
+    signal: dict[str, Any],
+    context: RiskContext,
+    rules: RiskRules,
+) -> RiskDecision | None:
+    """单股仓位上限：已持仓市值不得超过 ``portfolio_value × max_position_pct``."""
+    if rules.max_position_pct >= 1.0:
+        return None
+    if str(signal.get("type", "")).upper() != "BUY":
+        return None
+    if context.portfolio_value <= 0:
+        return None  # 没有组合上下文，跳过该规则
+
+    code = str(signal.get("code", ""))
+    pos = context.position_of(code)
+    held_value = pos.market_value if pos else 0.0
+    cap = context.portfolio_value * rules.max_position_pct
+    if held_value >= cap:
+        return RiskDecision(
+            passed=False,
+            rule="position_limit",
+            reason=(
+                f"{code} 已持仓市值 {held_value:.2f} "
+                f"≥ 单股上限 {cap:.2f} "
+                f"（组合净值 {context.portfolio_value:.2f} × "
+                f"{rules.max_position_pct:.0%}）"
+            ),
+        )
+    return None
+
+
+# ---------------------------------------------------------------------- #
+# 对外入口
+# ---------------------------------------------------------------------- #
+def check_signal(
+    signal: dict[str, Any],
+    context: RiskContext | None = None,
+    rules: RiskRules | None = None,
+) -> RiskDecision:
+    """对单条信号做完整风控检查.
+
+    :param signal: 信号 dict，至少包含 ``type`` 和 ``code`` 字段。
+    :param context: 账户上下文；为 ``None`` 时使用零持仓零亏损的空仓上下文。
+    :param rules: 风控规则；为 ``None`` 时使用默认（不限制）规则。
+    :returns: :class:`RiskDecision`，``passed=True`` 时表示放行。
+    """
+    ctx = context if context is not None else RiskContext()
+    rs = rules if rules is not None else RiskRules()
+
+    for fn in (
+        lambda: _check_blacklist(signal, rs),
+        lambda: _check_daily_loss(signal, ctx, rs),
+        lambda: _check_position_limit(signal, ctx, rs),
+    ):
+        decision = fn()
+        if decision is not None:
+            return decision
+
+    return RiskDecision(passed=True)
+
+
+def filter_signals(
+    signals: list[dict[str, Any]],
+    context: RiskContext | None = None,
+    rules: RiskRules | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """批量过滤信号，返回 (放行列表, 拦截列表).
+
+    被拦截的信号会附加 ``risk_reason`` 与 ``risk_rule`` 两个字段，便于推送展示。
+    """
+    passed: list[dict[str, Any]] = []
+    blocked: list[dict[str, Any]] = []
+    for sig in signals:
+        decision = check_signal(sig, context=context, rules=rules)
+        if decision.passed:
+            passed.append(sig)
+        else:
+            enriched = dict(sig)
+            enriched["risk_reason"] = decision.reason
+            enriched["risk_rule"] = decision.rule
+            blocked.append(enriched)
+            logger.info(
+                "风控拦截 %s %s(%s): [%s] %s",
+                sig.get("type"),
+                sig.get("name"),
+                sig.get("code"),
+                decision.rule,
+                decision.reason,
+            )
+    return passed, blocked
+
+
+__all__ = [
+    "check_signal",
+    "filter_signals",
+]
