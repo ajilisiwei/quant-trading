@@ -174,8 +174,8 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
                 items={localOrder.map(keyOf)}
                 strategy={verticalListSortingStrategy}
               >
-                <div className="border-b border-line-subtle">
-                  <div className="grid grid-cols-[24px_80px_1fr_80px_auto] items-center text-[10.5px] label-caps py-2 pl-2 pr-3 bg-base/40 border-b border-line-subtle">
+                <div className="overflow-y-auto border border-line-subtle max-h-[calc(100vh-420px)] min-h-[300px]">
+                  <div className="sticky top-0 z-[1] bg-surface grid grid-cols-[24px_80px_1fr_80px_auto] items-center text-[10.5px] label-caps py-2 pl-2 pr-3 border-b border-line-subtle">
                     <span></span>
                     <span>code</span>
                     <span>名称</span>
@@ -329,9 +329,9 @@ function CachedTab({ onView }: { onView: (code: string) => void }) {
             />
           )}
           {list.data.items.length > 0 && (
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto overflow-y-auto border border-line-subtle max-h-[calc(100vh-420px)] min-h-[300px]">
               <table className="w-full text-[12px] min-w-[680px]">
-                <thead>
+                <thead className="sticky top-0 z-[1] bg-surface">
                   <tr className="border-b border-line-subtle bg-base/40">
                     <th className="label-caps text-left py-2 pl-3 font-medium">code</th>
                     <th className="label-caps text-left py-2 font-medium">名称</th>

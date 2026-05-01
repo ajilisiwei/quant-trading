@@ -310,9 +310,9 @@ function PositionsTable({
   totalValue: number;
 }) {
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-540px)] min-h-[300px]">
       <table className="w-full text-[12px] min-w-[760px]">
-        <thead>
+        <thead className="sticky top-0 z-[1] bg-surface">
           <tr className="border-b border-line-subtle bg-base/40">
             <Th>code</Th>
             <Th>name</Th>
@@ -401,9 +401,9 @@ function PositionsTable({
 
 function TradesTable({ items }: { items: TradeItem[] }) {
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-540px)] min-h-[300px]">
       <table className="w-full text-[12px] min-w-[760px]">
-        <thead>
+        <thead className="sticky top-0 z-[1] bg-surface">
           <tr className="border-b border-line-subtle bg-base/40">
             <Th>#</Th>
             <Th>时间</Th>

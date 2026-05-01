@@ -315,7 +315,7 @@ function BacktestResultView({ data }: { data: SingleBacktestResult }) {
         title="trades"
         meta={`${data.trades_count} fills`}
       >
-        <div className="px-0 pb-0 max-h-[400px] overflow-y-auto">
+        <div className="px-0 pb-0 overflow-x-auto overflow-y-auto max-h-[calc(100vh-760px)] min-h-[300px]">
           {data.trades.length === 0 ? (
             <EmptyState
               title="期间内无成交"
@@ -323,7 +323,7 @@ function BacktestResultView({ data }: { data: SingleBacktestResult }) {
             />
           ) : (
             <table className="w-full text-[12px]">
-              <thead className="sticky top-0">
+              <thead className="sticky top-0 z-[1] bg-surface">
                 <tr className="border-b border-line-subtle bg-base/80">
                   <th className="label-caps text-left py-2 pl-3 font-medium">date</th>
                   <th className="label-caps text-left py-2 font-medium">side</th>
@@ -877,9 +877,9 @@ function TrialsTable({
   );
   const maxVal = Math.max(...metricVals);
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-760px)] min-h-[300px]">
       <table className="w-full text-[11.5px] min-w-[760px]">
-        <thead>
+        <thead className="sticky top-0 z-[1] bg-surface">
           <tr className="border-b border-line-subtle bg-base/40">
             <th className="label-caps text-left py-2 pl-3 font-medium">params</th>
             <th className="label-caps text-right py-2 font-medium">{metric}</th>

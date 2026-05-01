@@ -79,7 +79,7 @@ function GeneralTab() {
           {cfg.isLoading && <SectionSkeleton height={300} />}
           {cfg.error && <ErrorBanner error={cfg.error} />}
           {cfg.data && (
-            <pre className="mx-3 mb-3 p-4 bg-base border border-line-subtle text-[11px] mono leading-relaxed overflow-x-auto whitespace-pre">
+            <pre className="mx-3 mb-3 p-4 bg-base border border-line-subtle text-[11px] mono leading-relaxed overflow-x-auto overflow-y-auto whitespace-pre max-h-[calc(100vh-340px)] min-h-[260px]">
               {cfg.data.text || "(empty)"}
             </pre>
           )}
@@ -91,7 +91,7 @@ function GeneralTab() {
           {env.isLoading && <SectionSkeleton height={120} />}
           {env.error && <ErrorBanner error={env.error} />}
           {env.data && (
-            <div className="px-3 pb-3 space-y-1">
+            <div className="px-3 pb-3 space-y-1 overflow-y-auto max-h-[calc(100vh-340px)] min-h-[260px]">
               {env.data.items.length === 0 && (
                 <div className="text-[11px] text-ink-tertiary py-2">
                   无 QT_* 环境变量

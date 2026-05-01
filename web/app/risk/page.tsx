@@ -224,8 +224,9 @@ function BlacklistTab() {
       {list.error && <ErrorBanner error={list.error} />}
       {list.data && (
         <div className="px-3 pb-4">
+          <div className="overflow-x-auto overflow-y-auto border border-line-subtle max-h-[calc(100vh-420px)] min-h-[300px]">
           <table className="w-full text-[12px]">
-            <thead>
+            <thead className="sticky top-0 z-[1] bg-surface">
               <tr className="border-b border-line-subtle bg-base/40">
                 <th className="label-caps text-left py-2 pl-3 font-medium">
                   code
@@ -275,6 +276,7 @@ function BlacklistTab() {
               ))}
             </tbody>
           </table>
+          </div>
 
           {/* 添加表单 */}
           <div className="mt-4 pt-4 border-t border-line-subtle flex items-center gap-2">

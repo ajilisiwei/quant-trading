@@ -123,12 +123,20 @@ export function SignalCard({ sig, blocked = false, compact = false, className }:
 export function SignalGrid({
   items,
   blocked = false,
+  className,
 }: {
   items: SignalItem[];
   blocked?: boolean;
+  /** 调用方控制 viewport-tracked 高度（如 `max-h-[calc(100vh-540px)] min-h-[300px] overflow-y-auto`） */
+  className?: string;
 }) {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-px bg-line-subtle border-t border-line-subtle">
+    <div
+      className={cn(
+        "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-px bg-line-subtle border-t border-line-subtle",
+        className,
+      )}
+    >
       {items.map((sig, i) => (
         <SignalCard key={`${sig.code}-${i}`} sig={sig} blocked={blocked} />
       ))}

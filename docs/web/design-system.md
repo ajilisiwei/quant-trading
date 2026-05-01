@@ -243,12 +243,24 @@ calendar / date-picker / progress / skeleton
 错的写法（不要再回退）：把 TickerTape / TopBar 放进 main 里然后给 TopBar 加
 `sticky top-0` —— TickerTape 仍会被滚出，且 sticky 在某些 flex 上下文下表现不一致。
 
-#### 表格高度与滚动（强制）
+#### 内容容器高度与滚动（强制 · 适用所有页面）
 
-> **数据型表格统一采用"viewport-tracked max-h + 内部 v-scroll + sticky thead"模式**：
-> 表格底部贴近浏览器窗口底（pagination 之外剩余的空间），高度随窗口变化；
-> 行少时自然收尾、行多时表内滚动。**不使用 `max-h-[420px]` 这类硬编码像素值**——
-> 在 1080p / 4K / 折叠屏上观感差异太大。
+> **所有可能膨胀的内容容器（表格、卡片网格、列表、长文本预览…）统一采用
+> "viewport-tracked max-h + 内部 v-scroll + sticky 表头"模式**：高度随窗口变化、
+> 底部到 viewport 底保留 ≥ 24px 可见 margin、内容少时自然收尾、内容多时容器内滚动。
+>
+> **不使用 `max-h-[420px]` 这类硬编码像素值** —— 在 1080p / 4K / 折叠屏观感差异大。
+>
+> **新增任何含可膨胀数据的容器，必须按此模板**；现有页面已全部对齐
+> （dashboard / account / market / signals / risk / backtest / settings）。
+
+适用对象（不限于）：
+
+- `<table>` —— 表格
+- 卡片网格（`grid-cols-N`，如 SignalGrid）
+- DnD 列表（如 watchlist 的 SortableContext）
+- 长 `<ul>` / 列表（如 recent_runs / env vars）
+- 多行只读文本框（如 config_yaml `<pre>`）
 
 ##### 标准模板
 

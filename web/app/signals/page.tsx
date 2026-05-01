@@ -213,7 +213,10 @@ export default function SignalsPage() {
               />
             )}
             {today.data && today.data.items.length > 0 && (
-              <SignalGrid items={today.data.items} />
+              <SignalGrid
+                items={today.data.items}
+                className="overflow-y-auto max-h-[calc(50vh-220px)] min-h-[200px]"
+              />
             )}
           </Frame>
 
@@ -228,7 +231,11 @@ export default function SignalsPage() {
               />
             )}
             {today.data && today.data.blocked_items.length > 0 && (
-              <SignalGrid items={today.data.blocked_items} blocked />
+              <SignalGrid
+                items={today.data.blocked_items}
+                blocked
+                className="overflow-y-auto max-h-[calc(50vh-220px)] min-h-[200px]"
+              />
             )}
           </Frame>
         </div>
@@ -343,7 +350,7 @@ function HistoryTab() {
             <EmptyState title="尚无扫描历史" />
           )}
           {runs.data && runs.data.items.length > 0 && (
-            <ul className="px-3 pb-3 divide-y divide-line-subtle">
+            <ul className="px-3 pb-3 divide-y divide-line-subtle overflow-y-auto max-h-[calc(100vh-340px)] min-h-[260px]">
               {runs.data.items.map((r) => (
                 <li
                   key={r.run_id}
@@ -369,9 +376,9 @@ function HistoryTab() {
 
 function HistoryTable({ rows }: { rows: SignalHistoryRow[] }) {
   return (
-    <div className="overflow-x-auto">
+    <div className="overflow-x-auto overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-420px)] min-h-[300px]">
       <table className="w-full text-[11.5px] min-w-[760px]">
-        <thead>
+        <thead className="sticky top-0 z-[1] bg-surface">
           <tr className="border-b border-line-subtle bg-base/40">
             <th className="label-caps text-left py-2 pl-3 font-medium">
               run_at
