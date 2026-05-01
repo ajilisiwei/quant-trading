@@ -1,19 +1,21 @@
-"""``/api/settings`` —— 配置 / 环境变量 / 飞书 / 系统健康."""
+"""``/api/settings`` —— 配置 / 环境变量 / 飞书 / 系统健康 / 危险操作."""
 
 from __future__ import annotations
 
 import logging
 import os
 import re
+import shutil
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from api.auth import require_token
 from api.deps import get_broker
 from api.envelope import Envelope, success
+from api.errors import APIError, Code
 from broker import PaperBroker
 
 logger = logging.getLogger(__name__)
@@ -175,6 +177,101 @@ def system_health(broker: PaperBroker = Depends(get_broker)) -> Envelope:
                 "status": "ok",
                 "last_run": None,
             },
+        }
+    )
+
+
+# ---------------------------------------------------------------------- #
+# Dangerous operations
+# ---------------------------------------------------------------------- #
+class ConfirmRequest(BaseModel):
+    """所有破坏性操作必须显式带上预期的 ``confirm`` 字符串.
+
+    服务端校验 ``confirm == kind``（broker_reset / signals_clear / cache_clear）。
+    防止误调用。
+    """
+
+    confirm: str = Field(
+        ...,
+        description="必须等于操作类型字符串，与 URL 路径同义",
+    )
+
+
+def _require_confirm(body: ConfirmRequest, expected: str) -> None:
+    if body.confirm != expected:
+        raise APIError(
+            f'危险操作需要 confirm="{expected}"，但收到 "{body.confirm}"',
+            code=Code.BAD_REQUEST,
+        )
+
+
+@router.post(
+    "/broker/reset",
+    response_model=Envelope,
+    summary="清空模拟券商账户（trades / positions / snapshots）",
+)
+def broker_reset(
+    body: ConfirmRequest,
+    broker: PaperBroker = Depends(get_broker),
+) -> Envelope:
+    _require_confirm(body, "broker_reset")
+    broker.reset()
+    return success(
+        {
+            "ok": True,
+            "cash": broker.get_cash(),
+            "initial_cash": broker.get_initial_cash(),
+            "kind": "broker_reset",
+        }
+    )
+
+
+@router.post(
+    "/signals/clear",
+    response_model=Envelope,
+    summary="清空 signals 历史表（data/signals.db）",
+)
+def signals_clear(body: ConfirmRequest) -> Envelope:
+    _require_confirm(body, "signals_clear")
+    from signals.store import get_default_store
+
+    deleted = get_default_store().clear()
+    return success({"ok": True, "deleted": deleted, "kind": "signals_clear"})
+
+
+@router.post(
+    "/cache/clear",
+    response_model=Envelope,
+    summary="清空本地缓存目录（data/cache/）",
+)
+def cache_clear(body: ConfirmRequest) -> Envelope:
+    _require_confirm(body, "cache_clear")
+    cache_dir = PROJECT_ROOT / "data" / "cache"
+    bytes_freed = 0
+    files_removed = 0
+    if cache_dir.exists():
+        for entry in cache_dir.iterdir():
+            try:
+                if entry.is_file() or entry.is_symlink():
+                    bytes_freed += entry.stat().st_size
+                    entry.unlink()
+                    files_removed += 1
+                elif entry.is_dir():
+                    bytes_freed += sum(
+                        f.stat().st_size for f in entry.rglob("*") if f.is_file()
+                    )
+                    shutil.rmtree(entry)
+                    files_removed += 1
+            except OSError as exc:  # noqa: BLE001
+                logger.warning("清缓存失败 %s: %s", entry, exc)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    return success(
+        {
+            "ok": True,
+            "files_removed": files_removed,
+            "bytes_freed": bytes_freed,
+            "path": str(cache_dir),
+            "kind": "cache_clear",
         }
     )
 

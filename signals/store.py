@@ -206,6 +206,14 @@ class SignalStore:
             row = cur.fetchone()
             return int(row["n"]) if row else 0
 
+    def clear(self) -> int:
+        """**危险操作** —— 清空整个 signals 表，返回删除的行数."""
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM signals")
+            n = cur.rowcount or 0
+        logger.warning("SignalStore.clear: 删除 %d 行历史信号", n)
+        return int(n)
+
     def list_runs(self, limit: int = 30) -> list[dict[str, Any]]:
         """近 N 次扫描的元信息（按 run_id 聚合）."""
         with self._connect() as conn:

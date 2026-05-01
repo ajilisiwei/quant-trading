@@ -383,3 +383,33 @@ class TestSnapshotCurrency:
         )
         snap = b.take_snapshot({})
         assert snap.currency == "USDT"
+
+
+# ---------------------------------------------------------------------- #
+# reset() （C3）
+# ---------------------------------------------------------------------- #
+class TestReset:
+    def test_reset_restores_cash_and_clears_tables(
+        self, broker: PaperBroker
+    ) -> None:
+        # 制造非平凡状态（fixture initial_cash=100_000）
+        broker.submit_order(
+            code="600506", name="统一", side="BUY", price=22.64, qty=100
+        )
+        snap1 = broker.take_snapshot(prices={"600506": 22.64})
+        assert snap1.portfolio_value > 0
+        assert len(broker.list_trades(limit=10)) == 1
+        assert len(broker.get_positions({"600506": 22.64})) == 1
+
+        initial = broker.get_initial_cash()
+        broker.reset()
+
+        assert broker.get_cash() == initial
+        assert broker.list_trades(limit=10) == []
+        assert broker.list_snapshots(limit=10) == []
+        assert broker.get_positions({}) == {}
+
+    def test_reset_idempotent(self, broker: PaperBroker) -> None:
+        broker.reset()
+        broker.reset()  # 不抛
+        assert broker.get_cash() == broker.get_initial_cash()

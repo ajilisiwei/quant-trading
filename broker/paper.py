@@ -492,6 +492,31 @@ class PaperBroker:
             currency=self.currency,
         )
 
+    def reset(self) -> None:
+        """**危险操作** —— 把模拟账户回到初始状态.
+
+        - 清空 ``trades`` / ``positions`` / ``daily_snapshots``
+        - ``cash`` 重置回 ``initial_cash``
+        - ``initial_cash`` / ``currency`` 不变
+
+        所有写操作放在单事务里，失败回滚。无返回值；调用方自行 ``get_cash()``
+        / ``list_trades()`` 验证。
+        """
+        initial = self.get_initial_cash()
+        with closing(self._connect()) as conn:
+            with conn:  # 事务
+                conn.execute("DELETE FROM trades")
+                conn.execute("DELETE FROM positions")
+                conn.execute("DELETE FROM daily_snapshots")
+                conn.execute(
+                    "UPDATE account SET value = ? WHERE key = 'cash'",
+                    (initial,),
+                )
+        logger.warning(
+            "PaperBroker reset · cash → %.2f · trades/positions/snapshots cleared",
+            initial,
+        )
+
     def list_snapshots(self, limit: int = 30) -> list[AccountSnapshot]:
         with closing(self._connect()) as conn:
             rows = conn.execute(
