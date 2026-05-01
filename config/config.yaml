@@ -42,24 +42,36 @@ portfolio:
   #   - 旧形式（仍兼容）：仅 code + name，默认 market=ASHARE
   #   - 新形式（推荐）：显式 market，可混合多市场
   watchlist:
-    - code: "000001"
-      name: "平安银行"
-      market: "ASHARE"
-    - code: "600519"
-      name: "贵州茅台"
-      market: "ASHARE"
-    - code: "600506"
-      name: "统一股份"
-      market: "ASHARE"
-    # 加密示例（启用 binance 后取消注释）：
-    # - code: "BTC/USDT"
-    #   name: "Bitcoin"
-    #   market: "BINANCE"
-    # - code: "ETH/USDT"
-    #   name: "Ethereum"
-    #   market: "BINANCE"
-
-# 模拟券商账户（broker/paper.py，SQLite 持久化）
+    - code: '600036'
+      name: 招商银行
+      market: ASHARE
+    - code: '600519'
+      name: 贵州茅台
+      market: ASHARE
+    - code: '000333'
+      name: 美的集团
+      market: ASHARE
+    - code: '600276'
+      name: 恒瑞医药
+      market: ASHARE
+    - code: '300750'
+      name: 宁德时代
+      market: ASHARE
+    - code: '002475'
+      name: 立讯精密
+      market: ASHARE
+    - code: '000001'
+      name: 平安银行
+      market: ASHARE
+    - code: '600009'
+      name: 上海机场
+      market: ASHARE
+    - code: '601318'
+      name: 中国平安
+      market: ASHARE
+    - code: '601012'
+      name: 隆基绿能
+      market: ASHARE
 broker:
   paper:
     # 数据库路径，相对项目根；data/ 目录已被 .gitignore，不会进版本库
@@ -72,11 +84,13 @@ broker:
 # 风控规则（用于 scripts/daily_signal_scan.py 信号过滤，未来对接实盘下单）
 risk:
   # 单股最大仓位占比（占组合净值），0~1；当前没有真实账户时仅作为占位
-  max_position_pct: 0.30
+  max_position_pct: 0.3
   # 日亏损熔断阈值（负百分比），低于此值拒绝任何 BUY 信号；null 表示不启用
   daily_loss_limit_pct: -3.0
   # 代码黑名单：永远不允许产生 BUY/SELL 信号
-  blacklist: []
+  blacklist:
+    - code: '600009'
+      reason: 亏损放大，暂时回避
     # 示例：
     # - code: "688999"
     #   reason: "ST 风险"
