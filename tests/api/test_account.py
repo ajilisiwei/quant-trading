@@ -102,7 +102,9 @@ class TestTrades:
         broker: PaperBroker,
     ) -> None:
         for _ in range(5):
-            broker.submit_order("000001", "A", "BUY", 10.0, 1)
+            broker.submit_order(
+                "000001", "A", "BUY", 10.0, 1, enforce_ashare_rules=False
+            )
         response = client.get(
             "/api/account/trades?limit=3", headers=auth_headers
         )
@@ -173,6 +175,17 @@ class TestEnvelope:
 # POST /api/account/manual_order
 # ---------------------------------------------------------------------- #
 class TestManualOrder:
+    @pytest.fixture(autouse=True)
+    def _disable_prev_close_lookup(self, monkeypatch):
+        """Mock 本地 prev_close 查找返回 None，避开涨跌停校验干扰主流程测试.
+
+        TestAShareRules 已专项覆盖涨跌停规则。
+        """
+        from api.routers import account as account_router
+        monkeypatch.setattr(
+            account_router, "_try_lookup_prev_close", lambda code, market: None
+        )
+
     def test_buy_succeeds_and_persists(
         self, client: TestClient, auth_headers: dict, broker: PaperBroker
     ) -> None:
@@ -181,7 +194,7 @@ class TestManualOrder:
             "name": "贵州茅台",
             "side": "BUY",
             "price": 1700.0,
-            "qty": 10,
+            "qty": 100,  # A 股 100 股粒度
             "note": "manual",
         }
         response = client.post(
@@ -190,7 +203,7 @@ class TestManualOrder:
         assert response.status_code == 200
         trade = response.json()["data"]
         assert trade["side"] == "BUY"
-        assert trade["qty"] == 10
+        assert trade["qty"] == 100
         assert trade["cash_delta"] < 0
 
         # broker 状态确实改变

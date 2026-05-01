@@ -22,6 +22,33 @@ router = APIRouter(
 )
 
 
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+
+
+def _local_last_closes(broker: PaperBroker) -> dict[str, float]:
+    """从本地 daily 缓存为当前持仓拉最近 close.
+
+    覆盖到任何持仓代码；缺数据则不放进 dict，broker 自动 cost 兜底。
+    """
+    out: dict[str, float] = {}
+    try:
+        positions = broker.get_positions({})
+    except Exception:  # noqa: BLE001
+        return out
+    for code in positions:
+        f = PROJECT_ROOT / "data" / "daily" / f"{code}.parquet"
+        if not f.exists():
+            continue
+        try:
+            import pandas as pd
+            df = pd.read_parquet(f, columns=["date", "close"])
+            if not df.empty:
+                out[code] = float(df["close"].iloc[-1])
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
 @router.get("/summary", response_model=Envelope, summary="首页综合数据")
 def dashboard_summary(broker: PaperBroker = Depends(get_broker)) -> Envelope:
     """一次返回:
@@ -31,11 +58,13 @@ def dashboard_summary(broker: PaperBroker = Depends(get_broker)) -> Envelope:
     - last_data_update: 最近一条快照日期
     - system_health: 4 个子系统健康状态
     """
+    # 持仓估值用本地最近 close 兜底（避免 cost 兜底导致日盈亏永远为 0）
+    prices = _local_last_closes(broker)
     cash = broker.get_cash()
-    portfolio_value = broker.get_portfolio_value({})
-    daily_pnl_pct = broker.get_daily_pnl_pct({})
+    portfolio_value = broker.get_portfolio_value(prices)
+    daily_pnl_pct = broker.get_daily_pnl_pct(prices)
     daily_pnl = portfolio_value * daily_pnl_pct / 100.0
-    positions = broker.get_positions({})
+    positions = broker.get_positions(prices)
     snapshots = broker.list_snapshots(limit=1)
     last_snapshot = snapshots[0].date if snapshots else None
 

@@ -131,6 +131,12 @@ export interface SystemHealthData {
   };
   feishu: { status: string; configured: boolean };
   tasks: { status: string; last_run: string | null };
+  auth?: {
+    /** "env" / "file" / "runtime" */
+    token_source: string;
+    token_file_path: string;
+    token_file_exists: boolean;
+  };
 }
 
 // ─────────────────────────────────────────────────────────── //

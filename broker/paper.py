@@ -74,6 +74,10 @@ CREATE TABLE IF NOT EXISTS positions (
     avg_cost REAL NOT NULL,
     market TEXT NOT NULL DEFAULT 'ASHARE',
     currency TEXT NOT NULL DEFAULT 'RMB',
+    -- T+1：当日买入的部分进 qty 但不进 available_qty；
+    -- 第二个交易日开盘前调用 ``release_t1_locks`` 把 qty - available_qty 的差值释放到 available_qty。
+    available_qty REAL NOT NULL DEFAULT 0,
+    last_buy_date TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL
 );
 
@@ -124,6 +128,17 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE positions ADD COLUMN market TEXT NOT NULL DEFAULT 'ASHARE'")
     if cols and "currency" not in cols:
         conn.execute("ALTER TABLE positions ADD COLUMN currency TEXT NOT NULL DEFAULT 'RMB'")
+    # v2 → v3：T+1 / 持仓锁定列
+    if cols and "available_qty" not in cols:
+        conn.execute(
+            "ALTER TABLE positions ADD COLUMN available_qty REAL NOT NULL DEFAULT 0"
+        )
+        # 旧持仓全部视为可卖（不锁定）
+        conn.execute("UPDATE positions SET available_qty = qty")
+    if cols and "last_buy_date" not in cols:
+        conn.execute(
+            "ALTER TABLE positions ADD COLUMN last_buy_date TEXT NOT NULL DEFAULT ''"
+        )
 
     # trades
     cols = _table_columns(conn, "trades")
@@ -229,7 +244,7 @@ class PaperBroker:
         out: dict[str, Position] = {}
         with closing(self._connect()) as conn:
             for row in conn.execute(
-                "SELECT code, name, qty, avg_cost, market, currency "
+                "SELECT code, name, qty, avg_cost, market, currency, available_qty "
                 "FROM positions WHERE qty != 0"
             ):
                 code = row["code"]
@@ -238,6 +253,11 @@ class PaperBroker:
                 fq = f"{market}:{code}"
                 last_price = prices.get(code, prices.get(fq, row["avg_cost"]))
                 qty = float(row["qty"])
+                avail = (
+                    float(row["available_qty"])
+                    if "available_qty" in row.keys() and row["available_qty"] is not None
+                    else qty
+                )
                 out[code] = Position(
                     code=code,
                     name=row["name"],
@@ -246,6 +266,7 @@ class PaperBroker:
                     market_value=float(last_price) * qty,
                     market=market,
                     currency=currency,
+                    available_qty=avail,
                 )
         return out
 
@@ -324,7 +345,16 @@ class PaperBroker:
         *,
         market: str = "ASHARE",
         currency: str = "RMB",
+        prev_close: float | None = None,
+        is_halted: bool = False,
+        enforce_ashare_rules: bool = True,
     ) -> Trade:
+        """模拟下单.
+
+        :param prev_close: 上一交易日收盘价；提供时启用涨跌停拦截
+        :param is_halted: 是否停牌；True 时直接拒单
+        :param enforce_ashare_rules: True 时启用 A 股交易制度（T+1 / 涨跌停 / 100 股粒度）
+        """
         side_norm = side.upper().strip()
         if side_norm not in VALID_SIDES:
             raise InvalidOrder(f"未知的 side: {side!r}")
@@ -334,10 +364,42 @@ class PaperBroker:
         if price <= 0:
             raise InvalidOrder(f"price 必须为正: {price}")
 
+        # ── A 股交易制度检查（A 股市场默认开启）── #
+        market_norm = market.upper()
+        is_ashare = market_norm == "ASHARE"
+        if enforce_ashare_rules and is_ashare:
+            # 停牌
+            if is_halted:
+                raise InvalidOrder(f"{code} 当日停牌，订单拒绝")
+            # 涨跌停：当 prev_close 提供时校验
+            if prev_close is not None and prev_close > 0:
+                # 创业板 / 科创板 ±20%；其他 ±10%
+                limit_pct = 0.20 if (
+                    code.startswith("300")
+                    or code.startswith("301")
+                    or code.startswith("688")
+                ) else 0.10
+                upper = round(prev_close * (1 + limit_pct), 2)
+                lower = round(prev_close * (1 - limit_pct), 2)
+                if price > upper + 1e-9:
+                    raise InvalidOrder(
+                        f"{code} 价格 {price:.2f} 超过涨停 {upper:.2f}（{limit_pct*100:.0f}%）"
+                    )
+                if price < lower - 1e-9:
+                    raise InvalidOrder(
+                        f"{code} 价格 {price:.2f} 低于跌停 {lower:.2f}（{limit_pct*100:.0f}%）"
+                    )
+            # 100 股粒度
+            if abs(qty_f - round(qty_f / 100) * 100) > 1e-6 or qty_f < 100:
+                raise InvalidOrder(
+                    f"A 股下单数量必须是 100 的整数倍且 ≥ 100，收到 {qty_f}"
+                )
+
         gross = price * qty_f
         commission = gross * self.commission
         cash_delta = -(gross + commission) if side_norm == "BUY" else (gross - commission)
         submitted_at = self._now_iso()
+        today_str = self._today_str()
 
         with self._connect() as conn:
             cash_now = float(
@@ -350,15 +412,31 @@ class PaperBroker:
                         f"BUY 需要 {gross + commission:.2f} 现金，账户仅有 {cash_now:.2f}"
                     )
                 self._apply_buy(conn, code, name, qty_f, price, market, currency)
+                # T+1：当日买入的部分进 qty 但**不**进 available_qty
+                if enforce_ashare_rules and is_ashare:
+                    conn.execute(
+                        "UPDATE positions SET last_buy_date = ? WHERE code = ?",
+                        (today_str, code),
+                    )
             else:  # SELL
                 pos = conn.execute(
-                    "SELECT qty FROM positions WHERE code = ?", (code,)
+                    "SELECT qty, available_qty FROM positions WHERE code = ?",
+                    (code,),
                 ).fetchone()
                 held = float(pos["qty"]) if pos else 0.0
-                if held < qty_f - 1e-9:
-                    raise InsufficientPosition(
-                        f"SELL 需要 {qty_f} {code}，账户仅持有 {held}"
-                    )
+                # T+1 检查
+                if enforce_ashare_rules and is_ashare:
+                    avail = float(pos["available_qty"]) if pos else 0.0
+                    if avail < qty_f - 1e-9:
+                        raise InsufficientPosition(
+                            f"SELL 需要 {qty_f:.0f} {code}，可用 {avail:.0f}（持仓 {held:.0f}，"
+                            f"差额受 T+1 限制）"
+                        )
+                else:
+                    if held < qty_f - 1e-9:
+                        raise InsufficientPosition(
+                            f"SELL 需要 {qty_f} {code}，账户仅持有 {held}"
+                        )
                 self._apply_sell(conn, code, qty_f)
 
             # 更新现金
@@ -424,15 +502,24 @@ class PaperBroker:
         market: str,
         currency: str,
     ) -> None:
+        """新建 / 增持持仓.
+
+        T+1：BUY 仅增加 ``qty``，不增加 ``available_qty``——后者由
+        :meth:`release_t1_locks` 在次日开盘前调用一次释放。
+        """
         existing = conn.execute(
             "SELECT qty, avg_cost FROM positions WHERE code = ?", (code,)
         ).fetchone()
         if existing is None:
             conn.execute(
                 "INSERT INTO positions "
-                "(code, name, qty, avg_cost, updated_at, market, currency) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (code, name, qty, price, self._now_iso(), market, currency),
+                "(code, name, qty, avg_cost, updated_at, market, currency, "
+                "available_qty, last_buy_date) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    code, name, qty, price, self._now_iso(),
+                    market, currency, 0, "",  # 当日买入全锁定
+                ),
             )
             return
         old_qty = float(existing["qty"])
@@ -449,18 +536,43 @@ class PaperBroker:
 
     def _apply_sell(self, conn: sqlite3.Connection, code: str, qty: float) -> None:
         row = conn.execute(
-            "SELECT qty FROM positions WHERE code = ?", (code,)
+            "SELECT qty, available_qty FROM positions WHERE code = ?", (code,)
         ).fetchone()
-        # 已经在 submit_order 内做过持仓检查，这里只是做更新
+        # 已经在 submit_order 内做过持仓 / available 检查，这里只做更新
         new_qty = float(row["qty"]) - qty
+        new_available = float(row["available_qty"]) - qty
+        if new_available < 0:
+            new_available = 0.0
         # 浮点容差：归零阈值
         if abs(new_qty) < 1e-9:
             conn.execute("DELETE FROM positions WHERE code = ?", (code,))
         else:
             conn.execute(
-                "UPDATE positions SET qty = ?, updated_at = ? WHERE code = ?",
-                (new_qty, self._now_iso(), code),
+                "UPDATE positions SET qty = ?, available_qty = ?, updated_at = ? "
+                "WHERE code = ?",
+                (new_qty, new_available, self._now_iso(), code),
             )
+
+    # ------------------------------------------------------------------ #
+    # T+1 释放（次日开盘前调一次）
+    # ------------------------------------------------------------------ #
+    def release_t1_locks(self, today: str | None = None) -> int:
+        """把 ``last_buy_date < today`` 的所有持仓的 ``available_qty`` 设为 ``qty``.
+
+        在每个交易日**开盘前**调用一次（如 ``daily_signal_scan`` 入口、broker.reset
+        之后等）。返回受影响的行数。
+        """
+        today_s = today or self._today_str()
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE positions SET available_qty = qty "
+                "WHERE last_buy_date = '' OR last_buy_date < ?",
+                (today_s,),
+            )
+            n = cur.rowcount or 0
+        if n:
+            logger.info("T+1 释放 %d 只持仓的可用数量", n)
+        return n
 
     def take_snapshot(
         self, prices: dict[str, float], date: str | None = None

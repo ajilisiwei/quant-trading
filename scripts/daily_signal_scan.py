@@ -476,6 +476,8 @@ def main(lookback_days: int = LOOKBACK_DAYS) -> None:
 
     # 打开模拟账户并补齐持仓估值需要的收盘价
     broker = open_paper_broker()
+    # T+1：开盘前释放昨日及更早买入的可用持仓
+    broker.release_t1_locks()
     prices = _collect_missing_prices(watchlist, prices, lookback_days=lookback_days)
     logger.info(
         "模拟账户 | 现金=%.2f 净值=%.2f 持仓=%d 当日盈亏=%+.2f%%",

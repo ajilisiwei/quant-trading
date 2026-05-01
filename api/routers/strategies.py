@@ -36,6 +36,17 @@ _STRATEGIES = [
             {"name": "stake", "type": "int", "default": 100, "min": 100, "step": 100, "label": "每笔股数"},
         ],
     },
+    {
+        "id": "rsi_reversal",
+        "name": "RsiReversal 超买超卖",
+        "description": "RSI 跌破 oversold 买入，涨破 overbought 卖出。震荡市表现较好。",
+        "params": [
+            {"name": "period", "type": "int", "default": 14, "min": 5, "max": 30, "label": "RSI 周期"},
+            {"name": "oversold", "type": "float", "default": 30.0, "min": 10.0, "max": 40.0, "step": 1.0, "label": "超卖阈值"},
+            {"name": "overbought", "type": "float", "default": 70.0, "min": 60.0, "max": 90.0, "step": 1.0, "label": "超买阈值"},
+            {"name": "stake", "type": "int", "default": 100, "min": 100, "step": 100, "label": "每笔股数"},
+        ],
+    },
 ]
 
 

@@ -43,22 +43,32 @@ DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "signals.db"
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS signals (
-    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-    run_id      TEXT    NOT NULL,
-    run_at      TEXT    NOT NULL,
-    type        TEXT    NOT NULL,
-    code        TEXT    NOT NULL,
-    name        TEXT,
-    price       REAL,
-    date        TEXT,
-    strategy    TEXT,
-    reason      TEXT,
-    risk_rule   TEXT,
-    risk_reason TEXT,
-    blocked     INTEGER NOT NULL DEFAULT 0
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id          TEXT    NOT NULL,
+    run_at          TEXT    NOT NULL,
+    type            TEXT    NOT NULL,
+    code            TEXT    NOT NULL,
+    name            TEXT,
+    price           REAL,
+    date            TEXT,
+    strategy        TEXT,
+    reason          TEXT,
+    risk_rule       TEXT,
+    risk_reason     TEXT,
+    blocked         INTEGER NOT NULL DEFAULT 0,
+    -- Phase D · 决策辅助
+    stop_loss       REAL,
+    take_profit     REAL,
+    suggested_qty   INTEGER,
+    -- Phase D · 事后表现追踪（cron 回填）
+    forward_return_5d  REAL,
+    forward_return_10d REAL,
+    forward_return_20d REAL
 );
 CREATE INDEX IF NOT EXISTS ix_signals_run_at ON signals (run_at DESC);
 CREATE INDEX IF NOT EXISTS ix_signals_code   ON signals (code);
+CREATE INDEX IF NOT EXISTS ix_signals_dedup
+    ON signals (code, type, strategy, run_at);
 """
 
 
@@ -86,6 +96,24 @@ class SignalStore:
     def _init_schema(self) -> None:
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+            self._migrate(conn)
+
+    def _migrate(self, conn: sqlite3.Connection) -> None:
+        """旧 DB 加 Phase D 列（幂等）。"""
+        cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(signals)").fetchall()
+        }
+        for col, ddl in (
+            ("stop_loss", "REAL"),
+            ("take_profit", "REAL"),
+            ("suggested_qty", "INTEGER"),
+            ("forward_return_5d", "REAL"),
+            ("forward_return_10d", "REAL"),
+            ("forward_return_20d", "REAL"),
+        ):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE signals ADD COLUMN {col} {ddl}")
 
     # --------------------------- 写入 --------------------------- #
     def record_run(
@@ -94,8 +122,12 @@ class SignalStore:
         blocked: Iterable[dict[str, Any]],
         run_id: str | None = None,
         run_at: str | None = None,
+        dedup_window_days: int = 0,
     ) -> str:
         """落库一次扫描结果。返回 ``run_id``（UUID4）。
+
+        :param dedup_window_days: > 0 时启用去重 — 若 ``window`` 天内同 code/type/strategy
+            已落过，本次跳过该信号（防止连续 N 天金叉重复推送）。0 = 不去重。
 
         失败时记 warning 但不抛 — store 是辅助路径，不阻断主流程。
         """
@@ -106,6 +138,8 @@ class SignalStore:
         ] + [
             (rid, ts, sig, True) for sig in blocked
         ]
+        if dedup_window_days > 0:
+            rows = self._dedup_rows(rows, dedup_window_days)
         if not rows:
             return rid
         try:
@@ -114,8 +148,9 @@ class SignalStore:
                     """
                     INSERT INTO signals
                         (run_id, run_at, type, code, name, price, date,
-                         strategy, reason, risk_rule, risk_reason, blocked)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         strategy, reason, risk_rule, risk_reason, blocked,
+                         stop_loss, take_profit, suggested_qty)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     [
                         (
@@ -131,6 +166,9 @@ class SignalStore:
                             sig.get("risk_rule"),
                             sig.get("risk_reason"),
                             1 if blocked_flag else 0,
+                            _to_float(sig.get("stop_loss")),
+                            _to_float(sig.get("take_profit")),
+                            _to_int(sig.get("suggested_qty")),
                         )
                         for (rid, ts, sig, blocked_flag) in rows
                     ],
@@ -138,6 +176,54 @@ class SignalStore:
         except sqlite3.Error as exc:  # noqa: BLE001
             logger.warning("写入 signals 历史失败: %s", exc)
         return rid
+
+    def _dedup_rows(
+        self,
+        rows: list[tuple[str, str, dict[str, Any], bool]],
+        window_days: int,
+    ) -> list[tuple[str, str, dict[str, Any], bool]]:
+        """从 rows 里剔除"近 N 日已存在 (code, type, strategy)"的项。"""
+        if not rows:
+            return rows
+        from datetime import timedelta
+
+        try:
+            run_at_str = rows[0][1]
+            run_at_dt = datetime.fromisoformat(run_at_str)
+        except Exception:  # noqa: BLE001
+            return rows
+        cutoff = (run_at_dt - timedelta(days=window_days)).isoformat(
+            timespec="seconds"
+        )
+        try:
+            with self._connect() as conn:
+                cur = conn.execute(
+                    "SELECT code, type, strategy FROM signals "
+                    "WHERE run_at >= ? AND blocked = 0",
+                    (cutoff,),
+                )
+                seen = {
+                    (r["code"], r["type"], r["strategy"])
+                    for r in cur.fetchall()
+                }
+        except sqlite3.Error:
+            return rows
+        out = []
+        for rid, ts, sig, blocked_flag in rows:
+            key = (
+                str(sig.get("code") or ""),
+                str(sig.get("type") or "HOLD"),
+                sig.get("strategy"),
+            )
+            if not blocked_flag and key in seen:
+                logger.info(
+                    "去重跳过 [%s] %s %s（%d 日内已推送）",
+                    key[2], key[1], key[0], window_days,
+                )
+                continue
+            out.append((rid, ts, sig, blocked_flag))
+            seen.add(key)
+        return out
 
     # --------------------------- 读取 --------------------------- #
     def list_signals(
@@ -236,6 +322,15 @@ class SignalStore:
 
 
 # --------------------------- helpers --------------------------- #
+def _to_int(v: Any) -> int | None:
+    if v is None:
+        return None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
 def _to_float(v: Any) -> float | None:
     if v is None:
         return None

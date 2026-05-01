@@ -138,6 +138,7 @@ def feishu_test(body: FeishuTestRequest | None = None) -> Envelope:
 @router.get("/system", response_model=Envelope, summary="系统健康综合")
 def system_health(broker: PaperBroker = Depends(get_broker)) -> Envelope:
     from signals.feishu import get_webhook_url
+    from api.auth import TOKEN_FILE, ENV_TOKEN
 
     db_path = Path(broker.db_path)
     db_size = db_path.stat().st_size if db_path.exists() else 0
@@ -176,6 +177,16 @@ def system_health(broker: PaperBroker = Depends(get_broker)) -> Envelope:
             "tasks": {
                 "status": "ok",
                 "last_run": None,
+            },
+            "auth": {
+                # 当前生效 token 的来源：env / file / 进程内（runtime fallback）
+                "token_source": (
+                    "env" if os.environ.get(ENV_TOKEN, "").strip()
+                    else "file" if TOKEN_FILE.exists()
+                    else "runtime"
+                ),
+                "token_file_path": str(TOKEN_FILE),
+                "token_file_exists": TOKEN_FILE.exists(),
             },
         }
     )

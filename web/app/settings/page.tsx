@@ -299,6 +299,34 @@ function SystemTab() {
               k="Cache Size"
               v={formatBytes(sys.data.data.cache_size_bytes)}
             />
+            {sys.data.auth && (
+              <>
+                <Row
+                  k="API Token Source"
+                  v={
+                    <span
+                      className={
+                        sys.data.auth.token_source === "env"
+                          ? "text-up"
+                          : sys.data.auth.token_source === "file"
+                            ? "text-ink-primary"
+                            : "text-warn"
+                      }
+                    >
+                      {sys.data.auth.token_source}
+                    </span>
+                  }
+                />
+                <Row
+                  k="Token File"
+                  v={
+                    sys.data.auth.token_file_exists
+                      ? sys.data.auth.token_file_path
+                      : "(不存在)"
+                  }
+                />
+              </>
+            )}
           </dl>
         </Frame>
       )}
@@ -532,7 +560,7 @@ function StatusBadge({ ok }: { ok: boolean }) {
   );
 }
 
-function Row({ k, v }: { k: string; v: string }) {
+function Row({ k, v }: { k: string; v: React.ReactNode }) {
   return (
     <div className="flex justify-between gap-3 py-1 border-b border-line-subtle">
       <dt className="text-ink-tertiary mono">{k}</dt>

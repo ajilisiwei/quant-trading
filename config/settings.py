@@ -98,9 +98,13 @@ class Settings:
 
         merged: dict[str, Any] = _settings_to_dict(base or cls())
         valid_keys = {f.name for f in fields(cls)}
+        # 已知"被其他模块独立解析"的顶层键，这里不报警（避免 spam）：
+        # - feishu/backtest/markets/portfolio/broker/risk 各自有专门的 loader
+        siblings = {"feishu", "backtest", "markets", "portfolio", "broker", "risk"}
         for k, v in raw.items():
             if k not in valid_keys:
-                logger.warning("忽略未知配置项: %s", k)
+                if k not in siblings:
+                    logger.warning("忽略未知配置项: %s", k)
                 continue
             merged[k] = _coerce(v, _field_type(cls, k))
         return cls(**merged)

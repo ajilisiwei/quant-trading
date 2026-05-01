@@ -108,10 +108,10 @@ class TestBuy:
 class TestSell:
     def test_reduces_position_and_increases_cash(self, broker: PaperBroker) -> None:
         broker.submit_order("000001", "平安", "BUY", 10.0, 200)
+        broker.release_t1_locks(today="9999-01-01")  # 模拟 T+1 释放
         cash_before_sell = broker.get_cash()
         trade = broker.submit_order("000001", "平安", "SELL", 12.0, 100)
         assert trade.side == "SELL"
-        # cash_delta = +1200 - commission
         expected_delta = 12.0 * 100 - 12.0 * 100 * 2.5e-4
         assert trade.cash_delta == pytest.approx(expected_delta)
         assert broker.get_cash() == pytest.approx(cash_before_sell + expected_delta)
@@ -120,11 +120,13 @@ class TestSell:
 
     def test_full_sell_removes_position(self, broker: PaperBroker) -> None:
         broker.submit_order("000001", "平安", "BUY", 10.0, 100)
+        broker.release_t1_locks(today="9999-01-01")
         broker.submit_order("000001", "平安", "SELL", 11.0, 100)
         assert broker.get_positions({}) == {}
 
     def test_insufficient_position_raises(self, broker: PaperBroker) -> None:
         broker.submit_order("000001", "平安", "BUY", 10.0, 100)
+        broker.release_t1_locks(today="9999-01-01")
         with pytest.raises(InsufficientPosition):
             broker.submit_order("000001", "平安", "SELL", 12.0, 200)
 
@@ -226,15 +228,18 @@ class TestSnapshot:
 class TestTradesLog:
     def test_list_trades_in_reverse_order(self, broker: PaperBroker) -> None:
         broker.submit_order("000001", "A", "BUY", 10.0, 100)
-        broker.submit_order("600519", "B", "BUY", 1700.0, 10)
+        # qty=10 不是 100 倍数，关掉 A 股规则只测排序逻辑
+        broker.submit_order("600519", "B", "BUY", 1700.0, 10, enforce_ashare_rules=False)
         trades = broker.list_trades(limit=10)
         assert len(trades) == 2
-        assert trades[0].code == "600519"  # 最新在前
+        assert trades[0].code == "600519"
         assert trades[1].code == "000001"
 
     def test_limit(self, broker: PaperBroker) -> None:
         for _ in range(5):
-            broker.submit_order("000001", "A", "BUY", 10.0, 1)
+            broker.submit_order(
+                "000001", "A", "BUY", 10.0, 1, enforce_ashare_rules=False
+            )
         assert len(broker.list_trades(limit=3)) == 3
         assert len(broker.list_trades(limit=0)) == 0
 
@@ -413,3 +418,77 @@ class TestReset:
         broker.reset()
         broker.reset()  # 不抛
         assert broker.get_cash() == broker.get_initial_cash()
+
+
+# ---------------------------------------------------------------------- #
+# Phase B · A 股交易制度（T+1 / 涨跌停 / 停牌 / 100 股粒度）
+# ---------------------------------------------------------------------- #
+class TestAShareRules:
+    def test_t1_blocks_same_day_sell(self, broker: PaperBroker) -> None:
+        broker.submit_order("000001", "平安", "BUY", 10.0, 200)
+        # 当日卖出应被 T+1 拦截（available_qty = 0）
+        with pytest.raises(InsufficientPosition, match="T\\+1"):
+            broker.submit_order("000001", "平安", "SELL", 12.0, 100)
+
+    def test_t1_release_unlocks_next_day(self, broker: PaperBroker) -> None:
+        broker.submit_order("000001", "平安", "BUY", 10.0, 200)
+        # 模拟次日开盘前 release
+        broker.release_t1_locks(today="9999-01-01")
+        # 现在可以卖出
+        trade = broker.submit_order("000001", "平安", "SELL", 12.0, 100)
+        assert trade.side == "SELL"
+
+    def test_price_limit_up_blocks_buy(self, broker: PaperBroker) -> None:
+        # 主板 ±10%；prev_close=10.0 → 涨停 11.00
+        with pytest.raises(InvalidOrder, match="涨停"):
+            broker.submit_order(
+                "000001", "平安", "BUY", 11.50, 100, prev_close=10.0
+            )
+
+    def test_price_limit_down_blocks_sell(self, broker: PaperBroker) -> None:
+        # 先建仓 + 释放 T+1
+        broker.submit_order("000001", "平安", "BUY", 10.0, 100)
+        broker.release_t1_locks(today="9999-01-01")
+        # 跌停 9.00；卖 8.50 → 拒
+        with pytest.raises(InvalidOrder, match="跌停"):
+            broker.submit_order(
+                "000001", "平安", "SELL", 8.50, 100, prev_close=10.0
+            )
+
+    def test_chinext_uses_20pct_limit(self, broker: PaperBroker) -> None:
+        # 创业板 (300xxx) ±20%
+        # prev_close 10 → 涨停 12.00；11.50 在区间内 OK
+        trade = broker.submit_order(
+            "300750", "宁德时代", "BUY", 11.50, 100, prev_close=10.0
+        )
+        assert trade.side == "BUY"
+        # 12.50 超过涨停
+        with pytest.raises(InvalidOrder, match="涨停"):
+            broker.submit_order(
+                "300750", "宁德时代", "BUY", 12.50, 100, prev_close=10.0
+            )
+
+    def test_halt_blocks_order(self, broker: PaperBroker) -> None:
+        with pytest.raises(InvalidOrder, match="停牌"):
+            broker.submit_order(
+                "000001", "平安", "BUY", 10.0, 100, is_halted=True
+            )
+
+    def test_lot_size_must_be_multiple_of_100(self, broker: PaperBroker) -> None:
+        with pytest.raises(InvalidOrder, match="100"):
+            broker.submit_order("000001", "平安", "BUY", 10.0, 50)
+        with pytest.raises(InvalidOrder, match="100"):
+            broker.submit_order("000001", "平安", "BUY", 10.0, 150)
+
+    def test_disable_rules_for_test_paths(self, broker: PaperBroker) -> None:
+        # enforce_ashare_rules=False 时所有规则关闭
+        broker.submit_order(
+            "000001", "平安", "BUY", 10.0, 50, enforce_ashare_rules=False
+        )
+        broker.submit_order(
+            "000001", "平安", "SELL", 12.0, 30,
+            enforce_ashare_rules=False,
+        )
+        # 持仓 = 50 - 30 = 20
+        positions = broker.get_positions({})
+        assert positions["000001"].qty == 20

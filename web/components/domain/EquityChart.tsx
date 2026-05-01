@@ -157,13 +157,22 @@ export function EquityChart({
             <StatCol
               label="夏普 (年化)"
               value={
-                Number.isFinite(stats.sharpe) ? stats.sharpe.toFixed(2) : "—"
+                filtered.length < 30
+                  ? "样本不足"
+                  : Number.isFinite(stats.sharpe)
+                    ? stats.sharpe.toFixed(2)
+                    : "—"
               }
+              tone={filtered.length < 30 ? undefined : undefined}
             />
             <Divider />
             <StatCol
               label="波动"
-              value={formatPercent(stats.volatility, { sign: false })}
+              value={
+                filtered.length < 30
+                  ? "样本不足"
+                  : formatPercent(stats.volatility, { sign: false })
+              }
             />
             {baselineStats && (
               <>

@@ -13,7 +13,9 @@ class Position:
     """单只标的的当前持仓快照.
 
     :param qty: 数量。A 股为整数（如 100 股），加密货币为浮点（如 0.0001 BTC）。
-        类型 ``float`` 兼容两者；显示时由 ``markets.format_quantity`` 按市场决定精度。
+    :param available_qty: 可卖数量。A 股 T+1 限制下，当日买入的部分进 ``qty`` 但
+        ``available_qty`` 仍按昨日为准；次日开盘前 ``broker.release_t1_locks`` 释放。
+        默认 = ``qty``（非 A 股或加密币种不区分）。
     """
 
     code: str
@@ -21,8 +23,9 @@ class Position:
     qty: float               # A 股 100 股 / 加密 0.0001 BTC 都用 float
     cost: float              # 平均成本价
     market_value: float      # 当前市值（最近收盘价 × qty）
-    market: str = "ASHARE"   # 默认 A 股
-    currency: str = "RMB"    # 计价币
+    market: str = "ASHARE"
+    currency: str = "RMB"
+    available_qty: float = 0.0
 
 
 @dataclass(frozen=True)

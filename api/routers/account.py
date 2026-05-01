@@ -55,16 +55,17 @@ def list_positions(
     offset: int = Query(0, ge=0),
     broker: PaperBroker = Depends(get_broker),
 ) -> Envelope:
-    """返回当前所有持仓（按 cost 估值，prices 暂不接入行情）.
+    """返回当前所有持仓（cost 估值；name 缺失时用全市场名册兜底）."""
+    from data.stock_names import get_name_map
 
-    持仓本身已是稳定集合，``items`` 总数等于全量持仓；分页对前端展示有用。
-    """
+    name_map = get_name_map()
     positions = broker.get_positions({})
     all_items = [
         {
             "code": p.code,
-            "name": p.name,
+            "name": p.name or name_map.get(p.code) or "",
             "qty": p.qty,
+            "available_qty": getattr(p, "available_qty", p.qty),
             "cost": p.cost,
             "market_value": p.market_value,
             "market": p.market,
@@ -142,6 +143,28 @@ class ManualOrderRequest(BaseModel):
     currency: str = Field("RMB", min_length=1, max_length=8)
 
 
+def _try_lookup_prev_close(code: str, market: str) -> float | None:
+    """从本地 daily 缓存找最近一根 close 作为 prev_close.
+
+    用于 A 股涨跌停校验。失败 / 非 A 股 / 缺数据时返回 None（不强制校验）。
+    """
+    if market.upper() != "ASHARE":
+        return None
+    from pathlib import Path
+    PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+    daily = PROJECT_ROOT / "data" / "daily" / f"{code}.parquet"
+    if not daily.exists():
+        return None
+    try:
+        import pandas as pd
+        df = pd.read_parquet(daily, columns=["date", "close"])
+        if df.empty:
+            return None
+        return float(df["close"].iloc[-1])
+    except Exception:  # noqa: BLE001
+        return None
+
+
 @router.post(
     "/manual_order",
     response_model=Envelope,
@@ -185,7 +208,10 @@ def manual_order(
             },
         )
 
-    # 2) 风控通过 → 真正下单
+    # 2) 自动检测 prev_close（用于涨跌停校验）
+    prev_close = _try_lookup_prev_close(body.code, body.market.upper())
+
+    # 3) 风控通过 → 真正下单（A 股市场默认启用 T+1 / 涨跌停 / 100 股粒度）
     trade = broker.submit_order(
         code=body.code,
         name=body.name,
@@ -195,6 +221,7 @@ def manual_order(
         note=body.note,
         market=body.market.upper(),
         currency=body.currency.upper(),
+        prev_close=prev_close,
     )
     return success(
         {

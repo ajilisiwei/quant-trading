@@ -29,6 +29,7 @@ from backtest import (
 )
 from backtest.optimizer import grid_search
 from strategies.mean_reversion import MeanReversion
+from strategies.rsi import RsiReversal
 from strategies.sma_cross import SmaCross
 
 logger = logging.getLogger(__name__)
@@ -43,6 +44,7 @@ router = APIRouter(
 _STRATEGY_REGISTRY: dict[str, type[bt.Strategy]] = {
     "sma_cross": SmaCross,
     "mean_reversion": MeanReversion,
+    "rsi_reversal": RsiReversal,
 }
 
 

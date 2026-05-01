@@ -89,3 +89,65 @@ def get_data_last_date(stock_code: str, data_type: str = "daily") -> pd.Timestam
     if df.empty or "date" not in df.columns:
         return None
     return pd.to_datetime(df["date"]).max()
+
+
+def get_data_date_range(
+    stock_code: str, data_type: str = "daily"
+) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    """返回已存数据的 ``(first, last)`` 交易日；不存在 / 为空返回 ``None``."""
+    path = get_stock_path(stock_code, data_type=data_type)
+    if not path.exists():
+        return None
+    try:
+        df = load_dataframe(path)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("读取 %s 失败: %s", path, exc)
+        return None
+    if df.empty or "date" not in df.columns:
+        return None
+    dates = pd.to_datetime(df["date"])
+    return dates.min(), dates.max()
+
+
+def verify_completeness(
+    stock_code: str,
+    expected_start: str,
+    expected_end: str,
+    data_type: str = "daily",
+) -> dict[str, object]:
+    """检查本地缓存是否覆盖 ``[expected_start, expected_end]``.
+
+    返回字典含 ``exists / row_count / actual_start / actual_end /
+    missing_start_days / missing_end_days / complete``，纯查询无副作用。
+    """
+    rng = get_data_date_range(stock_code, data_type=data_type)
+    exp_start = pd.to_datetime(expected_start)
+    exp_end = pd.to_datetime(expected_end)
+    if rng is None:
+        return {
+            "exists": False,
+            "row_count": 0,
+            "actual_start": None,
+            "actual_end": None,
+            "missing_start_days": (exp_end - exp_start).days,
+            "missing_end_days": 0,
+            "complete": False,
+        }
+    actual_start, actual_end = rng
+    miss_start = max(0, (actual_start - exp_start).days)
+    miss_end = max(0, (exp_end - actual_end).days)
+    try:
+        df_count = len(
+            load_dataframe(get_stock_path(stock_code, data_type=data_type))
+        )
+    except Exception:  # noqa: BLE001
+        df_count = 0
+    return {
+        "exists": True,
+        "row_count": df_count,
+        "actual_start": actual_start.strftime("%Y-%m-%d"),
+        "actual_end": actual_end.strftime("%Y-%m-%d"),
+        "missing_start_days": miss_start,
+        "missing_end_days": miss_end,
+        "complete": miss_start == 0 and miss_end == 0,
+    }
