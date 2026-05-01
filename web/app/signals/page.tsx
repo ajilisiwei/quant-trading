@@ -97,7 +97,7 @@ export default function SignalsPage() {
   return (
     <div>
       <PageHeader
-        title="Signals"
+        title="信号"
         badges={
           <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
             SCAN

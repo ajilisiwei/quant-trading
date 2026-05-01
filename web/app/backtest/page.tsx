@@ -37,7 +37,7 @@ export default function BacktestPage() {
   return (
     <div>
       <PageHeader
-        title="Backtest"
+        title="回测"
         badges={
           <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
             SYNC
@@ -58,7 +58,7 @@ export default function BacktestPage() {
             { id: "single", label: "单股" },
             { id: "portfolio", label: "组合" },
             { id: "optimize", label: "网格搜索" },
-            { id: "sweep", label: "Watchlist Sweep" },
+            { id: "sweep", label: "全表扫描" },
           ]}
         />
       </div>
@@ -1686,7 +1686,7 @@ function SweepTab() {
               className="w-full h-8 mt-2 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium disabled:opacity-60 flex items-center justify-center gap-1.5"
             >
               <Play className="w-3.5 h-3.5" strokeWidth={2} fill="currentColor" />
-              {run.isPending ? "运行中…" : "Sweep watchlist"}
+              {run.isPending ? "运行中…" : "扫描 Watchlist"}
             </button>
             {run.error && <ErrorBanner error={run.error} />}
             <p className="mono text-[10px] text-ink-tertiary">

@@ -25,13 +25,13 @@ interface NavItem {
 }
 
 const NAV: NavItem[] = [
-  { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
-  { label: "Market", href: "/market", icon: TrendingUp },
-  { label: "Backtest", href: "/backtest", icon: Activity },
-  { label: "Signals", href: "/signals", icon: Radio },
-  { label: "Account", href: "/account", icon: Wallet },
-  { label: "Risk", href: "/risk", icon: Shield },
-  { label: "Settings", href: "/settings", icon: Settings },
+  { label: "控制台", href: "/dashboard", icon: LayoutDashboard },
+  { label: "行情", href: "/market", icon: TrendingUp },
+  { label: "回测", href: "/backtest", icon: Activity },
+  { label: "信号", href: "/signals", icon: Radio },
+  { label: "账户", href: "/account", icon: Wallet },
+  { label: "风控", href: "/risk", icon: Shield },
+  { label: "设置", href: "/settings", icon: Settings },
 ];
 
 interface SidebarProps {
@@ -123,7 +123,7 @@ export function Sidebar({ mobileOpen = false, onMobileClose }: SidebarProps) {
               >
                 <Icon className="w-3.5 h-3.5" strokeWidth={1.5} />
                 <span className="flex-1">{item.label}</span>
-                {item.label === "Signals" && (passed > 0 || blocked > 0) && (
+                {item.href === "/signals" && (passed > 0 || blocked > 0) && (
                   <span className="flex items-center gap-1">
                     {passed > 0 && (
                       <span className="mono text-[9.5px] px-1 h-3.5 inline-flex items-center bg-up/15 text-up">

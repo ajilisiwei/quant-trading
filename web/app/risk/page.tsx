@@ -21,7 +21,7 @@ export default function RiskPage() {
   return (
     <div>
       <PageHeader
-        title="Risk"
+        title="风控"
         badges={
           <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
             RULES

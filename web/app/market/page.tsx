@@ -62,7 +62,7 @@ export default function MarketPage() {
   return (
     <div>
       <PageHeader
-        title="Market"
+        title="行情"
         badges={
           <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
             CACHE

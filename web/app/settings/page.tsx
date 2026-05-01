@@ -29,7 +29,7 @@ export default function SettingsPage() {
   return (
     <div>
       <PageHeader
-        title="Settings"
+        title="设置"
         badges={
           <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
             CONFIG
