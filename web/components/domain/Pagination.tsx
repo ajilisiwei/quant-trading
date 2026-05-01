@@ -70,13 +70,12 @@ export function Pagination({
           每页
           <Select
             size="sm"
-            value={pageSize}
-            onChange={(e) =>
-              onPageSizeChange(Number(e.target.value) as PageSize)
-            }
+            value={String(pageSize)}
+            onChange={(v) => onPageSizeChange(Number(v) as PageSize)}
+            aria-label="每页行数"
           >
             {pageSizeOptions.map((s) => (
-              <option key={s} value={s}>
+              <option key={s} value={String(s)}>
                 {s}
               </option>
             ))}

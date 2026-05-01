@@ -377,26 +377,60 @@ const pager = usePagination(allTrials, {
 
 ### 受控控件 — 严禁裸用 `<select>`
 
-> **所有下拉框必须使用 `components/domain/Select`**；裸用 native `<select>` 会带入操作系统默认外观，与 design tokens 完全不协调（macOS 灰色立体按钮 / Windows 白底箭头），且暗色主题下基本不可读。
+> **所有下拉框必须使用 `components/domain/Select`**。裸用 native `<select>`（即使套
+> `appearance: none`）只能改触发器外观，**弹出列表仍是 OS 原生**（macOS 灰色卡片
+> / Windows 白底），与 design tokens 完全不协调。
 
-`Select` 组件内部仍使用原生 `<select>`，但通过 `appearance: none` 抹掉系统外观，保留：
+`Select` 组件**完全自绘**（不依赖 native select 的弹层）：
 
-- 键盘可达性（`Tab`/方向键全部正常）
-- 移动端 native picker（iOS / Android 各自的滚轮）
-- 屏幕阅读器语义
+- **触发器**：button 元素，mono / 12px / `bg-base` / 1px `line-subtle` 边线 /
+  hover `line` / focus + open 时收到 `accent` / 右侧 lucide `ChevronDown` 旋转 180°
+- **弹层**：`<ul role="listbox">` 绝对定位 `top-full mt-1`，`bg-elevated` / 1px `line` /
+  popover shadow / 自定义滚动条 / 最大高度 `max-h-60`
+- **选项**：hover / 键盘高亮 → `bg-accent/10 text-accent`；当前选中 → 右侧 ✓ accent
+  / disabled 项透明度 40%
 
-视觉规范与 `<input>` 完全对齐：mono / 12px / `bg-base` / 1px `border-line-subtle` / focus 收缩到 accent。右侧自绘 lucide `ChevronDown` 替代系统箭头。
+可达性：
+
+- ARIA：触发器 `role="combobox" aria-expanded aria-haspopup="listbox"`；
+  弹层 `role="listbox"`；选项 `role="option" aria-selected`
+- 键盘：Tab 进入；空格/Enter/↓ 打开；↑↓ 移动；Home/End 头/尾；Enter 选中；Esc 关闭
+- 鼠标：触发器点开/关；点击外部自动关闭；hover 即同步键盘高亮
+- 隐藏 `<input type="hidden" name>` 让原生表单 submit 仍可拿到 value（传 `name` 时）
+
+API（与 native event 不同 —— ``onChange`` 直接收 value 字符串）：
 
 ```tsx
 import { Select } from "@/components/domain/Select";
 
-<Select value={v} onChange={(e) => setV(e.target.value)} wrapperClassName="w-full">
-  <option value="a">A</option>
-  <option value="b">B</option>
+// 1) <option> children — 与 native 习惯一致
+<Select
+  value={strategyId}
+  onChange={setStrategyId}              // 直接 (value: string) => void
+  wrapperClassName="w-full"
+  aria-label="策略"
+>
+  <option value="sma_cross">sma_cross</option>
+  <option value="mean_reversion">mean_reversion</option>
 </Select>
+
+// 2) options 数组 — label 可以是任意 ReactNode（图标 / 复合排版）
+<Select
+  value={pageSize}
+  onChange={(v) => setPageSize(Number(v) as PageSize)}
+  options={[
+    { value: "20", label: "20" },
+    { value: "50", label: "50" },
+    { value: "100", label: "100" },
+  ]}
+  size="sm"
+/>
 ```
 
-尺寸：`size="md"` (h-8，默认表单用) / `size="sm"` (h-7，分页器 / topbar 用)。
+尺寸：`size="md"` (h-8，默认表单用) / `size="sm"` (h-7，分页器 / 工具栏用)。
+
+> **不要回退**：以前的"裸 native + appearance:none"方案已废弃；此方案下弹层是 OS
+> 原生外观，违反"系统统一"原则。所有新代码必须用 `Select` 组件。
 
 ### 数字格式化
 

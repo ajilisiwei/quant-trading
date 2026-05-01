@@ -148,8 +148,9 @@ function SingleTab() {
               {strategies.data && (
                 <Select
                   value={strategyId}
-                  onChange={(e) => setStrategyId(e.target.value)}
+                  onChange={setStrategyId}
                   wrapperClassName="w-full"
+                  aria-label="策略"
                 >
                   {strategies.data.items.map((s) => (
                     <option key={s.id} value={s.id}>
@@ -550,8 +551,9 @@ function OptimizeTab() {
             <Field label="策略">
               <Select
                 value={strategyId}
-                onChange={(e) => setStrategyId(e.target.value)}
+                onChange={setStrategyId}
                 wrapperClassName="w-full"
+                aria-label="策略"
               >
                 <option value="sma_cross">sma_cross</option>
                 <option value="mean_reversion">mean_reversion</option>
@@ -578,8 +580,9 @@ function OptimizeTab() {
             <Field label="排序指标">
               <Select
                 value={metric}
-                onChange={(e) => setMetric(e.target.value)}
+                onChange={setMetric}
                 wrapperClassName="w-full"
+                aria-label="排序指标"
               >
                 <option value="sharpe_ratio">sharpe_ratio</option>
                 <option value="total_return_pct">total_return_pct</option>
