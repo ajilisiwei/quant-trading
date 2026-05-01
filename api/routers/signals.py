@@ -16,9 +16,11 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 
 from api.auth import require_token
 from api.envelope import Envelope, success
+from api.errors import APIError, Code
 from api.state import SCAN_CACHE
 from api.tasks import REGISTRY
 from risk import filter_signals, load_risk_rules
@@ -251,6 +253,53 @@ def history(
         type_filter=type_filter, code=code, blocked=blocked, since=since
     )
     return success({"items": items, "total": total, "limit": limit, "offset": offset})
+
+
+# ---------------------------------------------------------------------- #
+# Sprint 3 · P1-12 — 半自动审核
+# ---------------------------------------------------------------------- #
+@router.get(
+    "/pending",
+    response_model=Envelope,
+    summary="待审核信号（放行 + 未决策，默认仅 BUY）",
+)
+def pending(
+    limit: int = Query(50, ge=1, le=200),
+    type_filter: str | None = Query("BUY", alias="type"),
+) -> Envelope:
+    items = get_default_store().list_pending(
+        limit=limit, type_filter=type_filter
+    )
+    return success({"items": items, "total": len(items)})
+
+
+class DecideRequest(BaseModel):
+    decision: str = Field(..., pattern="^(approve|reject)$")
+    note: str = Field("", max_length=300)
+
+
+@router.post(
+    "/{signal_id}/decide",
+    response_model=Envelope,
+    summary="对单条放行信号录入审核结果（approve / reject）",
+)
+def decide(signal_id: int, body: DecideRequest) -> Envelope:
+    store = get_default_store()
+    sig = store.get_signal(signal_id)
+    if sig is None:
+        raise APIError(f"信号 {signal_id} 不存在", code=Code.NOT_FOUND)
+    if sig.get("blocked"):
+        raise APIError(
+            f"信号 {signal_id} 已被风控拦截，无法审核",
+            code=Code.BAD_REQUEST,
+        )
+    ok = store.record_decision(signal_id, body.decision, note=body.note)
+    if not ok:
+        raise APIError(
+            f"信号 {signal_id} 决策写入失败", code=Code.INTERNAL_ERROR
+        )
+    updated = store.get_signal(signal_id)
+    return success(updated)
 
 
 # ---------------------------------------------------------------------- #

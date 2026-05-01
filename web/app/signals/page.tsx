@@ -5,7 +5,7 @@ import {
   Pagination,
   type PageSize,
 } from "@/components/domain/Pagination";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play, X } from "lucide-react";
 import { api, subscribeSSE } from "@/lib/api";
 import { formatAmount, formatRelativeTime } from "@/lib/format";
@@ -27,7 +27,7 @@ import {
   SectionSkeleton,
 } from "@/components/domain/States";
 
-type TabId = "today" | "history";
+type TabId = "today" | "pending" | "history";
 
 interface ScanProgressState {
   current: number;
@@ -193,10 +193,13 @@ export default function SignalsPage() {
                 today.data?.total ??
                 (today.data?.passed ?? 0) + (today.data?.blocked ?? 0),
             },
+            { id: "pending", label: "待审核" },
             { id: "history", label: "历史" },
           ]}
         />
       </div>
+
+      {tab === "pending" && <PendingTab />}
 
       {tab === "today" && (
         <div className="space-y-4">
@@ -402,6 +405,151 @@ function HistoryTab() {
         </Frame>
       </div>
     </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+// Pending review (P1-12)
+// ─────────────────────────────────────────────────────────── //
+function PendingTab() {
+  const queryClient = useQueryClient();
+  const list = useQuery({
+    queryKey: ["signals", "pending"],
+    queryFn: () =>
+      api<{ items: SignalHistoryRow[]; total: number }>(
+        "/api/signals/pending?limit=50&type=BUY",
+      ),
+    refetchInterval: 30_000,
+  });
+
+  const decide = useMutation({
+    mutationFn: (body: {
+      id: number;
+      decision: "approve" | "reject";
+      note?: string;
+    }) =>
+      api<SignalHistoryRow>(`/api/signals/${body.id}/decide`, {
+        method: "POST",
+        body: { decision: body.decision, note: body.note ?? "" },
+      }),
+    onSuccess: () =>
+      queryClient.invalidateQueries({ queryKey: ["signals", "pending"] }),
+  });
+
+  return (
+    <Frame
+      title="pending_review"
+      meta={`${list.data?.total ?? 0} 条 · 待人工确认`}
+    >
+      {list.isLoading && <SectionSkeleton height={200} />}
+      {list.error && <ErrorBanner error={list.error} />}
+      {list.data && list.data.items.length === 0 && (
+        <EmptyState
+          title="没有待审核的信号"
+          description="放行的 BUY 信号会在这里等待人工 approve / reject"
+        />
+      )}
+      {list.data && list.data.items.length > 0 && (
+        <div className="overflow-x-auto overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-420px)] min-h-[300px]">
+          <table className="w-full text-[11.5px] min-w-[820px]">
+            <thead className="sticky top-0 z-[1] bg-surface">
+              <tr className="border-b border-line-subtle bg-base/40">
+                <th className="label-caps text-left py-2 pl-3 font-medium">
+                  run_at
+                </th>
+                <th className="label-caps text-left py-2 font-medium">
+                  code
+                </th>
+                <th className="label-caps text-left py-2 font-medium">
+                  name
+                </th>
+                <th className="label-caps text-right py-2 font-medium">
+                  price
+                </th>
+                <th className="label-caps text-right py-2 font-medium">
+                  SL/TP
+                </th>
+                <th className="label-caps text-left py-2 font-medium">
+                  strategy
+                </th>
+                <th className="label-caps text-left py-2 font-medium">
+                  reason
+                </th>
+                <th className="label-caps text-right py-2 pr-3 font-medium">
+                  操作
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.data.items.map((r) => (
+                <tr
+                  key={r.id}
+                  className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
+                >
+                  <td className="mono text-ink-tertiary pl-3">
+                    {r.run_at.replace("T", " ")}
+                  </td>
+                  <td className="mono text-ink-secondary">{r.code}</td>
+                  <td className="truncate max-w-[120px]">{r.name ?? "—"}</td>
+                  <td className="mono text-right">
+                    {r.price === null || r.price === undefined
+                      ? "—"
+                      : r.price.toFixed(2)}
+                  </td>
+                  <td className="mono text-right text-[10.5px] whitespace-nowrap">
+                    {r.stop_loss != null || r.take_profit != null ? (
+                      <>
+                        <span className="text-down">
+                          {r.stop_loss != null
+                            ? r.stop_loss.toFixed(2)
+                            : "—"}
+                        </span>
+                        <span className="text-ink-tertiary mx-0.5">/</span>
+                        <span className="text-up">
+                          {r.take_profit != null
+                            ? r.take_profit.toFixed(2)
+                            : "—"}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="text-ink-muted">—</span>
+                    )}
+                  </td>
+                  <td className="mono text-ink-tertiary truncate max-w-[120px]">
+                    {r.strategy ?? "—"}
+                  </td>
+                  <td className="text-ink-secondary truncate max-w-[180px]">
+                    {r.reason ?? "—"}
+                  </td>
+                  <td className="text-right pr-3 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        decide.mutate({ id: r.id, decision: "approve" })
+                      }
+                      disabled={decide.isPending}
+                      className="h-6 px-2 mono text-[10.5px] border border-up/40 text-up hover:bg-up/10 disabled:opacity-50 mr-1"
+                    >
+                      approve
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        decide.mutate({ id: r.id, decision: "reject" })
+                      }
+                      disabled={decide.isPending}
+                      className="h-6 px-2 mono text-[10.5px] border border-down/40 text-down hover:bg-down/10 disabled:opacity-50"
+                    >
+                      reject
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Frame>
   );
 }
 

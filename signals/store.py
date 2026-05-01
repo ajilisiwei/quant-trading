@@ -63,12 +63,21 @@ CREATE TABLE IF NOT EXISTS signals (
     -- Phase D · 事后表现追踪（cron 回填）
     forward_return_5d  REAL,
     forward_return_10d REAL,
-    forward_return_20d REAL
+    forward_return_20d REAL,
+    -- Sprint 3 · P1-12 半自动审核
+    decision        TEXT,      -- 'approve' / 'reject' / NULL（待审核）
+    decided_at      TEXT,
+    decision_note   TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_signals_run_at ON signals (run_at DESC);
 CREATE INDEX IF NOT EXISTS ix_signals_code   ON signals (code);
 CREATE INDEX IF NOT EXISTS ix_signals_dedup
     ON signals (code, type, strategy, run_at);
+"""
+
+# 依赖 ALTER 之后才存在的列，必须 migrate 后再建。
+_POST_MIGRATE_SCHEMA = """
+CREATE INDEX IF NOT EXISTS ix_signals_decision ON signals (decision);
 """
 
 
@@ -97,6 +106,8 @@ class SignalStore:
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
             self._migrate(conn)
+            # 部分索引依赖 migrate 之后才存在的列
+            conn.executescript(_POST_MIGRATE_SCHEMA)
 
     def _migrate(self, conn: sqlite3.Connection) -> None:
         """旧 DB 加 Phase D 列（幂等）。"""
@@ -111,6 +122,10 @@ class SignalStore:
             ("forward_return_5d", "REAL"),
             ("forward_return_10d", "REAL"),
             ("forward_return_20d", "REAL"),
+            # Sprint 3 · P1-12
+            ("decision", "TEXT"),
+            ("decided_at", "TEXT"),
+            ("decision_note", "TEXT"),
         ):
             if col not in cols:
                 conn.execute(f"ALTER TABLE signals ADD COLUMN {col} {ddl}")
@@ -299,6 +314,58 @@ class SignalStore:
             n = cur.rowcount or 0
         logger.warning("SignalStore.clear: 删除 %d 行历史信号", n)
         return int(n)
+
+    # --------------------------- 决策（P1-12 半自动审核） --------------------------- #
+    def record_decision(
+        self,
+        signal_id: int,
+        decision: str,
+        note: str = "",
+        decided_at: str | None = None,
+    ) -> bool:
+        """对单条信号写入审核结果（approve / reject）。
+
+        :returns: 是否更新成功（False = signal_id 不存在）。
+        """
+        if decision not in ("approve", "reject"):
+            raise ValueError(f"非法 decision: {decision!r}")
+        ts = decided_at or datetime.now().isoformat(timespec="seconds")
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE signals SET decision=?, decided_at=?, decision_note=? "
+                "WHERE id=?",
+                (decision, ts, note, int(signal_id)),
+            )
+            return cur.rowcount > 0
+
+    def list_pending(
+        self,
+        limit: int = 50,
+        type_filter: str | None = "BUY",
+    ) -> list[dict[str, Any]]:
+        """待审核信号 = 放行 + 未做决策；默认仅看 BUY（执行需要确认的方向）。"""
+        conds = ["blocked = 0", "decision IS NULL"]
+        params: list[Any] = []
+        if type_filter:
+            conds.append("type = ?")
+            params.append(type_filter)
+        sql = (
+            "SELECT * FROM signals WHERE "
+            + " AND ".join(conds)
+            + " ORDER BY run_at DESC, id DESC LIMIT ?"
+        )
+        params.append(int(limit))
+        with self._connect() as conn:
+            cur = conn.execute(sql, params)
+            return [_row_to_dict(r) for r in cur.fetchall()]
+
+    def get_signal(self, signal_id: int) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "SELECT * FROM signals WHERE id = ?", (int(signal_id),)
+            )
+            row = cur.fetchone()
+            return _row_to_dict(row) if row else None
 
     def list_runs(self, limit: int = 30) -> list[dict[str, Any]]:
         """近 N 次扫描的元信息（按 run_id 聚合）."""

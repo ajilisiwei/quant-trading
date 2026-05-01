@@ -44,10 +44,6 @@ portfolio:
   #   - 旧形式（仍兼容）：仅 code + name，默认 market=ASHARE
   #   - 新形式（推荐）：显式 market，可混合多市场
   watchlist:
-    - code: '600036'
-      name: 招商银行
-      market: ASHARE
-      sector: 银行
     - code: '600519'
       name: 贵州茅台
       market: ASHARE
@@ -80,6 +76,10 @@ portfolio:
       name: 中国平安
       market: ASHARE
       sector: 非银金融
+    - code: '600036'
+      name: 招商银行
+      market: ASHARE
+      sector: 银行
     - code: '601012'
       name: 隆基绿能
       market: ASHARE
