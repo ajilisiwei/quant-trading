@@ -328,47 +328,54 @@ function CachedTab({ onView }: { onView: (code: string) => void }) {
             />
           )}
           {list.data.items.length > 0 && (
-            <table className="w-full text-[12px]">
-              <thead>
-                <tr className="border-b border-line-subtle bg-base/40">
-                  <th className="label-caps text-left py-2 pl-3 font-medium">code</th>
-                  <th className="label-caps text-right py-2 font-medium">行数</th>
-                  <th className="label-caps text-right py-2 font-medium">最新收盘</th>
-                  <th className="label-caps text-left py-2 pl-4 font-medium">最新日期</th>
-                  <th className="label-caps text-right py-2 font-medium">大小</th>
-                  <th className="label-caps text-right py-2 pr-3 font-medium">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {list.data.items.map((c) => (
-                  <tr
-                    key={c.code}
-                    className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
-                  >
-                    <td className="mono text-ink-primary pl-3">{c.code}</td>
-                    <td className="mono text-right">{c.rows.toLocaleString()}</td>
-                    <td className="mono text-right">
-                      {formatAmount(c.last_close, "RMB")}
-                    </td>
-                    <td className="mono text-ink-secondary pl-4">
-                      {c.last_date}
-                    </td>
-                    <td className="mono text-right text-ink-tertiary">
-                      {(c.size_bytes / 1024).toFixed(1)} KB
-                    </td>
-                    <td className="text-right pr-3">
-                      <button
-                        type="button"
-                        onClick={() => onView(c.code)}
-                        className="text-ink-tertiary hover:text-accent"
-                      >
-                        <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      </button>
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[12px] min-w-[680px]">
+                <thead>
+                  <tr className="border-b border-line-subtle bg-base/40">
+                    <th className="label-caps text-left py-2 pl-3 font-medium">code</th>
+                    <th className="label-caps text-left py-2 font-medium">名称</th>
+                    <th className="label-caps text-right py-2 font-medium">行数</th>
+                    <th className="label-caps text-right py-2 font-medium">最新收盘</th>
+                    <th className="label-caps text-left py-2 pl-4 font-medium">最新日期</th>
+                    <th className="label-caps text-right py-2 font-medium">大小</th>
+                    <th className="label-caps text-right py-2 pr-3 font-medium">操作</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {list.data.items.map((c) => (
+                    <tr
+                      key={c.code}
+                      className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
+                    >
+                      <td className="mono text-ink-primary pl-3">{c.code}</td>
+                      <td className="truncate max-w-[140px]">
+                        {c.name || <span className="text-ink-tertiary">—</span>}
+                      </td>
+                      <td className="mono text-right">{c.rows.toLocaleString()}</td>
+                      <td className="mono text-right">
+                        {formatAmount(c.last_close, "RMB")}
+                      </td>
+                      <td className="mono text-ink-secondary pl-4">
+                        {c.last_date}
+                      </td>
+                      <td className="mono text-right text-ink-tertiary">
+                        {(c.size_bytes / 1024).toFixed(1)} KB
+                      </td>
+                      <td className="text-right pr-3">
+                        <button
+                          type="button"
+                          onClick={() => onView(c.code)}
+                          className="text-ink-tertiary hover:text-accent"
+                          aria-label={`查看 ${c.code} K 线`}
+                        >
+                          <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}
@@ -392,82 +399,258 @@ function DetailTab({ code }: { code: string | null }) {
   return <DetailContent code={code} />;
 }
 
+const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
+type PageSize = (typeof PAGE_SIZE_OPTIONS)[number];
+
 function DetailContent({ code }: { code: string }) {
-  const data = useQuery({
-    queryKey: ["market", "daily", code],
+  // 1) 图表数据：尾部 120 根，asc，绘 K 线
+  const chartData = useQuery({
+    queryKey: ["market", "daily", code, "chart"],
     queryFn: () =>
-      api<DailyData>(`/api/market/stocks/${code}/daily?limit=120`),
+      api<DailyData>(`/api/market/stocks/${code}/daily?limit=120&order=asc`),
   });
+
+  // 2) 表格数据：单独分页 query（desc，最新在前）
+  const [pageSize, setPageSize] = useState<PageSize>(20);
+  const [pageIndex, setPageIndex] = useState(0); // 0-based
+  // code 切换时把分页重置
+  useEffect(() => {
+    setPageIndex(0);
+  }, [code]);
+
+  const tableData = useQuery({
+    queryKey: ["market", "daily", code, "page", pageIndex, pageSize],
+    queryFn: () =>
+      api<DailyData>(
+        `/api/market/stocks/${code}/daily?limit=${pageSize}&offset=${pageIndex * pageSize}&order=desc`,
+      ),
+    placeholderData: (prev) => prev, // 翻页时保留旧数据避免闪烁
+  });
+
+  const total = tableData.data?.meta.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const fullFirst = tableData.data?.meta.full_first_date ?? "";
+  const fullLast = tableData.data?.meta.full_last_date ?? "";
 
   return (
     <Frame title="kline_detail" meta={code}>
-      {data.isLoading && <SectionSkeleton height={300} />}
-      {data.error && <ErrorBanner error={data.error} />}
-      {data.data && (
+      {chartData.isLoading && <SectionSkeleton height={300} />}
+      {chartData.error && <ErrorBanner error={chartData.error} />}
+      {chartData.data && (
         <div className="px-3 pb-4">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-line-subtle border border-line-subtle mb-4">
-            <Stat label="区间" value={`${data.data.meta.first_date} ~ ${data.data.meta.last_date}`} />
-            <Stat label="样本数" value={String(data.data.meta.row_count)} />
+            <Stat
+              label="区间"
+              value={`${fullFirst || chartData.data.meta.first_date} ~ ${fullLast || chartData.data.meta.last_date}`}
+            />
+            <Stat label="样本数" value={String(total || chartData.data.meta.row_count)} />
             <Stat
               label="最新收盘"
-              value={formatAmount(data.data.rows.at(-1)?.close ?? 0, "RMB")}
+              value={formatAmount(chartData.data.rows.at(-1)?.close ?? 0, "RMB")}
             />
             <Stat
               label="最近涨跌"
-              value={`${data.data.rows.at(-1)?.change_pct?.toFixed(2)}%`}
+              value={`${chartData.data.rows.at(-1)?.change_pct?.toFixed(2)}%`}
             />
           </div>
 
           {/* SVG K 线 */}
           <div className="border border-line-subtle bg-base mb-4">
-            <CandleChart rows={data.data.rows} tail={90} height={320} />
+            <CandleChart rows={chartData.data.rows} tail={90} height={320} />
           </div>
 
-          <div className="overflow-x-auto">
-          <table className="w-full text-[11px] min-w-[640px]">
-            <thead>
-              <tr className="border-b border-line-subtle bg-base/40">
-                <th className="label-caps text-left py-2 pl-3 font-medium">date</th>
-                <th className="label-caps text-right py-2 font-medium">open</th>
-                <th className="label-caps text-right py-2 font-medium">high</th>
-                <th className="label-caps text-right py-2 font-medium">low</th>
-                <th className="label-caps text-right py-2 font-medium">close</th>
-                <th className="label-caps text-right py-2 font-medium">vol</th>
-                <th className="label-caps text-right py-2 pr-3 font-medium">chg%</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.data.rows.slice().reverse().slice(0, 60).map((r) => (
-                <tr
-                  key={r.date}
-                  className="h-7 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
-                >
-                  <td className="mono text-ink-secondary pl-3">{r.date}</td>
-                  <td className="mono text-right">{r.open.toFixed(2)}</td>
-                  <td className="mono text-right">{r.high.toFixed(2)}</td>
-                  <td className="mono text-right">{r.low.toFixed(2)}</td>
-                  <td className="mono text-right">{r.close.toFixed(2)}</td>
-                  <td className="mono text-right text-ink-tertiary">
-                    {(r.volume / 10000).toFixed(0)}万
-                  </td>
-                  <td
-                    className={cn(
-                      "mono text-right pr-3",
-                      r.change_pct > 0 && "text-up",
-                      r.change_pct < 0 && "text-down",
-                      r.change_pct === 0 && "text-ink-tertiary",
+          {/* 分页表 */}
+          {tableData.isLoading && !tableData.data && (
+            <SectionSkeleton height={200} />
+          )}
+          {tableData.error && <ErrorBanner error={tableData.error} />}
+          {tableData.data && (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-[11px] min-w-[640px]">
+                  <thead>
+                    <tr className="border-b border-line-subtle bg-base/40">
+                      <th className="label-caps text-left py-2 pl-3 font-medium">date</th>
+                      <th className="label-caps text-right py-2 font-medium">open</th>
+                      <th className="label-caps text-right py-2 font-medium">high</th>
+                      <th className="label-caps text-right py-2 font-medium">low</th>
+                      <th className="label-caps text-right py-2 font-medium">close</th>
+                      <th className="label-caps text-right py-2 font-medium">vol</th>
+                      <th className="label-caps text-right py-2 pr-3 font-medium">chg%</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {tableData.data.rows.map((r) => (
+                      <tr
+                        key={r.date}
+                        className="h-7 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
+                      >
+                        <td className="mono text-ink-secondary pl-3">{r.date}</td>
+                        <td className="mono text-right">{r.open.toFixed(2)}</td>
+                        <td className="mono text-right">{r.high.toFixed(2)}</td>
+                        <td className="mono text-right">{r.low.toFixed(2)}</td>
+                        <td className="mono text-right">{r.close.toFixed(2)}</td>
+                        <td className="mono text-right text-ink-tertiary">
+                          {(r.volume / 10000).toFixed(0)}万
+                        </td>
+                        <td
+                          className={cn(
+                            "mono text-right pr-3",
+                            r.change_pct > 0 && "text-up",
+                            r.change_pct < 0 && "text-down",
+                            r.change_pct === 0 && "text-ink-tertiary",
+                          )}
+                        >
+                          {r.change_pct > 0 ? "+" : ""}
+                          {r.change_pct.toFixed(2)}%
+                        </td>
+                      </tr>
+                    ))}
+                    {tableData.data.rows.length === 0 && (
+                      <tr>
+                        <td
+                          colSpan={7}
+                          className="text-center py-4 text-ink-tertiary text-[11.5px]"
+                        >
+                          无数据
+                        </td>
+                      </tr>
                     )}
-                  >
-                    {r.change_pct > 0 ? "+" : ""}{r.change_pct.toFixed(2)}%
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
+                  </tbody>
+                </table>
+              </div>
+              <Pagination
+                pageIndex={pageIndex}
+                pageSize={pageSize}
+                total={total}
+                totalPages={totalPages}
+                isFetching={tableData.isFetching}
+                onPageChange={setPageIndex}
+                onPageSizeChange={(s) => {
+                  setPageSize(s);
+                  setPageIndex(0);
+                }}
+              />
+            </>
+          )}
         </div>
       )}
     </Frame>
+  );
+}
+
+function Pagination({
+  pageIndex,
+  pageSize,
+  total,
+  totalPages,
+  isFetching,
+  onPageChange,
+  onPageSizeChange,
+}: {
+  pageIndex: number;
+  pageSize: PageSize;
+  total: number;
+  totalPages: number;
+  isFetching: boolean;
+  onPageChange: (i: number) => void;
+  onPageSizeChange: (s: PageSize) => void;
+}) {
+  const from = total === 0 ? 0 : pageIndex * pageSize + 1;
+  const to = Math.min(total, (pageIndex + 1) * pageSize);
+  const canPrev = pageIndex > 0;
+  const canNext = pageIndex < totalPages - 1;
+
+  return (
+    <div className="mt-3 pt-3 border-t border-line-subtle flex items-center justify-between mono text-[11px] flex-wrap gap-2">
+      <div className="flex items-center gap-3 text-ink-tertiary">
+        <span>
+          {from}–{to} / {total.toLocaleString()}
+        </span>
+        {isFetching && (
+          <span className="text-accent pulse-soft">syncing…</span>
+        )}
+      </div>
+      <div className="flex items-center gap-2">
+        <label className="flex items-center gap-1.5 text-ink-tertiary">
+          每页
+          <select
+            value={pageSize}
+            onChange={(e) =>
+              onPageSizeChange(Number(e.target.value) as PageSize)
+            }
+            className="h-6 px-1.5 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+          >
+            {PAGE_SIZE_OPTIONS.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="flex border border-line-subtle">
+          <button
+            type="button"
+            onClick={() => onPageChange(0)}
+            disabled={!canPrev}
+            className={cn(
+              "h-6 px-2 border-r border-line-subtle",
+              canPrev
+                ? "text-ink-secondary hover:bg-elevated/40"
+                : "text-ink-muted cursor-not-allowed",
+            )}
+            aria-label="第一页"
+          >
+            «
+          </button>
+          <button
+            type="button"
+            onClick={() => onPageChange(pageIndex - 1)}
+            disabled={!canPrev}
+            className={cn(
+              "h-6 px-2 border-r border-line-subtle",
+              canPrev
+                ? "text-ink-secondary hover:bg-elevated/40"
+                : "text-ink-muted cursor-not-allowed",
+            )}
+            aria-label="上一页"
+          >
+            ‹
+          </button>
+          <span className="h-6 px-2.5 inline-flex items-center text-ink-primary border-r border-line-subtle">
+            {pageIndex + 1} / {totalPages}
+          </span>
+          <button
+            type="button"
+            onClick={() => onPageChange(pageIndex + 1)}
+            disabled={!canNext}
+            className={cn(
+              "h-6 px-2 border-r border-line-subtle",
+              canNext
+                ? "text-ink-secondary hover:bg-elevated/40"
+                : "text-ink-muted cursor-not-allowed",
+            )}
+            aria-label="下一页"
+          >
+            ›
+          </button>
+          <button
+            type="button"
+            onClick={() => onPageChange(totalPages - 1)}
+            disabled={!canNext}
+            className={cn(
+              "h-6 px-2",
+              canNext
+                ? "text-ink-secondary hover:bg-elevated/40"
+                : "text-ink-muted cursor-not-allowed",
+            )}
+            aria-label="最后一页"
+          >
+            »
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 

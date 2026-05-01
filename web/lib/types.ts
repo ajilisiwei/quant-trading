@@ -175,6 +175,8 @@ export interface IndexQuote {
 
 export interface CachedStock {
   code: string;
+  /** 名称（来自 AKShare 名册或 watchlist 配置；都没有时为空字符串） */
+  name: string;
   rows: number;
   last_close: number;
   last_date: string;
@@ -195,7 +197,19 @@ export interface DailyKLine {
 export interface DailyData {
   code: string;
   rows: DailyKLine[];
-  meta: { first_date: string; last_date: string; row_count: number };
+  meta: {
+    first_date: string;
+    last_date: string;
+    row_count: number;
+    /** 全表总行数（用于分页器） */
+    total?: number;
+    offset?: number;
+    limit?: number;
+    order?: "asc" | "desc";
+    /** 全表首尾日期（用于显示"区间"信息时不被分页限制） */
+    full_first_date?: string;
+    full_last_date?: string;
+  };
 }
 
 // ─────────────────────────────────────────────────────────── //
