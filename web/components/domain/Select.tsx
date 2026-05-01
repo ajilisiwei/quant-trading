@@ -266,12 +266,12 @@ export function Select<V extends string = string>({
           role="listbox"
           tabIndex={-1}
           className={cn(
-            "absolute z-50 left-0 right-0 top-full mt-1 min-w-full",
+            // 至少与触发器同宽（min-w-full），但允许内容更长时按需撑（w-max）
+            // 兼容超长 label：max-w 兜底
+            "absolute z-50 left-0 top-full mt-1 min-w-full w-max max-w-[20rem]",
             "bg-elevated border border-line py-1",
             "max-h-60 overflow-y-auto",
             "shadow-[0_8px_24px_rgba(0,0,0,0.5)]",
-            // 当 wrapperClassName 没限定宽度时，保证下拉至少 6.5rem
-            "min-w-[7rem]",
           )}
         >
           {options.length === 0 && (

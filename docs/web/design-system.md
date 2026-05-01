@@ -429,8 +429,37 @@ import { Select } from "@/components/domain/Select";
 
 尺寸：`size="md"` (h-8，默认表单用) / `size="sm"` (h-7，分页器 / 工具栏用)。
 
-> **不要回退**：以前的"裸 native + appearance:none"方案已废弃；此方案下弹层是 OS
-> 原生外观，违反"系统统一"原则。所有新代码必须用 `Select` 组件。
+##### 触发器宽度规则
+
+- 默认 wrapper 是 `relative inline-flex`，**按内容自然收**——不会强行撑宽
+- 表单场景需要表单字段满宽时，传 `wrapperClassName="w-full"`
+- 工具栏 / 分页器场景**不传宽度**，让 trigger 按内容紧凑（如分页 "20" 选项 ≈ 60px）
+
+##### 弹层宽度规则（避免"trigger 窄、面板宽"的违和）
+
+弹层使用 `min-w-full + w-max + max-w-[20rem]`：
+
+- `min-w-full` —— 至少和触发器一样宽，对齐 left edge
+- `w-max` —— 内容更长时按内容自然撑（如 strategy label 比触发器长）
+- `max-w-[20rem]` —— 兜底，防止极端长 label 撑出 viewport
+
+> **不要给弹层硬编码 `min-w-[Npx]`**：旧版本曾叠加 `min-w-[7rem]`，导致分页器
+> trigger 60px 宽、弹层却被强行撑到 112px，看着特别违和。
+
+> **不要回退到"裸 native + appearance:none"**：那种方案下弹层是 OS 原生外观，
+> 违反"系统统一"原则。所有新代码必须用 `Select` 组件。
+
+##### 公共复用清单（其他形似下拉的场景）
+
+凡是"按下打开浮层、选项列表里挑一个"的交互，**统一用 `Select`**，不要再造轮子：
+
+- 表单字段（策略选择、metric 选择…）
+- 工具栏 / 分页器（页大小、排序方向…）
+- TopBar / 设置区（账户切换、主题切换、语言切换…）
+- 弹窗内的二级选择（如 ManualOrderDialog 的 side BUY/SELL）
+
+如出现 "需要可搜索 / 多选 / 异步加载" 的需求，再单独扩展 `Select` 组件，不要在调用处
+hack 出第二种自定义弹层。
 
 ### 数字格式化
 
