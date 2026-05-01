@@ -278,6 +278,10 @@ export interface SingleBacktestResult {
   /** 同区间"买入并持有"的基准曲线 */
   baseline_equity?: BacktestEquityPoint[];
   baseline_return_pct?: number;
+  /** 沪深 300（或自定义指数）大盘基准 */
+  index_equity?: BacktestEquityPoint[];
+  index_return_pct?: number | null;
+  index_symbol?: string;
 }
 
 export interface PortfolioStockResult {
@@ -319,6 +323,10 @@ export interface PortfolioBacktestResult {
   /** 同区间组合 buy-and-hold 基准（按各股权重等额起始日全仓持有） */
   baseline_equity?: BacktestEquityPoint[];
   baseline_return_pct?: number;
+  /** 沪深 300 大盘基准 */
+  index_equity?: BacktestEquityPoint[];
+  index_return_pct?: number | null;
+  index_symbol?: string;
   rendered: string;
 }
 

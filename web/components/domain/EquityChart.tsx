@@ -49,6 +49,9 @@ interface Props {
   /** 基准曲线 buy-and-hold（同区间持有不动）—— 提供时叠加显示 */
   baselineEquity?: EquityPoint[];
   baselineLabel?: string;
+  /** 大盘指数基准（如沪深 300）—— 提供时叠加第二条对比曲线 */
+  indexEquity?: EquityPoint[];
+  indexLabel?: string;
 }
 
 export function EquityChart({
@@ -60,6 +63,8 @@ export function EquityChart({
   defaultRange = "1M",
   baselineEquity,
   baselineLabel = "买入并持有",
+  indexEquity,
+  indexLabel = "沪深300",
 }: Props) {
   const [range, setRange] = useState<RangeKey>(defaultRange);
 
@@ -88,6 +93,13 @@ export function EquityChart({
         : null,
     [baselineEquity],
   );
+  const sortedIndex = useMemo(
+    () =>
+      indexEquity
+        ? [...indexEquity].sort((a, b) => a.date.localeCompare(b.date))
+        : null,
+    [indexEquity],
+  );
 
   // 区间过滤
   const filtered = useMemo(() => {
@@ -96,35 +108,44 @@ export function EquityChart({
     return sorted.slice(-days);
   }, [sorted, range]);
 
-  // 把 baseline 按日期 join 到 filtered 上
+  // 把 baseline + index 按日期 join 到 filtered 上
   const merged = useMemo(() => {
-    if (!sortedBaseline || sortedBaseline.length === 0) {
-      return filtered.map((p) => ({ ...p, baseline_value: undefined }));
-    }
     const baselineMap = new Map<string, number>();
-    for (const b of sortedBaseline) {
-      baselineMap.set(b.date, b.portfolio_value);
+    if (sortedBaseline) {
+      for (const b of sortedBaseline) baselineMap.set(b.date, b.portfolio_value);
+    }
+    const indexMap = new Map<string, number>();
+    if (sortedIndex) {
+      for (const b of sortedIndex) indexMap.set(b.date, b.portfolio_value);
     }
     return filtered.map((p) => ({
       ...p,
       baseline_value: baselineMap.get(p.date),
+      index_value: indexMap.get(p.date),
     }));
-  }, [filtered, sortedBaseline]);
+  }, [filtered, sortedBaseline, sortedIndex]);
 
   // 区间统计
   const stats = useMemo(() => computeStats(filtered), [filtered]);
   const baselineStats = useMemo(() => {
     if (!sortedBaseline || sortedBaseline.length === 0) return null;
-    // 取与 filtered 同区间的 baseline
     const dates = new Set(filtered.map((p) => p.date));
     const sliced = sortedBaseline.filter((p) => dates.has(p.date));
     if (sliced.length < 2) return null;
     return computeStats(sliced);
   }, [filtered, sortedBaseline]);
+  const indexStats = useMemo(() => {
+    if (!sortedIndex || sortedIndex.length === 0) return null;
+    const dates = new Set(filtered.map((p) => p.date));
+    const sliced = sortedIndex.filter((p) => dates.has(p.date));
+    if (sliced.length < 2) return null;
+    return computeStats(sliced);
+  }, [filtered, sortedIndex]);
 
   const values = merged.flatMap((d) => {
     const arr = [d.portfolio_value];
     if (d.baseline_value !== undefined) arr.push(d.baseline_value);
+    if (d.index_value !== undefined) arr.push(d.index_value);
     return arr;
   });
   const yMin = Math.min(...values, baseline ?? Infinity);
@@ -186,6 +207,24 @@ export function EquityChart({
                     stats.totalReturn > baselineStats.totalReturn
                       ? "up"
                       : stats.totalReturn < baselineStats.totalReturn
+                        ? "down"
+                        : undefined
+                  }
+                />
+              </>
+            )}
+            {indexStats && (
+              <>
+                <Divider />
+                <StatCol
+                  label={`vs ${indexLabel}`}
+                  value={formatPercent(
+                    stats.totalReturn - indexStats.totalReturn,
+                  )}
+                  tone={
+                    stats.totalReturn > indexStats.totalReturn
+                      ? "up"
+                      : stats.totalReturn < indexStats.totalReturn
                         ? "down"
                         : undefined
                   }
@@ -291,6 +330,24 @@ export function EquityChart({
               fill: "#08090A",
             }}
             name={baselineLabel}
+            connectNulls
+          />
+        )}
+        {sortedIndex && sortedIndex.length > 0 && (
+          <Line
+            type="monotone"
+            dataKey="index_value"
+            stroke="#F59E0B"
+            strokeWidth={1.25}
+            strokeDasharray="2 3"
+            dot={false}
+            activeDot={{
+              r: 3,
+              stroke: "#F59E0B",
+              strokeWidth: 1.25,
+              fill: "#08090A",
+            }}
+            name={indexLabel}
             connectNulls
           />
         )}

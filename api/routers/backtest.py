@@ -131,6 +131,10 @@ def backtest_single(body: SingleBacktestRequest) -> Envelope:
     baseline_equity, baseline_return_pct = _build_buy_and_hold_baseline(
         body.code, start, end, initial_value, commission=body.commission
     )
+    # 沪深 300 大盘基准
+    index_equity, index_return_pct = _build_index_baseline(
+        start, end, initial_value
+    )
 
     return success(
         {
@@ -143,6 +147,9 @@ def backtest_single(body: SingleBacktestRequest) -> Envelope:
             "equity": equity,
             "baseline_equity": baseline_equity,
             "baseline_return_pct": baseline_return_pct,
+            "index_equity": index_equity,
+            "index_return_pct": index_return_pct,
+            "index_symbol": "000300",
         }
     )
 
@@ -257,6 +264,30 @@ def _build_buy_and_hold_baseline(
         return [], 0.0
 
 
+def _build_index_baseline(
+    start: str,
+    end: str,
+    initial_value: float,
+    symbol: str = "000300",
+) -> tuple[list[dict[str, Any]], float | None]:
+    """构造沪深 300（或自定义指数）同区间 buy-and-hold 基准。
+
+    远程拉取失败 / 数据缺失 → ``([], None)``，前端用 "—" 显示。
+    """
+    try:
+        from data.index_fetcher import build_index_baseline as _bib
+
+        return _bib(
+            initial_value=initial_value,
+            start_date=start,
+            end_date=end,
+            symbol=symbol,
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("index baseline 计算失败 %s", symbol)
+        return [], None
+
+
 # ---------------------------------------------------------------------- #
 # Portfolio
 # ---------------------------------------------------------------------- #
@@ -311,6 +342,12 @@ def backtest_portfolio(body: PortfolioRequest) -> Envelope:
     baseline_equity, baseline_return = _build_portfolio_baseline(
         specs, body.initial_cash, body.commission
     )
+    # 沪深 300 大盘基准（取所有股票区间的并集近似）
+    pf_start = min(s.start_date for s in specs) if specs else ""
+    pf_end = max(s.end_date for s in specs) if specs else ""
+    index_equity, index_return = _build_index_baseline(
+        pf_start, pf_end, body.initial_cash
+    )
 
     return success(
         {
@@ -328,6 +365,9 @@ def backtest_portfolio(body: PortfolioRequest) -> Envelope:
             "total_trades": report.total_trades,
             "baseline_equity": baseline_equity,
             "baseline_return_pct": baseline_return,
+            "index_equity": index_equity,
+            "index_return_pct": index_return,
+            "index_symbol": "000300",
             "stocks": [
                 {
                     "code": r.spec.code,

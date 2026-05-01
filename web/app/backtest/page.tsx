@@ -337,6 +337,13 @@ function BacktestResultView({ data }: { data: SingleBacktestResult }) {
                 }))
               }
               baselineLabel={`持有 ${data.code}`}
+              indexEquity={
+                data.index_equity?.map((p) => ({
+                  date: p.date,
+                  portfolio_value: p.value,
+                }))
+              }
+              indexLabel="沪深300"
               height={260}
             />
           </div>
@@ -853,6 +860,13 @@ function PortfolioResultView({ data }: { data: PortfolioBacktestResult }) {
                 }))
               }
               baselineLabel="组合 Buy & Hold"
+              indexEquity={
+                data.index_equity?.map((p) => ({
+                  date: p.date,
+                  portfolio_value: p.value,
+                }))
+              }
+              indexLabel="沪深300"
               height={260}
             />
           </div>
