@@ -1,0 +1,44 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+dist/
+build/
+.venv/
+venv/
+env/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Quant specific
+data/raw/
+data/processed/
+data/cache/
+logs/
+*.db
+*.sqlite
+*.parquet
+
+# API keys
+.env
+*.env.local
+
+# Notebooks checkpoints
+.ipynb_checkpoints/
+
+# Reports
+reports/*.html
+reports/*.pdf
+
+# Backtest artifacts
+backtest_results/
+optimization_results/
