@@ -402,8 +402,6 @@ interface StockRow {
   uid: string;
   code: string;
   name: string;
-  start_date: string;
-  end_date: string;
   weight: number;
 }
 
@@ -412,8 +410,6 @@ const newRow = (init: Partial<StockRow> = {}): StockRow => ({
   uid: `row-${++_rowSeq}`,
   code: "",
   name: "",
-  start_date: "2025-01-01",
-  end_date: "2025-12-31",
   weight: 1,
   ...init,
 });
@@ -432,6 +428,8 @@ function PortfolioTab() {
   const [strategyId, setStrategyId] = useState<string>("sma_cross");
   const [params, setParams] = useState<Record<string, number>>({});
   const [initialCash, setInitialCash] = useState(300_000);
+  const [start, setStart] = useState("2025-01-01");
+  const [end, setEnd] = useState("2025-12-31");
   const [stocks, setStocks] = useState<StockRow[]>([
     newRow({ code: "000001", name: "平安银行" }),
     newRow({ code: "600519", name: "贵州茅台" }),
@@ -460,12 +458,13 @@ function PortfolioTab() {
   });
 
   const submit = () => {
+    // 所有股票共用同一区间（与单股 Tab 体验一致）
     const cleaned = stocks
       .map((s) => ({
         code: s.code.trim(),
         name: s.name.trim(),
-        start_date: s.start_date,
-        end_date: s.end_date,
+        start_date: start,
+        end_date: end,
         weight: s.weight,
       }))
       .filter((s) => s.code);
@@ -503,6 +502,25 @@ function PortfolioTab() {
       <div className="lg:col-span-4 min-w-0">
         <Frame title="portfolio_form" meta="多标的 · 同策略">
           <div className="px-4 pb-4 space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="起始日期">
+                <input
+                  type="date"
+                  value={start}
+                  onChange={(e) => setStart(e.target.value)}
+                  className="w-full h-8 px-2.5 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+                />
+              </Field>
+              <Field label="结束日期">
+                <input
+                  type="date"
+                  value={end}
+                  onChange={(e) => setEnd(e.target.value)}
+                  className="w-full h-8 px-2.5 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+                />
+              </Field>
+            </div>
+
             <Field label="策略">
               {strategies.isLoading && (
                 <div className="h-8 bg-elevated/30 animate-pulse" />
@@ -595,6 +613,7 @@ function PortfolioTab() {
               </div>
 
               <div className="space-y-1.5">
+                <StockRowHeader />
                 {stocks.map((s) => (
                   <StockRowEditor
                     key={s.uid}
@@ -654,6 +673,21 @@ function PortfolioTab() {
   );
 }
 
+/** 股票池表头 + 行复用同一 grid 列模板，保证两者列严格对齐 */
+const STOCK_ROW_GRID =
+  "grid grid-cols-[88px_1fr_64px_28px] gap-1.5 items-center";
+
+function StockRowHeader() {
+  return (
+    <div className={cn(STOCK_ROW_GRID, "label-caps px-1")}>
+      <span>code</span>
+      <span>名称</span>
+      <span className="text-right">权重</span>
+      <span aria-hidden="true" />
+    </div>
+  );
+}
+
 function StockRowEditor({
   row,
   onChange,
@@ -666,26 +700,20 @@ function StockRowEditor({
   canRemove: boolean;
 }) {
   return (
-    <div className="grid grid-cols-[1fr_1fr_auto_auto_auto] gap-1.5 items-center">
+    <div className={STOCK_ROW_GRID}>
       <input
         type="text"
         value={row.code}
         onChange={(e) => onChange({ code: e.target.value })}
         placeholder="代码"
-        className="h-7 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+        className="h-7 min-w-0 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
       />
       <input
         type="text"
         value={row.name}
         onChange={(e) => onChange({ name: e.target.value })}
         placeholder="名称"
-        className="h-7 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
-      />
-      <input
-        type="date"
-        value={row.start_date}
-        onChange={(e) => onChange({ start_date: e.target.value })}
-        className="h-7 px-1.5 mono text-[10.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent w-[110px]"
+        className="h-7 min-w-0 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
       />
       <input
         type="number"
@@ -695,8 +723,9 @@ function StockRowEditor({
         onChange={(e) =>
           onChange({ weight: parseFloat(e.target.value) || 0 })
         }
+        aria-label="权重"
         title="权重"
-        className="h-7 w-14 px-1.5 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent text-right"
+        className="h-7 w-full px-1.5 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent text-right"
       />
       <button
         type="button"
