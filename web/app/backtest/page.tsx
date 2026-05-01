@@ -10,6 +10,7 @@ import type {
   ListResult,
   PortfolioBacktestRequest,
   PortfolioBacktestResult,
+  PortfolioStockInput,
   SingleBacktestResult,
   Strategy,
   SweepResult,
@@ -428,6 +429,8 @@ interface StockRow {
   code: string;
   name: string;
   weight: number;
+  /** 多策略组合：单桶可指定策略；空 = 沿用顶层 */
+  strategy_id?: string;
 }
 
 let _rowSeq = 0;
@@ -484,13 +487,14 @@ function PortfolioTab() {
 
   const submit = () => {
     // 所有股票共用同一区间（与单股 Tab 体验一致）
-    const cleaned = stocks
+    const cleaned: PortfolioStockInput[] = stocks
       .map((s) => ({
         code: s.code.trim(),
         name: s.name.trim(),
         start_date: start,
         end_date: end,
         weight: s.weight,
+        ...(s.strategy_id ? { strategy_id: s.strategy_id } : {}),
       }))
       .filter((s) => s.code);
     if (cleaned.length === 0) return;
@@ -647,6 +651,8 @@ function PortfolioTab() {
                     onChange={(patch) => updateRow(s.uid, patch)}
                     onRemove={() => removeRow(s.uid)}
                     canRemove={stocks.length > 1}
+                    strategies={strategies.data?.items ?? []}
+                    defaultStrategyId={strategyId}
                   />
                 ))}
               </div>
@@ -701,13 +707,14 @@ function PortfolioTab() {
 
 /** 股票池表头 + 行复用同一 grid 列模板，保证两者列严格对齐 */
 const STOCK_ROW_GRID =
-  "grid grid-cols-[88px_1fr_64px_28px] gap-1.5 items-center";
+  "grid grid-cols-[80px_1fr_110px_56px_28px] gap-1.5 items-center";
 
 function StockRowHeader() {
   return (
     <div className={cn(STOCK_ROW_GRID, "label-caps px-1")}>
       <span>code</span>
       <span>名称</span>
+      <span>策略</span>
       <span className="text-right">权重</span>
       <span aria-hidden="true" />
     </div>
@@ -719,12 +726,21 @@ function StockRowEditor({
   onChange,
   onRemove,
   canRemove,
+  strategies,
+  defaultStrategyId,
 }: {
   row: StockRow;
   onChange: (patch: Partial<StockRow>) => void;
   onRemove: () => void;
   canRemove: boolean;
+  strategies: Strategy[];
+  defaultStrategyId: string;
 }) {
+  // "" = 沿用顶层；其他值 = 该桶覆盖
+  const strategyOptions = [
+    { value: "", label: "沿用默认" },
+    ...strategies.map((s) => ({ value: s.id, label: s.name })),
+  ];
   return (
     <div className={STOCK_ROW_GRID}>
       <input
@@ -741,6 +757,15 @@ function StockRowEditor({
         placeholder="名称"
         className="h-7 min-w-0 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
       />
+      <Select
+        value={row.strategy_id ?? ""}
+        onChange={(v) =>
+          onChange({ strategy_id: v ? String(v) : undefined })
+        }
+        options={strategyOptions}
+        size="sm"
+        aria-label={`${row.code || "新行"} 策略`}
+      />
       <input
         type="number"
         step={0.5}
@@ -750,7 +775,7 @@ function StockRowEditor({
           onChange({ weight: parseFloat(e.target.value) || 0 })
         }
         aria-label="权重"
-        title="权重"
+        title={`权重（默认策略 ${defaultStrategyId}）`}
         className="h-7 w-full px-1.5 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent text-right"
       />
       <button
@@ -885,6 +910,9 @@ function PortfolioResultView({ data }: { data: PortfolioBacktestResult }) {
                   <th className="label-caps text-left py-2 font-medium">
                     名称
                   </th>
+                  <th className="label-caps text-left py-2 font-medium">
+                    策略
+                  </th>
                   <th className="label-caps text-right py-2 font-medium">
                     weight
                   </th>
@@ -921,6 +949,9 @@ function PortfolioResultView({ data }: { data: PortfolioBacktestResult }) {
                         {s.name || (
                           <span className="text-ink-tertiary">—</span>
                         )}
+                      </td>
+                      <td className="mono text-ink-tertiary truncate max-w-[110px]">
+                        {s.strategy_id ?? "—"}
                       </td>
                       <td className="mono text-right text-ink-secondary">
                         {s.weight.toFixed(2)}

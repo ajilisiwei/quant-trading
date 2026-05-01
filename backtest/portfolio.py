@@ -48,13 +48,19 @@ MIN_LOT = 100
 
 @dataclass(frozen=True)
 class StockSpec:
-    """组合中单只标的的规格."""
+    """组合中单只标的的规格.
+
+    可选 ``strategy_cls`` / ``strategy_params``：当组合中不同标的需要使用不同策略
+    时（多策略组合），逐桶覆盖默认 ``strategy_cls``；缺省则沿用顶层策略。
+    """
 
     code: str
     name: str
     start_date: str
     end_date: str
     weight: float = 1.0  # 相对权重，最终会被归一化
+    strategy_cls: type[bt.Strategy] | None = None
+    strategy_params: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -297,6 +303,11 @@ def run_portfolio_backtest(
 
     results: list[StockResult] = []
     skipped: list[SkippedStock] = []
+    multi_strat = any(s.strategy_cls is not None for s in stocks)
+    if multi_strat:
+        logger.info(
+            "  ↳ 多策略组合模式 — 各桶可独立指定策略 / 参数"
+        )
     for spec, cash in zip(stocks, cash_alloc):
         # A 股 100 股粒度预检查：分配资金 < 1 手价格 → 跳过该桶
         if skip_below_min_lot:
@@ -321,13 +332,20 @@ def run_portfolio_backtest(
                     results.append(_zero_result(spec, cash))
                     continue
         try:
+            # 多策略组合：每桶可独立覆盖策略类 / 参数
+            effective_cls = spec.strategy_cls or strategy_cls
+            if spec.strategy_params is not None:
+                # 桶级 params 完全替换全局 params
+                effective_params = dict(spec.strategy_params)
+            else:
+                effective_params = strategy_params
             r = _run_single_stock(
-                strategy_cls=strategy_cls,
+                strategy_cls=effective_cls,
                 spec=spec,
                 cash=cash,
                 commission=commission,
                 risk_free_rate=risk_free_rate,
-                strategy_params=strategy_params,
+                strategy_params=effective_params,
                 slippage_pct=slippage_pct,
             )
         except Exception as exc:  # noqa: BLE001

@@ -292,6 +292,8 @@ export interface PortfolioStockResult {
   final_value: number;
   return_pct: number;
   report: PerfReport;
+  /** 该桶实际使用的策略 id（多策略组合时各桶可能不同） */
+  strategy_id?: string;
 }
 
 export interface PortfolioSkippedStock {
@@ -336,6 +338,8 @@ export interface PortfolioStockInput {
   start_date: string;
   end_date: string;
   weight: number;
+  /** 多策略组合：单桶覆盖策略 id（缺省 = 沿用顶层 strategy_id） */
+  strategy_id?: string;
 }
 
 export interface PortfolioBacktestRequest {

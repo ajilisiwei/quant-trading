@@ -174,6 +174,49 @@ class TestRunPortfolioBacktest:
         assert report.stocks[0].allocated_cash == pytest.approx(100_000.0)
         assert report.stocks[1].allocated_cash == pytest.approx(300_000.0)
 
+    def test_per_stock_strategy_overrides_default(self) -> None:
+        """多策略组合：单桶 strategy_cls 覆盖默认 strategy_cls."""
+        from strategies.mean_reversion import MeanReversion
+
+        df = _df_from_closes(_flat_closes(60))
+
+        def fake_loader(stock_code, start_date, end_date, name=None, **_):
+            return AStockData(dataname=df, name=stock_code)
+
+        # B 桶强制使用 MeanReversion，A 桶沿用 SmaCross
+        specs = [
+            _spec("A", 1.0),
+            pf.StockSpec(
+                code="B",
+                name="name-B",
+                start_date="20250101",
+                end_date="20251231",
+                weight=1.0,
+                strategy_cls=MeanReversion,
+                strategy_params={"period": 20, "devfactor": 2.0, "stake": 100},
+            ),
+        ]
+        # 用 spy 包一下 _run_single_stock 看每桶实际跑的策略类
+        seen_classes: list[type] = []
+        original = pf._run_single_stock
+
+        def spy(*args, **kwargs):
+            seen_classes.append(kwargs.get("strategy_cls"))
+            return original(*args, **kwargs)
+
+        with (
+            patch.object(pf, "load_backtrader_data", side_effect=fake_loader),
+            patch.object(pf, "_run_single_stock", side_effect=spy),
+        ):
+            pf.run_portfolio_backtest(
+                strategy_cls=SmaCross,
+                stocks=specs,
+                initial_cash=200_000.0,
+                strategy_params={"fast": 5, "slow": 20},
+            )
+        assert seen_classes[0] is SmaCross
+        assert seen_classes[1] is MeanReversion
+
     def test_slippage_pct_reduces_returns_on_trending_data(self) -> None:
         """滑点开启后，触发交易的策略应至少不优于无滑点版本（通常更差）。
 

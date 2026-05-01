@@ -268,6 +268,16 @@ def _build_buy_and_hold_baseline(
         return [], 0.0
 
 
+def _strategy_id_for(spec: "StockSpec", default_id: str) -> str:
+    """反查 StockSpec 实际使用的策略类对应的 strategy_id；缺省返回 default_id."""
+    if spec.strategy_cls is None:
+        return default_id
+    for sid, cls in _STRATEGY_REGISTRY.items():
+        if cls is spec.strategy_cls:
+            return sid
+    return default_id
+
+
 def _build_index_baseline(
     start: str,
     end: str,
@@ -301,6 +311,9 @@ class PortfolioStock(BaseModel):
     start_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     end_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
     weight: float = 1.0
+    # 多策略组合：单桶可指定专属策略与参数（缺省 = 沿用顶层 strategy_id/params）
+    strategy_id: str | None = None
+    params: dict[str, Any] | None = None
 
 
 class PortfolioRequest(BaseModel):
@@ -313,7 +326,9 @@ class PortfolioRequest(BaseModel):
 
 
 @router.post(
-    "/portfolio", response_model=Envelope, summary="组合回测（多只标的同策略）"
+    "/portfolio",
+    response_model=Envelope,
+    summary="组合回测（多只标的，可逐桶指定策略 / 参数）",
 )
 def backtest_portfolio(body: PortfolioRequest) -> Envelope:
     cls = _STRATEGY_REGISTRY.get(body.strategy_id)
@@ -323,16 +338,32 @@ def backtest_portfolio(body: PortfolioRequest) -> Envelope:
             code=Code.BAD_REQUEST,
         )
 
-    specs = [
-        StockSpec(
-            code=s.code,
-            name=s.name,
-            start_date=s.start_date.replace("-", ""),
-            end_date=s.end_date.replace("-", ""),
-            weight=s.weight,
+    specs: list[StockSpec] = []
+    for s in body.stocks:
+        per_stock_cls: type[bt.Strategy] | None = None
+        if s.strategy_id:
+            per_stock_cls = _STRATEGY_REGISTRY.get(s.strategy_id)
+            if per_stock_cls is None:
+                raise APIError(
+                    f"未知策略 {s.strategy_id}（{s.code}）",
+                    code=Code.BAD_REQUEST,
+                )
+        per_stock_params = (
+            {**s.params, "log_enabled": False}
+            if s.params is not None
+            else None
         )
-        for s in body.stocks
-    ]
+        specs.append(
+            StockSpec(
+                code=s.code,
+                name=s.name,
+                start_date=s.start_date.replace("-", ""),
+                end_date=s.end_date.replace("-", ""),
+                weight=s.weight,
+                strategy_cls=per_stock_cls,
+                strategy_params=per_stock_params,
+            )
+        )
     safe_params = {**body.params, "log_enabled": False}
     report = run_portfolio_backtest(
         strategy_cls=cls,
@@ -381,6 +412,8 @@ def backtest_portfolio(body: PortfolioRequest) -> Envelope:
                     "final_value": r.final_value,
                     "return_pct": r.return_pct,
                     "report": r.report.as_dict(),
+                    # 实际生效的策略 id（多策略组合时各桶可能不同）
+                    "strategy_id": _strategy_id_for(r.spec, body.strategy_id),
                 }
                 for r in report.stocks
             ],
