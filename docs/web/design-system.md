@@ -221,49 +221,51 @@ calendar / date-picker / progress / skeleton
 
 #### 表格高度与滚动（强制）
 
-按"是否分页"区分两条规则——**只能选一种高度边界**，避免双重压缩造成行间空白。
+> **数据型表格统一采用"viewport-tracked max-h + 内部 v-scroll + sticky thead"模式**：
+> 表格底部贴近浏览器窗口底（pagination 之外剩余的空间），高度随窗口变化；
+> 行少时自然收尾、行多时表内滚动。**不使用 `max-h-[420px]` 这类硬编码像素值**——
+> 在 1080p / 4K / 折叠屏上观感差异太大。
 
-##### 1) 非分页表（一次性渲染，行数可能膨胀）
-
-容器 **必须** 设 `max-h` + 内部滚动，避免无限增长把页面撑出 viewport。
-
-- 容器 `max-h-[420px]`（默认）/ `max-h-[60vh]`（Detail / 主区表）/ `max-h-[300px]`（dashboard 侧栏 mini 表）
-- 容器 `overflow-y-auto`；横向数据多时同时 `overflow-x-auto + min-w-[N]px`
-- `<thead>` 必须 `sticky top-0 z-[1]` + 显式背景（`bg-surface` 或 `bg-elevated`）防止滚动穿透
-- 容器须有 1px `border-line-subtle` 让滚动区视觉闭合
+##### 标准模板
 
 ```tsx
-<div className="overflow-x-auto overflow-y-auto max-h-[420px] border border-line-subtle">
+{/* offset 估算：ticker 28 + topbar 48 + page py 40 + PageHeader / Tabs
+    + 当前 Frame 在表格之上的内容（stats strip / chart 等） + Frame padding
+    + pagination ≈ 实测 600 上下；min-h 兜底小屏。 */}
+<div className="overflow-x-auto overflow-y-auto border border-line-subtle
+                max-h-[calc(100vh-580px)] min-h-[260px]">
   <table className="w-full text-[11px] min-w-[640px]">
     <thead className="sticky top-0 z-[1] bg-surface">…</thead>
     <tbody>…</tbody>
   </table>
 </div>
-```
-
-##### 2) 分页表（pagination 已限定每页行数）
-
-**不要再叠 `max-h` / `overflow-y` / `sticky thead`**——pagination 已经是唯一高度边界。
-叠加会出现"20 行 × 28px = 560px 被压到 max-h=420px 内部滚动"的尴尬效果，
-下方看起来留白过多，并破坏 pagination 的语义。页面级别滚动负责整体溢出。
-
-- 容器 仅 `overflow-x-auto`（窄屏横向数据多时）+ 1px `border-line-subtle`
-- 不设 `max-h`、`overflow-y`、`sticky thead`
-- 高度由 `pageSize × 行高` 决定；pageSize 选项（20 / 50 / 100）隐含视觉规模
-
-```tsx
-<div className="overflow-x-auto border border-line-subtle">
-  <table className="w-full text-[11px] min-w-[640px]">
-    <thead>…</thead>
-    <tbody>…</tbody>
-  </table>
-</div>
+{/* pagination 在外，确保 "贴底" 是可见的 */}
 <Pagination ... />
 ```
 
-##### 3) 行数 ≤ 单屏（≈ 12 行）的小表
+约束：
 
-两种规则都不必。直接渲染，让自然高度收尾。
+- `max-h` **必须**用 `calc(100vh - Npx)`；N 由实测得出（estimate above-table layout）
+- `min-h-[260px]` 兜底（小屏 / 横向折叠态 / dev tools 占走垂直空间时仍可读）
+- `<thead>` 必须 `sticky top-0 z-[1]` + 显式背景（`bg-surface` / `bg-elevated`）
+- 容器 1px `border-line-subtle` 让滚动区视觉闭合
+- 横向数据多时同时 `overflow-x-auto + min-w-[N]px`
+- pagination / footer 控件 **必须放在滚动容器外**，否则就不再"贴底"
+
+##### 常见 offset 参考（仅作起点；自行 fine-tune）
+
+| 场景 | 上方占用 | offset 取值 |
+|------|----------|------------|
+| 主区表，紧跟 PageHeader（无 chart） | ~196px | `calc(100vh-260px)` |
+| 主区表，PageHeader + Tabs | ~244px | `calc(100vh-300px)` |
+| 主区表，PageHeader + Tabs + KPIStrip | ~344px | `calc(100vh-400px)` |
+| 详情页表，PageHeader + Tabs + Stats + Chart(320px) | ~528px | `calc(100vh-580px)` |
+| Dashboard 侧栏 mini 表（col-span-4） | 取自父高度 | `max-h-[calc(100vh-200px)] min-h-[200px]` |
+
+##### 行数 ≤ 单屏（≈ 8 行）的小表
+
+可不设上述约束，直接渲染让自然高度收尾。但若可能动态增长（用户操作可加行），
+仍按上面的标准模板处理。
 
 ### 受控控件 — 严禁裸用 `<select>`
 

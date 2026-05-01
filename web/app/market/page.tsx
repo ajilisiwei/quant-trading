@@ -467,11 +467,15 @@ function DetailContent({ code }: { code: string }) {
           {tableData.error && <ErrorBanner error={tableData.error} />}
           {tableData.data && (
             <>
-              {/* 已是分页表，pagination 是唯一高度边界，不再叠加内部 max-h；
-                  仅保留窄屏的横向滚动。 */}
-              <div className="overflow-x-auto border border-line-subtle">
+              {/* viewport-tracked 高度：表格 + pagination 整体贴近窗口底，
+                  高度跟随窗口变化；行多时表内滚动，行少时自然收尾。
+                  offset ≈ ticker 28 + topbar 48 + page padding 40 + PageHeader ~70
+                  + Tabs 48 + Frame pt-6 + stats ~86 + chart 320 + chart mb-4
+                  + frame px-3 padding + pagination ~52 ≈ 580px。
+                  min-h-[260px] 兜底小屏。 */}
+              <div className="overflow-x-auto overflow-y-auto border border-line-subtle max-h-[calc(100vh-580px)] min-h-[260px]">
                 <table className="w-full text-[11px] min-w-[640px]">
-                  <thead>
+                  <thead className="sticky top-0 z-[1] bg-surface">
                     <tr className="border-b border-line-subtle bg-base/40">
                       <th className="label-caps text-left py-2 pl-3 font-medium">date</th>
                       <th className="label-caps text-right py-2 font-medium">open</th>
