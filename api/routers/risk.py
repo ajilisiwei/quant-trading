@@ -36,9 +36,11 @@ def get_rules() -> Envelope:
         {
             "max_position_pct": rules.max_position_pct,
             "daily_loss_limit_pct": rules.daily_loss_limit_pct,
+            "max_sector_pct": rules.max_sector_pct,
             "blacklist": [
                 {"code": e.code, "reason": e.reason} for e in rules.blacklist
             ],
+            "sectors": dict(rules.sectors),
         }
     )
 
@@ -49,6 +51,7 @@ def get_rules() -> Envelope:
 class PatchRulesRequest(BaseModel):
     max_position_pct: float | None = Field(None, ge=0.0, le=1.0)
     daily_loss_limit_pct: float | None = Field(None, ge=-100.0, le=0.0)
+    max_sector_pct: float | None = Field(None, ge=0.0, le=1.0)
 
 
 @router.patch("/rules", response_model=Envelope, summary="更新规则数值")
@@ -59,6 +62,8 @@ def patch_rules(body: PatchRulesRequest) -> Envelope:
         risk_cfg["max_position_pct"] = body.max_position_pct
     if body.daily_loss_limit_pct is not None:
         risk_cfg["daily_loss_limit_pct"] = body.daily_loss_limit_pct
+    if body.max_sector_pct is not None:
+        risk_cfg["max_sector_pct"] = body.max_sector_pct
     _write_yaml(raw)
     return get_rules()
 

@@ -93,6 +93,53 @@ def _check_position_limit(
     return None
 
 
+def _check_sector_concentration(
+    signal: dict[str, Any],
+    context: RiskContext,
+    rules: RiskRules,
+) -> RiskDecision | None:
+    """单行业集中度上限：已持仓中同行业的总市值占比不得超过 ``max_sector_pct``.
+
+    设计上与单股上限保持一致——只要已持仓的行业敞口 ≥ 阈值，就拒绝该行业的新 BUY；
+    实际买入金额未纳入预测（与 position_limit 一致）。
+
+    需要 ``rules.sectors`` 提供 code → sector 映射；信号代码或当前持仓代码缺失行业
+    分类时会跳过该笔的检查（不阻塞主流程）。
+    """
+    if rules.max_sector_pct >= 1.0:
+        return None
+    if not rules.sectors:
+        return None
+    if str(signal.get("type", "")).upper() != "BUY":
+        return None
+    if context.portfolio_value <= 0:
+        return None
+
+    code = str(signal.get("code", ""))
+    sector = rules.sector_of(code)
+    if not sector:
+        return None  # 未配置行业映射 → 跳过
+
+    sector_value = sum(
+        p.market_value
+        for p in context.positions.values()
+        if rules.sector_of(p.code) == sector
+    )
+    cap = context.portfolio_value * rules.max_sector_pct
+    if sector_value >= cap:
+        return RiskDecision(
+            passed=False,
+            rule="sector_concentration",
+            reason=(
+                f"{sector} 行业已持仓 {sector_value:.2f} "
+                f"≥ 行业上限 {cap:.2f} "
+                f"（组合净值 {context.portfolio_value:.2f} × "
+                f"{rules.max_sector_pct:.0%}）"
+            ),
+        )
+    return None
+
+
 # ---------------------------------------------------------------------- #
 # 对外入口
 # ---------------------------------------------------------------------- #
@@ -115,6 +162,7 @@ def check_signal(
         lambda: _check_blacklist(signal, rs),
         lambda: _check_daily_loss(signal, ctx, rs),
         lambda: _check_position_limit(signal, ctx, rs),
+        lambda: _check_sector_concentration(signal, ctx, rs),
     ):
         decision = fn()
         if decision is not None:

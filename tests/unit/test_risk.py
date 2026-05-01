@@ -292,3 +292,226 @@ class TestLoadRiskRules:
         monkeypatch.setattr(config_loader, "DEFAULT_CONFIG_PATH", cfg)
         rules = load_risk_rules()
         assert rules.max_position_pct == 0.4
+
+    def test_loads_max_sector_pct(self, tmp_path: Path) -> None:
+        cfg = tmp_path / "c.yaml"
+        cfg.write_text(
+            "risk:\n  max_sector_pct: 0.4\n",
+            encoding="utf-8",
+        )
+        rules = load_risk_rules(cfg)
+        assert rules.max_sector_pct == 0.4
+
+    def test_clamps_sector_pct(self, tmp_path: Path) -> None:
+        cfg = tmp_path / "c.yaml"
+        cfg.write_text(
+            "risk:\n  max_sector_pct: 5.0\n",
+            encoding="utf-8",
+        )
+        rules = load_risk_rules(cfg)
+        assert rules.max_sector_pct == 1.0
+
+    def test_loads_sectors_from_watchlist(self, tmp_path: Path) -> None:
+        cfg = tmp_path / "c.yaml"
+        cfg.write_text(
+            "portfolio:\n"
+            "  watchlist:\n"
+            "    - code: '600519'\n"
+            "      name: '茅台'\n"
+            "      sector: '食品饮料'\n"
+            "    - code: '000001'\n"
+            "      name: '平安'\n"
+            "      sector: '银行'\n",
+            encoding="utf-8",
+        )
+        rules = load_risk_rules(cfg)
+        assert rules.sectors == {"600519": "食品饮料", "000001": "银行"}
+        assert rules.sector_of("600519") == "食品饮料"
+        assert rules.sector_of("999999") is None
+
+    def test_risk_sectors_overrides_watchlist(self, tmp_path: Path) -> None:
+        # risk.sectors 优先级高于 portfolio.watchlist[*].sector
+        cfg = tmp_path / "c.yaml"
+        cfg.write_text(
+            "portfolio:\n"
+            "  watchlist:\n"
+            "    - code: '600519'\n"
+            "      sector: 'A'\n"
+            "risk:\n"
+            "  sectors:\n"
+            "    '600519': 'B'\n"
+            "    '600036': '银行'\n",
+            encoding="utf-8",
+        )
+        rules = load_risk_rules(cfg)
+        assert rules.sector_of("600519") == "B"
+        assert rules.sector_of("600036") == "银行"
+
+    def test_invalid_sector_entries_skipped(self, tmp_path: Path) -> None:
+        cfg = tmp_path / "c.yaml"
+        cfg.write_text(
+            "risk:\n"
+            "  sectors:\n"
+            "    '600519': '食品饮料'\n"
+            "    '000001': ''\n"
+            "    '300750': null\n",
+            encoding="utf-8",
+        )
+        rules = load_risk_rules(cfg)
+        # 空字符串 / null 被跳过
+        assert rules.sectors == {"600519": "食品饮料"}
+
+
+class TestSectorConcentration:
+    """风控规则：单行业集中度上限."""
+
+    def test_blocks_buy_when_sector_already_at_cap(self) -> None:
+        # 银行 sector 已持仓 40%，cap = 40%
+        rules = RiskRules(
+            max_sector_pct=0.4,
+            sectors={"600036": "银行", "000001": "银行"},
+        )
+        ctx = RiskContext(
+            portfolio_value=100_000.0,
+            positions={
+                "600036": Position(
+                    code="600036",
+                    name="招商银行",
+                    qty=100,
+                    cost=400.0,
+                    market_value=40_000.0,
+                ),
+            },
+        )
+        sig = {"type": "BUY", "code": "000001", "name": "平安银行", "price": 12.0}
+        decision = check_signal(sig, context=ctx, rules=rules)
+        assert decision.passed is False
+        assert decision.rule == "sector_concentration"
+        assert "银行" in decision.reason
+
+    def test_passes_when_sector_below_cap(self) -> None:
+        rules = RiskRules(
+            max_sector_pct=0.4,
+            sectors={"600036": "银行", "000001": "银行"},
+        )
+        ctx = RiskContext(
+            portfolio_value=100_000.0,
+            positions={
+                "600036": Position(
+                    code="600036",
+                    name="招商银行",
+                    qty=100,
+                    cost=200.0,
+                    market_value=20_000.0,  # 仅占 20%
+                ),
+            },
+        )
+        sig = {"type": "BUY", "code": "000001", "name": "平安银行", "price": 12.0}
+        decision = check_signal(sig, context=ctx, rules=rules)
+        assert decision.passed is True
+
+    def test_disabled_when_pct_one(self) -> None:
+        rules = RiskRules(
+            max_sector_pct=1.0,  # 不限制
+            sectors={"600036": "银行", "000001": "银行"},
+        )
+        ctx = RiskContext(
+            portfolio_value=100_000.0,
+            positions={
+                "600036": Position(
+                    code="600036",
+                    name="招商银行",
+                    qty=100,
+                    cost=900.0,
+                    market_value=90_000.0,
+                ),
+            },
+        )
+        sig = {"type": "BUY", "code": "000001", "price": 12.0}
+        decision = check_signal(sig, context=ctx, rules=rules)
+        assert decision.passed is True
+
+    def test_skipped_for_sell(self) -> None:
+        rules = RiskRules(
+            max_sector_pct=0.1,  # 故意设很低
+            sectors={"600036": "银行", "000001": "银行"},
+        )
+        ctx = RiskContext(
+            portfolio_value=100_000.0,
+            positions={
+                "600036": Position(
+                    "600036", "X", 100, 800.0, 80_000.0
+                ),
+            },
+        )
+        sig = {"type": "SELL", "code": "000001", "price": 12.0}
+        decision = check_signal(sig, context=ctx, rules=rules)
+        assert decision.passed is True
+
+    def test_skipped_when_no_sector_mapping(self) -> None:
+        # 信号代码没在 sectors 里 → 跳过该规则（不阻塞）
+        rules = RiskRules(
+            max_sector_pct=0.4,
+            sectors={"600036": "银行"},  # 没有 999999
+        )
+        ctx = RiskContext(
+            portfolio_value=100_000.0,
+            positions={
+                "600036": Position("600036", "X", 100, 500.0, 50_000.0),
+            },
+        )
+        sig = {"type": "BUY", "code": "999999", "price": 12.0}
+        decision = check_signal(sig, context=ctx, rules=rules)
+        assert decision.passed is True
+
+    def test_only_sums_same_sector_positions(self) -> None:
+        # 银行 + 食品饮料 各 30%，cap 40%；BUY 银行应被拦截 (30% > ?)
+        # 等等，30% < 40%，应该放行
+        rules = RiskRules(
+            max_sector_pct=0.4,
+            sectors={
+                "600036": "银行",
+                "000001": "银行",
+                "600519": "食品饮料",
+            },
+        )
+        ctx = RiskContext(
+            portfolio_value=100_000.0,
+            positions={
+                "600036": Position("600036", "X", 100, 250.0, 25_000.0),
+                "600519": Position("600519", "Y", 100, 500.0, 50_000.0),
+            },
+        )
+        # 银行行业当前 25%，可以再买银行
+        sig = {"type": "BUY", "code": "000001", "price": 12.0}
+        decision = check_signal(sig, context=ctx, rules=rules)
+        assert decision.passed is True
+
+        # 但 cap 改为 0.2 → 银行 25% > 20% 应拦截
+        rules_strict = RiskRules(
+            max_sector_pct=0.2,
+            sectors=rules.sectors,
+        )
+        decision_strict = check_signal(sig, context=ctx, rules=rules_strict)
+        assert decision_strict.passed is False
+        assert decision_strict.rule == "sector_concentration"
+
+    def test_position_limit_takes_priority(self) -> None:
+        # 同时违反 position_limit 和 sector_concentration → 应优先报 position_limit
+        rules = RiskRules(
+            max_position_pct=0.3,
+            max_sector_pct=0.3,
+            sectors={"600036": "银行"},
+        )
+        ctx = RiskContext(
+            portfolio_value=100_000.0,
+            positions={
+                "600036": Position(
+                    "600036", "招商银行", 100, 400.0, 40_000.0
+                ),
+            },
+        )
+        sig = {"type": "BUY", "code": "600036", "price": 400.0}
+        decision = check_signal(sig, context=ctx, rules=rules)
+        assert decision.passed is False
+        assert decision.rule == "position_limit"

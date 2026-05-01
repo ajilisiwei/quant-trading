@@ -60,6 +60,7 @@ function RulesTab() {
   const [posPct, setPosPct] = useState<number>(0.3);
   const [lossEnabled, setLossEnabled] = useState<boolean>(true);
   const [lossPct, setLossPct] = useState<number>(-3);
+  const [sectorPct, setSectorPct] = useState<number>(0.4);
 
   // 读到数据后初始化本地编辑值
   useEffect(() => {
@@ -67,11 +68,15 @@ function RulesTab() {
     setPosPct(rules.data.max_position_pct);
     setLossEnabled(rules.data.daily_loss_limit_pct !== null);
     setLossPct(rules.data.daily_loss_limit_pct ?? -3);
+    setSectorPct(rules.data.max_sector_pct ?? 1);
   }, [rules.data]);
 
   const patch = useMutation({
-    mutationFn: (body: { max_position_pct: number; daily_loss_limit_pct: number | null }) =>
-      api<RiskRules>("/api/risk/rules", { method: "PATCH", body }),
+    mutationFn: (body: {
+      max_position_pct: number;
+      daily_loss_limit_pct: number | null;
+      max_sector_pct: number;
+    }) => api<RiskRules>("/api/risk/rules", { method: "PATCH", body }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["risk"] });
     },
@@ -84,13 +89,23 @@ function RulesTab() {
   const dirty =
     posPct !== rules.data.max_position_pct ||
     lossEnabled !== (rules.data.daily_loss_limit_pct !== null) ||
-    (lossEnabled && lossPct !== rules.data.daily_loss_limit_pct);
+    (lossEnabled && lossPct !== rules.data.daily_loss_limit_pct) ||
+    sectorPct !== (rules.data.max_sector_pct ?? 1);
 
   const save = () =>
     patch.mutate({
       max_position_pct: posPct,
       daily_loss_limit_pct: lossEnabled ? lossPct : null,
+      max_sector_pct: sectorPct,
     });
+
+  const sectorEntries = Object.entries(rules.data.sectors ?? {});
+  const sectorSummary: Array<[string, number]> = Object.entries(
+    sectorEntries.reduce<Record<string, number>>((acc, [, sector]) => {
+      acc[sector] = (acc[sector] ?? 0) + 1;
+      return acc;
+    }, {}),
+  ).sort((a, b) => b[1] - a[1]);
 
   return (
     <div className="space-y-4">
@@ -166,6 +181,53 @@ function RulesTab() {
               <span>0%</span>
             </div>
           </div>
+        </div>
+      </Frame>
+
+      <Frame title="sector_concentration" meta="单行业最大集中度">
+        <div className="px-4 pb-4 space-y-3">
+          <p className="text-[11.5px] text-ink-tertiary">
+            限制同一行业（按 watchlist 中的 sector 字段聚合）总持仓占组合净值的最大比例。
+            仅对 BUY 信号生效；100% = 不限制。
+          </p>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="label-caps">阈值</span>
+              <span className="mono text-[18px] num-tight">
+                {(sectorPct * 100).toFixed(0)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={sectorPct}
+              onChange={(e) => setSectorPct(parseFloat(e.target.value))}
+              className="w-full accent-emerald-500"
+            />
+            <div className="flex justify-between mono text-[10px] text-ink-tertiary">
+              <span>0%</span>
+              <span>50%</span>
+              <span>100%</span>
+            </div>
+          </div>
+          {sectorSummary.length > 0 && (
+            <div className="pt-2 border-t border-line-subtle">
+              <div className="label-caps mb-1.5">行业映射</div>
+              <div className="flex flex-wrap gap-1.5">
+                {sectorSummary.map(([sector, count]) => (
+                  <span
+                    key={sector}
+                    className="mono text-[10.5px] px-1.5 h-5 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary"
+                  >
+                    {sector}
+                    <span className="text-ink-tertiary ml-1">×{count}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       </Frame>
 

@@ -45,33 +45,43 @@ portfolio:
     - code: '600036'
       name: 招商银行
       market: ASHARE
+      sector: 银行
     - code: '600519'
       name: 贵州茅台
       market: ASHARE
+      sector: 食品饮料
     - code: '000333'
       name: 美的集团
       market: ASHARE
+      sector: 家电
     - code: '600276'
       name: 恒瑞医药
       market: ASHARE
+      sector: 医药生物
     - code: '300750'
       name: 宁德时代
       market: ASHARE
+      sector: 电力设备
     - code: '002475'
       name: 立讯精密
       market: ASHARE
+      sector: 电子
     - code: '000001'
       name: 平安银行
       market: ASHARE
+      sector: 银行
     - code: '600009'
       name: 上海机场
       market: ASHARE
+      sector: 交通运输
     - code: '601318'
       name: 中国平安
       market: ASHARE
+      sector: 非银金融
     - code: '601012'
       name: 隆基绿能
       market: ASHARE
+      sector: 电力设备
 broker:
   paper:
     # 数据库路径，相对项目根；data/ 目录已被 .gitignore，不会进版本库
@@ -87,6 +97,9 @@ risk:
   max_position_pct: 0.3
   # 日亏损熔断阈值（负百分比），低于此值拒绝任何 BUY 信号；null 表示不启用
   daily_loss_limit_pct: -3.0
+  # 单行业最大集中度（占组合净值），0~1；1 = 不限制
+  # 行业映射默认从 portfolio.watchlist[*].sector 读取，下面 sectors 字段可补充
+  max_sector_pct: 0.4
   # 代码黑名单：永远不允许产生 BUY/SELL 信号
   blacklist:
     - code: '600009'
@@ -96,3 +109,5 @@ risk:
     #   reason: "ST 风险"
     # - code: "300999"
     #   reason: "停牌中"
+  # 代码 → 行业 额外映射（watchlist 之外的代码）
+  sectors: {}

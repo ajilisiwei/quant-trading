@@ -60,11 +60,16 @@ class RiskRules:
     - ``daily_loss_limit_pct``: 日亏损上限（负百分比）。低于此阈值后熔断 BUY 信号。
       为 ``None`` 表示不启用熔断。
     - ``blacklist``: 代码黑名单。
+    - ``max_sector_pct``: 单行业最大集中度 (0~1)。0 = 不允许任何行业敞口；
+      1 = 不限制（默认）。需要 ``sectors`` 提供 code → sector 映射才会生效。
+    - ``sectors``: 代码 → 行业 映射；用于 ``max_sector_pct`` 与组合分析。
     """
 
     max_position_pct: float = 1.0
     daily_loss_limit_pct: float | None = None
     blacklist: tuple[BlacklistEntry, ...] = ()
+    max_sector_pct: float = 1.0
+    sectors: dict[str, str] = field(default_factory=dict)
 
     @property
     def blacklist_codes(self) -> frozenset[str]:
@@ -75,6 +80,10 @@ class RiskRules:
             if entry.code == code:
                 return entry.reason or "在黑名单"
         return None
+
+    def sector_of(self, code: str) -> str | None:
+        """返回代码所属行业；未配置时返回 ``None``。"""
+        return self.sectors.get(code)
 
 
 @dataclass(frozen=True)

@@ -5,10 +5,17 @@
     risk:
       max_position_pct: 0.3
       daily_loss_limit_pct: -3.0
+      max_sector_pct: 0.4              # 单行业最大集中度（可选）
       blacklist:
         - code: "688999"
           reason: "ST 风险"
         - code: "300999"
+      sectors:                         # 代码 → 行业 映射（可选）
+        '600519': "食品饮料"
+        '000001': "银行"
+
+行业映射也会自动从 ``portfolio.watchlist[*].sector`` 兜底读取，
+便于把行业归类与 watchlist 维护放在一起。
 
 字段缺失时使用默认值（不限制）。读取失败仅打日志，不抛异常，避免阻塞主流程。
 """
@@ -56,6 +63,38 @@ def _parse_blacklist(raw: Any) -> tuple[BlacklistEntry, ...]:
     return tuple(out)
 
 
+def _parse_sectors(raw: Any) -> dict[str, str]:
+    """解析 ``risk.sectors`` 块为 ``{code: sector}`` 字典."""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[str, str] = {}
+    for code, sector in raw.items():
+        if code is None or sector is None:
+            continue
+        sector_str = str(sector).strip()
+        if sector_str:
+            out[str(code)] = sector_str
+    return out
+
+
+def _sectors_from_watchlist(watchlist_raw: Any) -> dict[str, str]:
+    """从 ``portfolio.watchlist[*].sector`` 兜底提取行业映射."""
+    if not isinstance(watchlist_raw, list):
+        return {}
+    out: dict[str, str] = {}
+    for item in watchlist_raw:
+        if not isinstance(item, dict):
+            continue
+        code = item.get("code")
+        sector = item.get("sector")
+        if code is None or sector is None:
+            continue
+        sector_str = str(sector).strip()
+        if sector_str:
+            out[str(code)] = sector_str
+    return out
+
+
 def load_risk_rules(config_path: Path | None = None) -> RiskRules:
     """从 YAML 配置加载 :class:`RiskRules`.
 
@@ -78,9 +117,7 @@ def load_risk_rules(config_path: Path | None = None) -> RiskRules:
     if not isinstance(raw, dict):
         return RiskRules()
 
-    risk_cfg = raw.get("risk")
-    if not isinstance(risk_cfg, dict):
-        return RiskRules()
+    risk_cfg = raw.get("risk") if isinstance(raw.get("risk"), dict) else {}
 
     max_pos = _coerce_float(risk_cfg.get("max_position_pct"), 1.0)
     if max_pos is None or max_pos < 0:
@@ -88,20 +125,39 @@ def load_risk_rules(config_path: Path | None = None) -> RiskRules:
     if max_pos > 1.0:
         max_pos = 1.0
 
+    max_sector = _coerce_float(risk_cfg.get("max_sector_pct"), 1.0)
+    if max_sector is None or max_sector < 0:
+        max_sector = 1.0
+    if max_sector > 1.0:
+        max_sector = 1.0
+
     daily_loss = _coerce_float(risk_cfg.get("daily_loss_limit_pct"), None)
 
     blacklist = _parse_blacklist(risk_cfg.get("blacklist"))
+
+    # 行业映射：watchlist[*].sector 优先级低于 risk.sectors
+    sectors = _sectors_from_watchlist(
+        (raw.get("portfolio") or {}).get("watchlist")
+        if isinstance(raw.get("portfolio"), dict)
+        else None
+    )
+    sectors.update(_parse_sectors(risk_cfg.get("sectors")))
 
     rules = RiskRules(
         max_position_pct=max_pos,
         daily_loss_limit_pct=daily_loss,
         blacklist=blacklist,
+        max_sector_pct=max_sector,
+        sectors=sectors,
     )
     logger.info(
-        "风控规则已加载 | max_position_pct=%.2f daily_loss_limit_pct=%s blacklist=%d",
+        "风控规则已加载 | max_position_pct=%.2f daily_loss_limit_pct=%s "
+        "blacklist=%d max_sector_pct=%.2f sectors=%d",
         rules.max_position_pct,
         rules.daily_loss_limit_pct,
         len(rules.blacklist),
+        rules.max_sector_pct,
+        len(rules.sectors),
     )
     return rules
 
