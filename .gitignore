@@ -19,7 +19,7 @@ env/
 .DS_Store
 Thumbs.db
 
-# Quant specific
+# Data files
 data/raw/
 data/processed/
 data/cache/

@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "quant-trading"
+version = "0.1.0"
+description = "A 股量化交易系统 - 数据层 MVP"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "David Dai", email = "david@picupmedia.com" }]
+
+dependencies = [
+    "akshare>=1.13.0",
+    "pandas>=2.1.0",
+    "pyarrow>=15.0.0",
+    "pyyaml>=6.0",
+    "requests>=2.31.0",
+    "httpx>=0.27.0",
+    "tqdm>=4.66.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "black>=24.0.0",
+    "ruff>=0.4.0",
+    "pytest>=8.0.0",
+    "pytest-cov>=5.0.0",
+]
+
+[tool.setuptools]
+# 显式声明顶层包，避免与 data/ 数据目录冲突
+packages = ["config", "data"]
+
+[tool.black]
+line-length = 100
+target-version = ["py311"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM"]
+ignore = ["E501"]  # line length handled by black
+
+[tool.ruff.lint.per-file-ignores]
+"examples/*.py" = ["T201"]  # allow print in examples

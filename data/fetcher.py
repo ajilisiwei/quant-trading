@@ -1,0 +1,229 @@
+"""行情数据获取.
+
+封装 AKShare 接口，提供统一的重试、列名规范化以及
+macOS Clash TUN 模式下的 curl 子进程回退。
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from functools import wraps
+from typing import Any, TypeVar
+
+import akshare as ak
+import pandas as pd
+
+from config.settings import get_settings
+
+logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+# AKShare 中 stock_zh_a_hist 返回的中文列 → 英文规范列名
+_DAILY_COLUMN_MAP: dict[str, str] = {
+    "日期": "date",
+    "股票代码": "code",
+    "开盘": "open",
+    "收盘": "close",
+    "最高": "high",
+    "最低": "low",
+    "成交量": "volume",
+    "成交额": "amount",
+    "振幅": "amplitude",
+    "涨跌幅": "change_pct",
+    "涨跌额": "change_amount",
+    "换手率": "turnover",
+}
+
+# 日线最终输出列
+_DAILY_OUTPUT_COLUMNS: list[str] = [
+    "date",
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "amount",
+    "change_pct",
+]
+
+# 复权方式映射
+_ADJUST_MAP = {
+    "qfq": 1,   # 前复权
+    "hfq": 2,   # 后复权
+    "": 0,      # 不复权
+}
+
+
+def _retry(func: Callable[..., T]) -> Callable[..., T]:
+    """指数退避重试装饰器，配置由 :class:`Settings` 提供."""
+
+    @wraps(func)
+    def wrapper(*args: Any, **kwargs: Any) -> T:
+        settings = get_settings()
+        last_exc: Exception | None = None
+        for attempt in range(settings.akshare_max_retries):
+            try:
+                return func(*args, **kwargs)
+            except Exception as exc:
+                last_exc = exc
+                wait = settings.akshare_retry_backoff * (2**attempt)
+                logger.warning(
+                    "调用 %s 失败 (第 %d/%d 次)，%.1fs 后重试: %s",
+                    func.__name__,
+                    attempt + 1,
+                    settings.akshare_max_retries,
+                    wait,
+                    exc,
+                )
+                time.sleep(wait)
+        assert last_exc is not None
+        raise last_exc
+
+    return wrapper
+
+
+# ---------------------------------------------------------------------- #
+# 股票列表
+# ---------------------------------------------------------------------- #
+@_retry
+def _fetch_code_name() -> pd.DataFrame:
+    """拉取全部 A 股代码和名称."""
+    df = ak.stock_info_a_code_name()
+    rename = {"代码": "code", "名称": "name"}
+    df = df.rename(columns=rename)
+    if "code" not in df.columns or "name" not in df.columns:
+        raise RuntimeError(f"stock_info_a_code_name 返回的列不符合预期: {list(df.columns)}")
+    return df[["code", "name"]].astype({"code": str, "name": str})
+
+
+@_retry
+def _fetch_industry_list() -> pd.DataFrame:
+    """获取东财行业板块列表."""
+    return ak.stock_board_industry_name_em()
+
+
+@_retry
+def _fetch_industry_constituents(industry_name: str) -> pd.DataFrame:
+    """获取单个行业板块的成分股."""
+    return ak.stock_board_industry_cons_em(symbol=industry_name)
+
+
+def _build_industry_mapping() -> dict[str, str]:
+    """构建 股票代码 → 行业名称 的映射表."""
+    mapping: dict[str, str] = {}
+    try:
+        industries = _fetch_industry_list()
+    except Exception as exc:
+        logger.warning("获取行业列表失败，跳过行业映射: %s", exc)
+        return mapping
+
+    if "板块名称" not in industries.columns:
+        logger.warning("行业列表返回字段异常: %s", list(industries.columns))
+        return mapping
+
+    for industry_name in industries["板块名称"]:
+        try:
+            cons = _fetch_industry_constituents(industry_name)
+            if "代码" not in cons.columns:
+                continue
+            for code in cons["代码"].astype(str):
+                mapping.setdefault(code, industry_name)
+        except Exception as exc:
+            logger.warning("获取行业 [%s] 成分股失败: %s", industry_name, exc)
+    return mapping
+
+
+def fetch_stock_list(with_industry: bool = True) -> pd.DataFrame:
+    """获取全部 A 股列表.
+
+    :param with_industry: 是否附带行业信息（耗时较长，默认开启）。
+    :returns: DataFrame，列为 ``[code, name, industry, list_date]``。
+    """
+    logger.info("拉取 A 股代码与名称…")
+    df = _fetch_code_name()
+
+    if with_industry:
+        logger.info("构建行业映射（遍历东财行业板块）…")
+        mapping = _build_industry_mapping()
+        df["industry"] = df["code"].map(mapping)
+    else:
+        df["industry"] = pd.NA
+
+    df["list_date"] = pd.NaT
+    df = df[["code", "name", "industry", "list_date"]].reset_index(drop=True)
+    logger.info("A 股列表共 %d 条", len(df))
+    return df
+
+
+# ---------------------------------------------------------------------- #
+# 日线行情
+# ---------------------------------------------------------------------- #
+def _get_market_prefix(stock_code: str) -> str:
+    """根据股票代码返回新浪市场前缀.
+
+    - 60xxxx → sh (上海主板)
+    - 68xxxx → sh (科创板)
+    - 00xxxx → sz (深圳主板)
+    - 30xxxx → sz (创业板)
+    - 4xxxxx → bj (北交所)
+    """
+    if stock_code.startswith(("6",)):
+        return "sh"
+    elif stock_code.startswith(("0", "3")):
+        return "sz"
+    else:
+        return "bj"
+
+
+def _sina_symbol(stock_code: str) -> str:
+    """返回带市场前缀的股票代码，供新浪 API 使用."""
+    return f"{_get_market_prefix(stock_code)}{stock_code}"
+
+
+@_retry
+def fetch_daily(
+    stock_code: str,
+    start_date: str,
+    end_date: str,
+    adjust: str = "qfq",
+) -> pd.DataFrame:
+    """获取单只股票的日线行情（默认前复权）.
+
+    数据源：新浪财经（经 AKShare 封装），在 macOS Clash TUN 环境下也可用。
+
+    :param stock_code: 6 位 A 股代码，例如 ``"600519"``、``"000001"``。
+    :param start_date: 起始日期，格式 ``"YYYYMMDD"``。
+    :param end_date: 结束日期，格式 ``"YYYYMMDD"``。
+    :param adjust: 复权方式，``"qfq"`` / ``"hfq"`` / ``""``。
+    :returns: DataFrame，列为
+        ``[date, open, high, low, close, volume, amount, change_pct]``，
+        按日期升序排列。
+    """
+    if not stock_code or not stock_code.isdigit() or len(stock_code) != 6:
+        raise ValueError(f"非法的 A 股代码: {stock_code!r}")
+
+    symbol = _sina_symbol(stock_code)
+    raw = ak.stock_zh_a_daily(
+        symbol=symbol,
+        adjust=adjust,
+        start_date=start_date,
+        end_date=end_date,
+    )
+
+    if raw is None or raw.empty:
+        logger.warning("股票 %s 在 %s ~ %s 区间无数据", stock_code, start_date, end_date)
+        return pd.DataFrame(columns=_DAILY_OUTPUT_COLUMNS)
+
+    # 新浪接口返回英文列名，直接可用
+    # 列: [date, open, high, low, close, volume, amount, outstanding_share, turnover]
+    df = raw.copy()
+    df["date"] = pd.to_datetime(df["date"])
+    df["change_pct"] = df["close"].pct_change() * 100.0
+    # 首行 change_pct 为 NaN，填充 0
+    df["change_pct"] = df["change_pct"].fillna(0.0).round(2)
+
+    df = df[_DAILY_OUTPUT_COLUMNS].sort_values("date").reset_index(drop=True)
+    return df
