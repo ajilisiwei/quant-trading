@@ -133,17 +133,43 @@ def remove_watchlist(code: str) -> Envelope:
 def stock_daily(
     code: str,
     limit: int = Query(120, ge=1, le=2000),
+    offset: int = Query(0, ge=0, description="跳过 N 行后取下一页"),
+    order: str = Query(
+        "asc",
+        pattern="^(asc|desc)$",
+        description="asc=按日期升序（默认，给 chart 用） / desc=最新在前（给分页表用）",
+    ),
 ) -> Envelope:
+    """单股日线 OHLCV.
+
+    两种使用方式：
+    1. **chart 用**（默认）：``limit=120, offset=0, order=asc`` —— 取最近 120 根
+       并按日期升序返回（``df.tail(limit)``）。
+    2. **分页表用**：``order=desc, offset=N, limit=PAGE_SIZE`` —— 按日期倒序，
+       从第 ``offset`` 行起取 ``limit`` 行。
+    返回 ``meta.total`` = 全表总行数（用于前端分页器）。
+    """
     path = DAILY_DIR / f"{code}.parquet"
     if not path.exists():
         raise APIError(
             f"本地未缓存 {code} 的日线数据；请先用 examples.demo_data 拉取",
             code=Code.NOT_FOUND,
         )
-    df = pd.read_parquet(path)
-    df = df.sort_values("date").reset_index(drop=True)
-    if limit and len(df) > limit:
-        df = df.tail(limit).reset_index(drop=True)
+    df_full = pd.read_parquet(path).sort_values("date").reset_index(drop=True)
+    total = len(df_full)
+
+    if order == "desc":
+        # 倒序分页（最新在前）
+        df = df_full.iloc[::-1].iloc[offset : offset + limit].reset_index(drop=True)
+    else:
+        # 默认：限定到尾部 N 根，再切片（保持原 chart 行为；offset 走"从尾部第 offset 起"的语义）
+        if offset == 0:
+            df = df_full.tail(limit).reset_index(drop=True)
+        else:
+            # asc + offset：从倒数 (offset+limit) 取到倒数 offset
+            end = max(0, total - offset)
+            start = max(0, end - limit)
+            df = df_full.iloc[start:end].reset_index(drop=True)
 
     rows = []
     for _, r in df.iterrows():
@@ -160,16 +186,24 @@ def stock_daily(
             }
         )
 
-    first = df["date"].min()
-    last = df["date"].max()
+    first = df["date"].min() if len(df) else None
+    last = df["date"].max() if len(df) else None
+    full_first = df_full["date"].min() if total else None
+    full_last = df_full["date"].max() if total else None
     return success(
         {
             "code": code,
             "rows": rows,
             "meta": {
-                "first_date": pd.Timestamp(first).strftime("%Y-%m-%d"),
-                "last_date": pd.Timestamp(last).strftime("%Y-%m-%d"),
+                "first_date": pd.Timestamp(first).strftime("%Y-%m-%d") if first is not None else "",
+                "last_date": pd.Timestamp(last).strftime("%Y-%m-%d") if last is not None else "",
                 "row_count": len(rows),
+                "total": total,
+                "offset": offset,
+                "limit": limit,
+                "order": order,
+                "full_first_date": pd.Timestamp(full_first).strftime("%Y-%m-%d") if full_first is not None else "",
+                "full_last_date": pd.Timestamp(full_last).strftime("%Y-%m-%d") if full_last is not None else "",
             },
         }
     )
@@ -294,6 +328,17 @@ def get_ticker() -> Envelope:
 def list_cached_stocks() -> Envelope:
     if not DAILY_DIR.exists():
         return success({"items": [], "total": 0})
+
+    # 名称解析：先 AKShare 全 A 股名册（24h 缓存，失败容忍）；再 watchlist；
+    # 都没有就空字符串 — 前端用代码兜底显示。
+    from data.stock_names import get_name_map
+
+    name_map = get_name_map()
+    watchlist_names = {
+        it["code"]: it.get("name") or ""
+        for it in _read_watchlist()
+    }
+
     items: list[dict[str, Any]] = []
     for f in sorted(DAILY_DIR.glob("*.parquet")):
         code = f.stem
@@ -309,9 +354,12 @@ def list_cached_stocks() -> Envelope:
         except Exception as exc:  # noqa: BLE001
             logger.warning("读取 %s 失败: %s", f, exc)
             last_close, last_date, row_count = 0.0, "", 0
+        # 名称优先级：AKShare 全市场 > watchlist 配置 > 空
+        name = name_map.get(code) or watchlist_names.get(code, "") or ""
         items.append(
             {
                 "code": code,
+                "name": name,
                 "rows": row_count,
                 "last_close": last_close,
                 "last_date": last_date,
