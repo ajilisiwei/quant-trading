@@ -165,6 +165,14 @@ export interface TickerItem {
   last_date: string;
 }
 
+export interface IndexQuote {
+  code: string;
+  label: string;        // "SH" / "SZ" / "CSI300"
+  name: string;
+  last: number | null;
+  change_pct: number | null;
+}
+
 export interface CachedStock {
   code: string;
   rows: number;

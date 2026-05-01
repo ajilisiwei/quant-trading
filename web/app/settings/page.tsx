@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Send, RefreshCw } from "lucide-react";
 import { api } from "@/lib/api";
@@ -136,14 +136,27 @@ function NotificationsTab() {
     queryFn: () => api<FeishuStatus>("/api/settings/feishu"),
   });
 
+  const [lastResult, setLastResult] = useState<
+    { sent: boolean; reason: string; at: number } | null
+  >(null);
+
   const test = useMutation({
     mutationFn: () =>
       api<{ sent: boolean; reason: string }>("/api/settings/feishu/test", {
         method: "POST",
         body: { message: "Web 测试推送 · Sprint 2 验证" },
       }),
+    onSuccess: (data) =>
+      setLastResult({ ...data, at: Date.now() }),
     onSettled: () => queryClient.invalidateQueries({ queryKey: ["settings"] }),
   });
+
+  // 测试结果 6 秒自动消散
+  useEffect(() => {
+    if (!lastResult) return;
+    const t = setTimeout(() => setLastResult(null), 6000);
+    return () => clearTimeout(t);
+  }, [lastResult]);
 
   return (
     <Frame title="feishu_webhook" meta="bot · interactive card">
@@ -168,11 +181,26 @@ function NotificationsTab() {
             </span>
           </div>
 
-          <div className="pt-3 flex items-center gap-3">
+          {!status.data.configured && (
+            <div className="border border-line-subtle bg-elevated/40 px-3 py-2.5 mono text-[10.5px] text-ink-secondary leading-relaxed">
+              <div className="text-ink-primary font-medium mb-1">
+                如何配置 Webhook
+              </div>
+              <div className="text-ink-tertiary">1. 在飞书群里"添加机器人 → 自定义机器人"，复制 webhook URL</div>
+              <div className="text-ink-tertiary">2. 在项目根 <code className="text-ink-secondary">.env</code> 中添加：</div>
+              <pre className="mt-1.5 mb-1 p-2 bg-base border border-line-subtle text-ink-primary overflow-x-auto">QT_FEISHU_WEBHOOK="https://open.feishu.cn/open-apis/bot/v2/hook/xxxx"</pre>
+              <div className="text-ink-tertiary">3. 重启 uvicorn，按下方"测试推送"验证</div>
+            </div>
+          )}
+
+          <div className="pt-3 flex items-center gap-3 flex-wrap">
             <button
               type="button"
               disabled={!status.data.configured || test.isPending}
-              onClick={() => test.mutate()}
+              onClick={() => {
+                setLastResult(null);
+                test.mutate();
+              }}
               className={cn(
                 "h-8 px-3 text-[12px] font-medium flex items-center gap-1.5 transition-colors",
                 status.data.configured
@@ -185,14 +213,18 @@ function NotificationsTab() {
               {test.isPending ? "推送中…" : "测试推送"}
             </button>
 
-            {test.data && (
+            {lastResult && (
               <span
                 className={cn(
-                  "mono text-[11px]",
-                  test.data.sent ? "text-up" : "text-down",
+                  "mono text-[11px] inline-flex items-center gap-1.5 px-2 py-0.5 border",
+                  lastResult.sent
+                    ? "border-up/40 bg-up/10 text-up"
+                    : "border-down/40 bg-down/10 text-down",
                 )}
               >
-                {test.data.sent ? "✓ 已推送" : `✗ ${test.data.reason}`}
+                {lastResult.sent
+                  ? "✓ 已推送 · 6s 后消散"
+                  : `✗ ${lastResult.reason}`}
               </span>
             )}
             {test.error && <ErrorBanner error={test.error} />}

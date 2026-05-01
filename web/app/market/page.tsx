@@ -1,8 +1,25 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2, Eye } from "lucide-react";
+import { Plus, Trash2, Eye, GripVertical } from "lucide-react";
+import {
+  DndContext,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatAmount } from "@/lib/format";
@@ -100,67 +117,84 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["market"] }),
   });
 
+  const reorder = useMutation({
+    mutationFn: (codes: string[]) =>
+      api("/api/market/watchlist/order", {
+        method: "PUT",
+        body: { codes },
+      }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["market"] }),
+  });
+
+  // 本地排序态（先乐观更新 UI，再 PUT 落盘）
+  const [localOrder, setLocalOrder] = useState<WatchlistItem[]>([]);
+  useEffect(() => {
+    if (list.data) setLocalOrder(list.data.items);
+  }, [list.data]);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 5 },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    }),
+  );
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    const oldIdx = localOrder.findIndex((w) => keyOf(w) === active.id);
+    const newIdx = localOrder.findIndex((w) => keyOf(w) === over.id);
+    if (oldIdx < 0 || newIdx < 0) return;
+    const next = arrayMove(localOrder, oldIdx, newIdx);
+    setLocalOrder(next);
+    reorder.mutate(next.map((w) => w.code));
+  };
+
   return (
     <Frame title="watchlist" meta="config.yaml · portfolio.watchlist">
       {list.isLoading && <SectionSkeleton height={200} />}
       {list.error && <ErrorBanner error={list.error} />}
       {list.data && (
         <div className="px-3 pb-4">
-          <table className="w-full text-[12px]">
-            <thead>
-              <tr className="border-b border-line-subtle bg-base/40">
-                <th className="label-caps text-left py-2 pl-3 font-medium">code</th>
-                <th className="label-caps text-left py-2 font-medium">名称</th>
-                <th className="label-caps text-left py-2 font-medium">market</th>
-                <th className="label-caps text-right py-2 pr-3 font-medium">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.data.items.length === 0 && (
-                <tr>
-                  <td colSpan={4}>
-                    <EmptyState
-                      title="Watchlist 为空"
-                      description="下方添加股票后会出现在 daily_signal_scan 的扫描范围"
+          {localOrder.length === 0 ? (
+            <EmptyState
+              title="Watchlist 为空"
+              description="下方添加股票后会出现在 daily_signal_scan 的扫描范围"
+            />
+          ) : (
+            <DndContext
+              sensors={sensors}
+              collisionDetection={closestCenter}
+              onDragEnd={handleDragEnd}
+            >
+              <SortableContext
+                items={localOrder.map(keyOf)}
+                strategy={verticalListSortingStrategy}
+              >
+                <div className="border-b border-line-subtle">
+                  <div className="grid grid-cols-[24px_80px_1fr_80px_auto] items-center text-[10.5px] label-caps py-2 pl-2 pr-3 bg-base/40 border-b border-line-subtle">
+                    <span></span>
+                    <span>code</span>
+                    <span>名称</span>
+                    <span>market</span>
+                    <span className="text-right">操作</span>
+                  </div>
+                  {localOrder.map((w) => (
+                    <SortableWatchRow
+                      key={keyOf(w)}
+                      id={keyOf(w)}
+                      item={w}
+                      onView={onView}
+                      onRemove={() => remove.mutate(w.code)}
+                      removing={remove.isPending}
                     />
-                  </td>
-                </tr>
-              )}
-              {list.data.items.map((w) => (
-                <tr
-                  key={`${w.market}:${w.code}`}
-                  className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
-                >
-                  <td className="mono text-ink-primary pl-3">{w.code}</td>
-                  <td>{w.name || "—"}</td>
-                  <td className="mono text-[10px] text-ink-tertiary">
-                    {w.market}
-                  </td>
-                  <td className="text-right pr-3">
-                    <div className="inline-flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onView(w.code)}
-                        className="text-ink-tertiary hover:text-accent"
-                        aria-label={`查看 ${w.code} K 线`}
-                      >
-                        <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => remove.mutate(w.code)}
-                        disabled={remove.isPending}
-                        className="text-ink-tertiary hover:text-down disabled:opacity-50"
-                        aria-label={`移除 ${w.code}`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  ))}
+                </div>
+              </SortableContext>
+            </DndContext>
+          )}
 
           <div className="mt-4 pt-4 border-t border-line-subtle flex items-center gap-2">
             <input
@@ -196,6 +230,81 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
         </div>
       )}
     </Frame>
+  );
+}
+
+function keyOf(w: WatchlistItem): string {
+  return `${w.market}:${w.code}`;
+}
+
+function SortableWatchRow({
+  id,
+  item,
+  onView,
+  onRemove,
+  removing,
+}: {
+  id: string;
+  item: WatchlistItem;
+  onView: (code: string) => void;
+  onRemove: () => void;
+  removing: boolean;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id });
+
+  const style = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={cn(
+        "grid grid-cols-[24px_80px_1fr_80px_auto] items-center h-9 pl-2 pr-3 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30",
+        isDragging && "bg-elevated/60 opacity-90 relative z-10",
+      )}
+    >
+      <button
+        type="button"
+        aria-label="拖动重排"
+        {...attributes}
+        {...listeners}
+        className="flex items-center justify-center text-ink-muted hover:text-ink-primary cursor-grab active:cursor-grabbing"
+      >
+        <GripVertical className="w-3.5 h-3.5" strokeWidth={1.5} />
+      </button>
+      <span className="mono text-ink-primary">{item.code}</span>
+      <span className="truncate">{item.name || "—"}</span>
+      <span className="mono text-[10px] text-ink-tertiary">{item.market}</span>
+      <div className="text-right inline-flex items-center gap-2 justify-end">
+        <button
+          type="button"
+          onClick={() => onView(item.code)}
+          className="text-ink-tertiary hover:text-accent"
+          aria-label={`查看 ${item.code} K 线`}
+        >
+          <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
+        </button>
+        <button
+          type="button"
+          onClick={onRemove}
+          disabled={removing}
+          className="text-ink-tertiary hover:text-down disabled:opacity-50"
+          aria-label={`移除 ${item.code}`}
+        >
+          <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+        </button>
+      </div>
+    </div>
   );
 }
 
