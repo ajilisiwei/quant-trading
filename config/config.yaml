@@ -1,0 +1,30 @@
+# 项目配置模板
+#
+# 使用方式：
+#   1. 将本文件复制为 config/config.yaml（已是默认加载路径）。
+#   2. 通过环境变量注入敏感信息，例如：
+#        export QT_FEISHU_WEBHOOK="https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx"
+#   3. 不要在本文件中硬编码 Webhook URL 或其它密钥。
+
+# 飞书通知配置
+feishu:
+  # 留空字符串则强制走环境变量 QT_FEISHU_WEBHOOK
+  webhook_url: ""
+  # 默认推送的通知通道名（仅作展示用）
+  channel: "quant-trading"
+
+# 回测/运行参数
+backtest:
+  initial_cash: 100000
+  commission: 0.00025
+  stake: 100
+  risk_free_rate: 0.02
+
+# 持仓监控（用于 scripts/daily_report.py）
+portfolio:
+  # 关注的股票列表
+  watchlist:
+    - code: "000001"
+      name: "平安银行"
+    - code: "600519"
+      name: "贵州茅台"

@@ -15,7 +15,12 @@ env/
 *.swp
 *.swo
 
-# OS
+# Claude Code worktrees and sessions
+.claude/worktrees/
+.claude/sessions/
+.claude/projects/
+
+# Data files
 .DS_Store
 Thumbs.db
 
