@@ -257,6 +257,25 @@ class TestRiskContext:
         assert ctx.positions["000001"].qty == 100
         assert ctx.daily_pnl_pct > 0  # 价格上涨
 
+    def test_includes_todays_trade_count(self, broker: PaperBroker) -> None:
+        broker.submit_order("000001", "平安", "BUY", 10.0, 100)
+        broker.submit_order("600519", "茅台", "BUY", 100.0, 100)
+        ctx = broker.get_risk_context({"000001": 10.0, "600519": 100.0})
+        # 当日两笔成交都应该被计入
+        assert ctx.todays_trade_count == 2
+
+
+class TestCountTradesOn:
+    def test_counts_only_target_date(self, broker: PaperBroker) -> None:
+        broker.submit_order("000001", "平安", "BUY", 10.0, 100)
+        # 默认应该是今天
+        assert broker.count_trades_on() >= 1
+        # 未来某天应该是 0
+        assert broker.count_trades_on("2099-01-01") == 0
+
+    def test_returns_zero_for_empty_db(self, broker: PaperBroker) -> None:
+        assert broker.count_trades_on("2026-01-01") == 0
+
 
 # ---------------------------------------------------------------------- #
 # 事务

@@ -61,6 +61,8 @@ function RulesTab() {
   const [lossEnabled, setLossEnabled] = useState<boolean>(true);
   const [lossPct, setLossPct] = useState<number>(-3);
   const [sectorPct, setSectorPct] = useState<number>(0.4);
+  const [tradeCapEnabled, setTradeCapEnabled] = useState<boolean>(false);
+  const [tradeCap, setTradeCap] = useState<number>(10);
 
   // 读到数据后初始化本地编辑值
   useEffect(() => {
@@ -69,6 +71,8 @@ function RulesTab() {
     setLossEnabled(rules.data.daily_loss_limit_pct !== null);
     setLossPct(rules.data.daily_loss_limit_pct ?? -3);
     setSectorPct(rules.data.max_sector_pct ?? 1);
+    setTradeCapEnabled(rules.data.max_daily_trades !== null);
+    setTradeCap(rules.data.max_daily_trades ?? 10);
   }, [rules.data]);
 
   const patch = useMutation({
@@ -76,6 +80,7 @@ function RulesTab() {
       max_position_pct: number;
       daily_loss_limit_pct: number | null;
       max_sector_pct: number;
+      max_daily_trades: number;
     }) => api<RiskRules>("/api/risk/rules", { method: "PATCH", body }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["risk"] });
@@ -90,13 +95,17 @@ function RulesTab() {
     posPct !== rules.data.max_position_pct ||
     lossEnabled !== (rules.data.daily_loss_limit_pct !== null) ||
     (lossEnabled && lossPct !== rules.data.daily_loss_limit_pct) ||
-    sectorPct !== (rules.data.max_sector_pct ?? 1);
+    sectorPct !== (rules.data.max_sector_pct ?? 1) ||
+    tradeCapEnabled !== (rules.data.max_daily_trades !== null) ||
+    (tradeCapEnabled && tradeCap !== (rules.data.max_daily_trades ?? 10));
 
   const save = () =>
     patch.mutate({
       max_position_pct: posPct,
       daily_loss_limit_pct: lossEnabled ? lossPct : null,
       max_sector_pct: sectorPct,
+      // 0 = 关闭该规则
+      max_daily_trades: tradeCapEnabled ? tradeCap : 0,
     });
 
   const sectorEntries = Object.entries(rules.data.sectors ?? {});
@@ -228,6 +237,50 @@ function RulesTab() {
               </div>
             </div>
           )}
+        </div>
+      </Frame>
+
+      <Frame title="max_daily_trades" meta="单日最大成交笔数">
+        <div className="px-4 pb-4 space-y-3">
+          <p className="text-[11.5px] text-ink-tertiary">
+            达到当日成交笔数上限后，所有 BUY 信号被拦截；SELL 信号（止损/平仓）继续放行。
+            主要用于防止策略过度交易或日内过度交易。
+          </p>
+          <label className="flex items-center gap-2 text-[12px]">
+            <input
+              type="checkbox"
+              checked={!tradeCapEnabled}
+              onChange={(e) => setTradeCapEnabled(!e.target.checked)}
+              className="accent-emerald-500"
+            />
+            <span>不启用此规则</span>
+          </label>
+          <div
+            className={cn(
+              "space-y-2 transition-opacity",
+              !tradeCapEnabled && "opacity-40 pointer-events-none",
+            )}
+          >
+            <div className="flex items-center justify-between">
+              <span className="label-caps">阈值</span>
+              <span className="mono text-[18px] num-tight">{tradeCap} 笔</span>
+            </div>
+            <input
+              type="range"
+              min={1}
+              max={50}
+              step={1}
+              value={tradeCap}
+              onChange={(e) => setTradeCap(parseInt(e.target.value, 10))}
+              className="w-full accent-emerald-500"
+              disabled={!tradeCapEnabled}
+            />
+            <div className="flex justify-between mono text-[10px] text-ink-tertiary">
+              <span>1</span>
+              <span>25</span>
+              <span>50</span>
+            </div>
+          </div>
         </div>
       </Frame>
 

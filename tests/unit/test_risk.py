@@ -515,3 +515,68 @@ class TestSectorConcentration:
         decision = check_signal(sig, context=ctx, rules=rules)
         assert decision.passed is False
         assert decision.rule == "position_limit"
+
+
+class TestMaxDailyTrades:
+    """风控规则：单日最大成交笔数."""
+
+    def test_blocks_buy_when_at_cap(self) -> None:
+        rules = RiskRules(max_daily_trades=3)
+        ctx = RiskContext(todays_trade_count=3)
+        sig = {"type": "BUY", "code": "600519", "price": 1700.0}
+        decision = check_signal(sig, context=ctx, rules=rules)
+        assert decision.passed is False
+        assert decision.rule == "max_daily_trades"
+
+    def test_blocks_when_over_cap(self) -> None:
+        rules = RiskRules(max_daily_trades=3)
+        ctx = RiskContext(todays_trade_count=10)
+        sig = {"type": "BUY", "code": "600519", "price": 1700.0}
+        decision = check_signal(sig, context=ctx, rules=rules)
+        assert decision.passed is False
+
+    def test_passes_below_cap(self) -> None:
+        rules = RiskRules(max_daily_trades=3)
+        ctx = RiskContext(todays_trade_count=2)
+        sig = {"type": "BUY", "code": "600519", "price": 1700.0}
+        decision = check_signal(sig, context=ctx, rules=rules)
+        assert decision.passed is True
+
+    def test_disabled_when_none(self) -> None:
+        rules = RiskRules(max_daily_trades=None)
+        ctx = RiskContext(todays_trade_count=999)
+        sig = {"type": "BUY", "code": "600519", "price": 1700.0}
+        decision = check_signal(sig, context=ctx, rules=rules)
+        assert decision.passed is True
+
+    def test_skipped_for_sell(self) -> None:
+        # SELL 信号（止损/平仓）必须能继续走，即便达到上限
+        rules = RiskRules(max_daily_trades=3)
+        ctx = RiskContext(todays_trade_count=10)
+        sig = {"type": "SELL", "code": "600519", "price": 1700.0}
+        decision = check_signal(sig, context=ctx, rules=rules)
+        assert decision.passed is True
+
+    def test_loaded_from_config(self, tmp_path: Path) -> None:
+        cfg = tmp_path / "c.yaml"
+        cfg.write_text("risk:\n  max_daily_trades: 5\n", encoding="utf-8")
+        rules = load_risk_rules(cfg)
+        assert rules.max_daily_trades == 5
+
+    def test_invalid_value_in_config_falls_back_to_none(
+        self, tmp_path: Path
+    ) -> None:
+        cfg = tmp_path / "c.yaml"
+        cfg.write_text(
+            "risk:\n  max_daily_trades: not-a-number\n", encoding="utf-8"
+        )
+        rules = load_risk_rules(cfg)
+        assert rules.max_daily_trades is None
+
+    def test_zero_or_negative_value_is_disabled(
+        self, tmp_path: Path
+    ) -> None:
+        cfg = tmp_path / "c.yaml"
+        cfg.write_text("risk:\n  max_daily_trades: 0\n", encoding="utf-8")
+        rules = load_risk_rules(cfg)
+        assert rules.max_daily_trades is None

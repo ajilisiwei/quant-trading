@@ -133,6 +133,17 @@ def load_risk_rules(config_path: Path | None = None) -> RiskRules:
 
     daily_loss = _coerce_float(risk_cfg.get("daily_loss_limit_pct"), None)
 
+    max_daily_trades_raw = risk_cfg.get("max_daily_trades")
+    max_daily_trades: int | None
+    if max_daily_trades_raw is None:
+        max_daily_trades = None
+    else:
+        try:
+            value = int(max_daily_trades_raw)
+            max_daily_trades = value if value > 0 else None
+        except (TypeError, ValueError):
+            max_daily_trades = None
+
     blacklist = _parse_blacklist(risk_cfg.get("blacklist"))
 
     # 行业映射：watchlist[*].sector 优先级低于 risk.sectors
@@ -149,15 +160,17 @@ def load_risk_rules(config_path: Path | None = None) -> RiskRules:
         blacklist=blacklist,
         max_sector_pct=max_sector,
         sectors=sectors,
+        max_daily_trades=max_daily_trades,
     )
     logger.info(
         "风控规则已加载 | max_position_pct=%.2f daily_loss_limit_pct=%s "
-        "blacklist=%d max_sector_pct=%.2f sectors=%d",
+        "blacklist=%d max_sector_pct=%.2f sectors=%d max_daily_trades=%s",
         rules.max_position_pct,
         rules.daily_loss_limit_pct,
         len(rules.blacklist),
         rules.max_sector_pct,
         len(rules.sectors),
+        rules.max_daily_trades,
     )
     return rules
 

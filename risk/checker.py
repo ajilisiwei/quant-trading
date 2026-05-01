@@ -93,6 +93,31 @@ def _check_position_limit(
     return None
 
 
+def _check_daily_trade_count(
+    signal: dict[str, Any],
+    context: RiskContext,
+    rules: RiskRules,
+) -> RiskDecision | None:
+    """单日最大成交笔数：达到上限后拒绝任何 BUY。
+
+    SELL 信号（止损/平仓）不计入此约束——熔断/回撤场景必须能继续平仓。
+    """
+    if rules.max_daily_trades is None:
+        return None
+    if str(signal.get("type", "")).upper() != "BUY":
+        return None
+    if context.todays_trade_count < rules.max_daily_trades:
+        return None
+    return RiskDecision(
+        passed=False,
+        rule="max_daily_trades",
+        reason=(
+            f"今日已成交 {context.todays_trade_count} 笔 "
+            f"≥ 上限 {rules.max_daily_trades}，拒绝 BUY"
+        ),
+    )
+
+
 def _check_sector_concentration(
     signal: dict[str, Any],
     context: RiskContext,
@@ -161,6 +186,7 @@ def check_signal(
     for fn in (
         lambda: _check_blacklist(signal, rs),
         lambda: _check_daily_loss(signal, ctx, rs),
+        lambda: _check_daily_trade_count(signal, ctx, rs),
         lambda: _check_position_limit(signal, ctx, rs),
         lambda: _check_sector_concentration(signal, ctx, rs),
     ):

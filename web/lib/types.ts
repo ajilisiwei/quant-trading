@@ -151,6 +151,7 @@ export interface RiskRules {
   max_position_pct: number;
   daily_loss_limit_pct: number | null;
   max_sector_pct: number;
+  max_daily_trades: number | null;
   blacklist: BlacklistEntry[];
   sectors: Record<string, string>;
 }

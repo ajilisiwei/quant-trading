@@ -39,6 +39,7 @@ class RiskContext:
     portfolio_value: float = 0.0          # 组合当前净值
     daily_pnl_pct: float = 0.0            # 当日组合盈亏百分比（-3.0 表示亏 3%）
     positions: dict[str, Position] = field(default_factory=dict)
+    todays_trade_count: int = 0           # 今日已成交笔数（用于 max_daily_trades 风控）
 
     def position_of(self, code: str) -> Position | None:
         return self.positions.get(code)
@@ -70,6 +71,7 @@ class RiskRules:
     blacklist: tuple[BlacklistEntry, ...] = ()
     max_sector_pct: float = 1.0
     sectors: dict[str, str] = field(default_factory=dict)
+    max_daily_trades: int | None = None  # 单日最大成交笔数，None=不限制
 
     @property
     def blacklist_codes(self) -> frozenset[str]:

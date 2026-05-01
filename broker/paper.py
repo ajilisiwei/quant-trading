@@ -297,6 +297,7 @@ class PaperBroker:
             portfolio_value=self.get_portfolio_value(prices),
             daily_pnl_pct=self.get_daily_pnl_pct(prices),
             positions=self.get_positions(prices),
+            todays_trade_count=self.count_trades_on(),
         )
 
     def list_trades(self, limit: int = 50, offset: int = 0) -> list[Trade]:
@@ -329,6 +330,20 @@ class PaperBroker:
         """全表 trades 行数（用于分页 total）."""
         with closing(self._connect()) as conn:
             row = conn.execute("SELECT COUNT(*) AS n FROM trades").fetchone()
+            return int(row["n"]) if row else 0
+
+    def count_trades_on(self, date_str: str | None = None) -> int:
+        """指定交易日（默认今天）的成交笔数。
+
+        :param date_str: ``YYYY-MM-DD``。``None`` = 今天（按本地时区）。
+        """
+        if date_str is None:
+            date_str = datetime.now().strftime("%Y-%m-%d")
+        with closing(self._connect()) as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM trades WHERE substr(submitted_at, 1, 10) = ?",
+                (date_str,),
+            ).fetchone()
             return int(row["n"]) if row else 0
 
     # ------------------------------------------------------------------ #
