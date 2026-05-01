@@ -2,460 +2,436 @@
 <html lang="zh-CN" class="dark">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Account · QT</title>
+<title>Account · QT (New)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <script src="https://cdn.tailwindcss.com"></script>
 <script>
-  tailwind.config = {
-    theme: {
-      extend: {
-        colors: {
-          base: '#08090A',
-          surface: '#0E0F11',
-          elevated: '#16181C',
-          line: { DEFAULT: '#26292F', subtle: '#1A1D21', strong: '#3A3F47' },
-          ink: { primary: '#ECEDEE', secondary: '#9CA3AF', tertiary: '#6B7280', muted: '#4B5563' },
-          accent: { DEFAULT: '#10B981', hover: '#34D399' },
-          up: '#22C55E',
-          down: '#EF4444',
-        },
-        fontFamily: {
-          sans: ['Geist', 'Inter', 'system-ui', 'sans-serif'],
-          mono: ['"Geist Mono"', '"JetBrains Mono"', '"SF Mono"', 'monospace'],
-        },
-      },
-    },
-  };
+tailwind.config = { theme: { extend: {
+  colors: {
+    base:'#08090A', surface:'#0E0F11', elevated:'#16181C',
+    line:{DEFAULT:'#26292F',subtle:'#1A1D21',strong:'#3A3F47'},
+    ink:{primary:'#ECEDEE',secondary:'#9CA3AF',tertiary:'#6B7280',muted:'#4B5563'},
+    accent:{DEFAULT:'#10B981',hover:'#34D399'},
+    up:'#22C55E', down:'#EF4444', warn:'#F59E0B',
+  },
+  fontFamily:{
+    sans:['Geist','Inter','system-ui','sans-serif'],
+    mono:['"Geist Mono"','"JetBrains Mono"','"SF Mono"','monospace'],
+  }
+}}}
 </script>
 <style>
-  body {
-    font-family: 'Geist', Inter, system-ui, sans-serif;
-    background: #08090A;
-    color: #ECEDEE;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-  }
-  .mono { font-family: 'Geist Mono', 'JetBrains Mono', 'SF Mono', monospace; font-variant-numeric: tabular-nums; }
-  .num-tight { font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-  .label-caps { text-transform: uppercase; letter-spacing: 0.08em; font-size: 10.5px; color: #6B7280; font-weight: 500; }
+  body{font-family:'Geist',Inter,system-ui,sans-serif;background:#08090A;color:#ECEDEE;-webkit-font-smoothing:antialiased}
+  .mono{font-family:'Geist Mono','JetBrains Mono','SF Mono',monospace;font-variant-numeric:tabular-nums}
+  .num{font-variant-numeric:tabular-nums;letter-spacing:-0.02em}
+  .lcaps{text-transform:uppercase;letter-spacing:0.1em;font-size:10px;color:#6B7280;font-weight:500;font-family:'Geist Mono',monospace}
+  ::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-track{background:transparent}
+  ::-webkit-scrollbar-thumb{background:#16181C;border-radius:5px;border:2px solid #08090A}
+  .dot{width:6px;height:6px;border-radius:50%;display:inline-block}
+  .dot.g{background:#22C55E;box-shadow:0 0 0 3px rgba(34,197,94,0.12)}
+  .dot.r{background:#EF4444}.dot.a{background:#F59E0B}
 
-  ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: #16181C; border-radius: 5px; border: 2px solid #08090A; }
-  ::-webkit-scrollbar-thumb:hover { background: #26292F; }
+  .frame{border:1px solid #1A1D21;background:#0B0C0E;position:relative}
+  .ftitle{position:absolute;top:-7px;left:12px;background:#08090A;padding:0 8px;font-family:'Geist Mono',monospace;font-size:10px;letter-spacing:0.14em;color:#6B7280;text-transform:uppercase}
+  .fmeta{position:absolute;top:-7px;right:12px;background:#08090A;padding:0 8px;font-family:'Geist Mono',monospace;font-size:10px;color:#4B5563}
 
-  .status-dot { width: 7px; height: 7px; border-radius: 50%; background: #22C55E; box-shadow: 0 0 0 3px rgba(34,197,94,0.12); display: inline-block; }
-  .nav-active { background: rgba(16,185,129,0.06); color: #ECEDEE; box-shadow: inset 2px 0 0 #10B981; }
+  .navlink{display:flex;align-items:center;gap:10px;padding:6px 10px;font-size:12.5px;color:#9CA3AF;border-left:2px solid transparent}
+  .navlink:hover{background:#0E0F11;color:#ECEDEE}
+  .navlink.active{background:rgba(16,185,129,0.04);color:#ECEDEE;border-left-color:#10B981}
 
-  /* Hover row indicator */
-  .row-hover { position: relative; transition: background 120ms ease-out; }
-  .row-hover:hover { background: rgba(16,24,28,0.5); }
-  .row-hover:hover::before {
-    content: '';
-    position: absolute;
-    left: -16px;
-    top: 4px;
-    bottom: 4px;
-    width: 2px;
-    background: #10B981;
-    border-radius: 2px;
-  }
+  kbd{font-family:'Geist Mono',monospace;font-size:10px;padding:1px 5px;border:1px solid #26292F;background:#16181C;border-radius:3px;color:#9CA3AF}
+  .spark{stroke:#10B981;stroke-width:1.25;fill:none}
+  .spark.down{stroke:#EF4444}
+  .spark.flat{stroke:#6B7280}
 
-  @keyframes pulse-soft { 0%, 100% { opacity: .6 } 50% { opacity: 1 } }
-  .pulse-soft { animation: pulse-soft 2.4s ease-in-out infinite; }
+  .row-hover:hover{background:rgba(22,24,28,0.55)}
+  .row-hover{position:relative;transition:background 120ms}
+  .row-hover:hover::before{content:'';position:absolute;left:0;top:0;bottom:0;width:2px;background:#10B981}
 
-  .dotted-divider {
-    background-image: linear-gradient(to right, #26292F 50%, transparent 50%);
-    background-size: 6px 1px;
-    background-repeat: repeat-x;
-    height: 1px;
-  }
+  .hatch-down{background-image:repeating-linear-gradient(135deg,rgba(239,68,68,0.18) 0 4px,transparent 4px 9px)}
+  .hatch-up{background-image:repeating-linear-gradient(135deg,rgba(34,197,94,0.18) 0 4px,transparent 4px 9px)}
 
-  kbd { font-family: 'Geist Mono', monospace; font-weight: 500; }
+  @keyframes pulse{0%,100%{opacity:.55}50%{opacity:1}}
+  .pulse{animation:pulse 2.4s ease-in-out infinite}
+
+  .tab{padding:6px 12px;font-size:12px;font-family:'Geist Mono',monospace;letter-spacing:0.04em;color:#6B7280;border-bottom:2px solid transparent;cursor:pointer}
+  .tab:hover{color:#9CA3AF}
+  .tab.active{color:#ECEDEE;border-bottom-color:#10B981}
 </style>
 </head>
+<body>
 
-<body class="min-h-screen">
-<div class="flex h-screen">
-  <!-- ────────────────────────── SIDEBAR ────────────────────────── -->
-  <aside class="w-[240px] flex-shrink-0 border-r border-line-subtle bg-base flex flex-col">
-    <div class="h-14 flex items-center px-4 border-b border-line-subtle">
-      <div class="w-7 h-7 rounded-md border border-line-strong flex items-center justify-center mr-3 bg-elevated">
-        <span class="mono text-[10px] font-medium tracking-tight">QT</span>
-      </div>
+<div class="flex h-screen overflow-hidden">
+
+  <!-- ───────── SIDEBAR (same as dashboard) ───────── -->
+  <aside class="w-[208px] flex-shrink-0 border-r border-line-subtle bg-base flex flex-col">
+    <div class="h-12 flex items-center px-4 border-b border-line-subtle">
+      <div class="w-6 h-6 border border-line-strong flex items-center justify-center mr-2.5 mono text-[9px]">QT</div>
       <div class="flex-1 min-w-0">
-        <div class="text-[12.5px] font-medium leading-tight">Quant Terminal</div>
-        <div class="text-[10px] mono text-ink-tertiary mt-0.5">v0.1.0 · 桌面端</div>
+        <div class="text-[12px] font-medium leading-tight">Quant Terminal</div>
+        <div class="text-[9.5px] mono text-ink-tertiary leading-tight">v0.1.0 · LOCAL</div>
       </div>
     </div>
-
-    <div class="px-4 pt-4 pb-1.5"><span class="label-caps">工作区</span></div>
-
-    <nav class="px-2 space-y-px">
-      <a href="dashboard.html" class="flex items-center gap-3 px-3 py-2 rounded-md text-[13px] text-ink-secondary hover:bg-elevated hover:text-ink-primary transition-colors">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
-        <span class="flex-1">Dashboard</span>
-      </a>
-
-      <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-md text-[13px] text-ink-secondary hover:bg-elevated hover:text-ink-primary transition-colors">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
-        <span class="flex-1">Market</span>
-      </a>
-
-      <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-md text-[13px] text-ink-secondary hover:bg-elevated hover:text-ink-primary transition-colors">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M7 14l4-4 4 4 5-5"/></svg>
-        <span class="flex-1">Backtest</span>
-      </a>
-
-      <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-md text-[13px] text-ink-secondary hover:bg-elevated hover:text-ink-primary transition-colors">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/></svg>
-        <span class="flex-1">Signals</span>
-        <span class="mono text-[10px] px-1.5 h-4 inline-flex items-center rounded-sm bg-elevated text-ink-secondary border border-line-subtle">3</span>
-      </a>
-
-      <a href="account.html" class="nav-active flex items-center gap-3 px-3 py-2 rounded-md text-[13px]">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="M22 12h-4a2 2 0 0 0 0 4h4"/><path d="M4 6V4a2 2 0 0 1 2-2h12"/></svg>
-        <span class="flex-1">Account</span>
-        <span class="mono text-[9.5px] px-1.5 h-4 inline-flex items-center rounded-sm bg-down/10 text-down">▼0.06%</span>
-      </a>
-
-      <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-md text-[13px] text-ink-secondary hover:bg-elevated hover:text-ink-primary transition-colors">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-        <span class="flex-1">Risk</span>
-      </a>
-
-      <a href="#" class="flex items-center gap-3 px-3 py-2 rounded-md text-[13px] text-ink-secondary hover:bg-elevated hover:text-ink-primary transition-colors">
-        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
-        <span class="flex-1">Settings</span>
-      </a>
+    <div class="px-3 pt-3 pb-1"><span class="lcaps">Workspace</span></div>
+    <nav class="px-1.5 space-y-px">
+      <a href="dashboard.html" class="navlink"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg><span class="flex-1">Dashboard</span></a>
+      <a href="#" class="navlink"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/></svg><span class="flex-1">Market</span></a>
+      <a href="#" class="navlink"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M7 14l4-4 4 4 5-5"/></svg><span class="flex-1">Backtest</span></a>
+      <a href="#" class="navlink"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="2"/><path d="M4.9 19.1A10 10 0 0 1 4.9 4.9"/></svg><span class="flex-1">Signals</span><span class="mono text-[9.5px] px-1 h-3.5 inline-flex items-center bg-up/15 text-up">2</span><span class="mono text-[9.5px] px-1 h-3.5 inline-flex items-center bg-down/15 text-down">1</span></a>
+      <a href="account.html" class="navlink active"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="M22 12h-4a2 2 0 0 0 0 4h4"/></svg><span class="flex-1">Account</span><span class="mono text-[9.5px] text-down">▼0.06</span></a>
+      <a href="#" class="navlink"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg><span class="flex-1">Risk</span></a>
+      <a href="#" class="navlink"><svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="3"/></svg><span class="flex-1">Settings</span></a>
     </nav>
 
-    <div class="px-4 pt-6 pb-1.5"><span class="label-caps">最近</span></div>
-    <nav class="px-2 space-y-px">
-      <a href="#" class="flex items-center gap-3 px-3 py-1.5 rounded-md text-[12px] text-ink-tertiary hover:bg-elevated hover:text-ink-secondary transition-colors">
-        <span class="w-1 h-1 rounded-full bg-ink-muted"></span>
-        <span class="flex-1 truncate">SmaCross · 600506</span>
-        <span class="mono text-[10px] text-ink-muted">14:35</span>
-      </a>
-      <a href="#" class="flex items-center gap-3 px-3 py-1.5 rounded-md text-[12px] text-ink-tertiary hover:bg-elevated hover:text-ink-secondary transition-colors">
-        <span class="w-1 h-1 rounded-full bg-ink-muted"></span>
-        <span class="flex-1 truncate">网格搜索 · sharpe</span>
-        <span class="mono text-[10px] text-ink-muted">10:22</span>
-      </a>
-      <a href="#" class="flex items-center gap-3 px-3 py-1.5 rounded-md text-[12px] text-ink-tertiary hover:bg-elevated hover:text-ink-secondary transition-colors">
-        <span class="w-1 h-1 rounded-full bg-ink-muted"></span>
-        <span class="flex-1 truncate">组合回测 · 3 只</span>
-        <span class="mono text-[10px] text-ink-muted">昨日</span>
-      </a>
+    <div class="px-3 pt-5 pb-1"><span class="lcaps">Account</span></div>
+    <nav class="px-1.5 space-y-px">
+      <a href="#positions" class="navlink active" style="font-size:11.5px"><span class="mono text-ink-tertiary text-[10px]">›</span><span class="flex-1">Positions</span><span class="mono text-[9.5px] text-ink-tertiary">1</span></a>
+      <a href="#trades" class="navlink" style="font-size:11.5px"><span class="mono text-ink-tertiary text-[10px]">·</span><span class="flex-1">Trades</span><span class="mono text-[9.5px] text-ink-tertiary">2</span></a>
+      <a href="#equity" class="navlink" style="font-size:11.5px"><span class="mono text-ink-tertiary text-[10px]">·</span><span class="flex-1">Equity</span></a>
+      <a href="#snapshots" class="navlink" style="font-size:11.5px"><span class="mono text-ink-tertiary text-[10px]">·</span><span class="flex-1">Snapshots</span><span class="mono text-[9.5px] text-ink-tertiary">30</span></a>
     </nav>
 
     <div class="flex-1"></div>
 
-    <div class="border-t border-line-subtle p-2">
-      <div class="flex items-center justify-between px-2.5 py-2 rounded-md hover:bg-elevated cursor-pointer transition-colors">
-        <div class="flex items-center gap-2.5 min-w-0">
-          <div class="relative">
-            <div class="w-7 h-7 rounded-full bg-elevated border border-line flex items-center justify-center">
-              <span class="mono text-[10px]">P</span>
-            </div>
-            <span class="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-accent border-2 border-base"></span>
-          </div>
-          <div class="min-w-0 leading-tight">
-            <div class="text-[12px] font-medium">PAPER</div>
-            <div class="text-[10px] mono text-ink-tertiary">¥999,999.43</div>
-          </div>
-        </div>
-        <svg class="w-3.5 h-3.5 text-ink-tertiary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 15 12 21 18 15"/><polyline points="6 9 12 3 18 9"/></svg>
+    <div class="border-t border-line-subtle px-3 py-2 space-y-1">
+      <div class="flex items-center justify-between text-[10.5px] mono">
+        <span class="text-ink-tertiary">DATA</span><div class="flex items-center gap-1.5"><span class="dot g"></span><span class="text-ink-secondary">14:35</span></div>
+      </div>
+      <div class="flex items-center justify-between text-[10.5px] mono">
+        <span class="text-ink-tertiary">BROKER</span><div class="flex items-center gap-1.5"><span class="dot g"></span><span class="text-ink-secondary">ok</span></div>
+      </div>
+    </div>
+    <div class="border-t border-line-subtle px-3 py-2 flex items-center gap-2.5">
+      <div class="w-6 h-6 bg-elevated border border-line flex items-center justify-center mono text-[10px]">P</div>
+      <div class="flex-1 min-w-0 leading-tight">
+        <div class="text-[11.5px] font-medium">PAPER · single user</div>
+        <div class="mono text-[10px] text-ink-tertiary">¥999,999.43</div>
       </div>
     </div>
   </aside>
 
-  <!-- ────────────────────────── MAIN ────────────────────────── -->
-  <main class="flex-1 overflow-y-auto">
-    <!-- TOPBAR -->
-    <header class="h-14 border-b border-line-subtle flex items-center justify-between px-6 sticky top-0 bg-base/80 backdrop-blur z-10">
-      <div class="flex items-center gap-2">
-        <span class="text-[12.5px] text-ink-tertiary">Workspace</span>
-        <svg class="w-3 h-3 text-ink-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="9 18 15 12 9 6"/></svg>
-        <span class="text-[12.5px] font-medium">Account</span>
-        <svg class="w-3 h-3 text-ink-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="9 18 15 12 9 6"/></svg>
-        <span class="text-[12.5px] text-ink-secondary">Positions</span>
-      </div>
+  <!-- ───────── MAIN ───────── -->
+  <main class="flex-1 overflow-y-auto bg-base">
 
+    <!-- Topbar -->
+    <header class="h-12 border-b border-line-subtle flex items-center justify-between px-5 bg-base sticky top-0 z-10">
       <div class="flex items-center gap-3">
-        <button class="flex items-center gap-3 h-8 px-3 rounded-md border border-line-subtle hover:border-line bg-surface text-ink-tertiary hover:text-ink-secondary transition-colors min-w-[260px]">
-          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <span class="text-[12px] flex-1 text-left">搜索股票 / 跳转 / 命令</span>
-          <kbd class="text-[10px] px-1.5 py-0.5 rounded-sm bg-elevated border border-line-subtle text-ink-tertiary">⌘K</kbd>
+        <span class="mono text-[10px] text-ink-tertiary">~/</span>
+        <span class="text-[12.5px] font-medium">account</span>
+        <span class="mono text-[10px] text-ink-muted">/</span>
+        <span class="text-[12.5px] text-ink-secondary">positions</span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button class="flex items-center gap-2 h-7 px-2.5 border border-line-subtle hover:border-line bg-surface text-[11.5px] text-ink-tertiary hover:text-ink-secondary">
+          <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <span>跳转 / 命令</span>
+          <kbd>⌘K</kbd>
         </button>
-
-        <div class="h-5 w-px bg-line-subtle"></div>
-
-        <div class="flex items-center gap-2 text-[12px] mono text-ink-tertiary">
-          <span class="status-dot pulse-soft" style="width:6px;height:6px;"></span>
-          <span>数据 · 14:35</span>
-        </div>
-
-        <div class="h-5 w-px bg-line-subtle"></div>
-
-        <button class="w-8 h-8 rounded-md hover:bg-elevated flex items-center justify-center text-ink-tertiary hover:text-ink-primary transition-colors relative">
-          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
-          <span class="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-accent"></span>
+        <div class="h-4 w-px bg-line-subtle"></div>
+        <button class="h-7 px-2.5 border border-line-subtle hover:border-line bg-surface text-[11.5px] text-ink-secondary flex items-center gap-1.5">
+          <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+          立即快照
+        </button>
+        <button class="h-7 px-3 bg-accent text-base text-[11.5px] font-medium flex items-center gap-1.5 hover:bg-accent-hover">
+          <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          手动模拟买入
         </button>
       </div>
     </header>
 
-    <!-- PAGE CONTENT -->
-    <div class="px-8 py-6 max-w-[1440px] mx-auto">
+    <!-- ───────── PAGE CONTENT ───────── -->
+    <div class="px-5 py-5 space-y-5 max-w-[1480px]">
+
       <!-- Page Header -->
-      <div class="flex items-end justify-between mb-7">
+      <header class="flex items-end justify-between border-b border-line-subtle pb-3">
         <div>
-          <div class="flex items-center gap-3 mb-1.5">
-            <h1 class="text-[22px] font-medium tracking-tight">PAPER 账户</h1>
-            <span class="mono text-[10px] px-1.5 h-5 inline-flex items-center rounded-sm bg-elevated text-ink-secondary border border-line-subtle">SQLite</span>
+          <div class="flex items-center gap-2.5 mb-1">
+            <h1 class="text-[18px] font-medium tracking-tight">PAPER 账户</h1>
+            <span class="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">SQLite</span>
             <button class="text-ink-tertiary hover:text-ink-primary" title="纯本地模拟，未接入真实券商">
-              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
             </button>
           </div>
-          <div class="flex items-center gap-3 text-[12px] mono text-ink-tertiary">
+          <div class="flex items-center gap-2 mono text-[10.5px] text-ink-tertiary">
             <span>data/paper_account.db</span>
             <span class="w-1 h-1 rounded-full bg-ink-muted"></span>
-            <span>初始 ¥1,000,000.00</span>
+            <span>24 KB · 1 trade</span>
             <span class="w-1 h-1 rounded-full bg-ink-muted"></span>
-            <span>开户 30 天前</span>
+            <span>opened 2026-04-01</span>
+            <span class="w-1 h-1 rounded-full bg-ink-muted"></span>
+            <span>30 trading days</span>
           </div>
         </div>
-        <div class="flex items-center gap-2">
-          <button class="h-8 px-3 rounded-md border border-line-subtle hover:border-line bg-surface text-[12px] text-ink-secondary hover:text-ink-primary transition-colors flex items-center gap-2">
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
-            <span>立即快照</span>
-          </button>
-          <button class="h-8 px-3.5 rounded-md bg-accent text-[12.5px] text-base font-medium hover:bg-accent-hover transition-colors flex items-center gap-2">
-            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-            <span>手动模拟买入</span>
-          </button>
+        <div class="flex items-center gap-2 mono text-[10.5px] text-ink-tertiary">
+          <span class="dot g pulse" style="width:5px;height:5px"></span>
+          <span>last sync 14:35:12</span>
         </div>
-      </div>
+      </header>
 
-      <!-- Featured Net Value Card -->
-      <div class="bg-surface border border-line-subtle rounded-xl p-6 mb-4 relative overflow-hidden">
-        <div class="grid grid-cols-12 gap-6">
-          <!-- Big Net Value (left, 4 cols) -->
-          <div class="col-span-4 border-r border-line-subtle pr-6">
-            <div class="flex items-center justify-between mb-3">
-              <span class="label-caps">账户净值</span>
-              <span class="mono text-[10px] text-ink-tertiary flex items-center gap-1.5">
-                <span class="status-dot" style="width:5px;height:5px;box-shadow:none;"></span>
-                <span>截至 14:35:12</span>
-              </span>
-            </div>
-            <div class="mono num-tight text-[44px] leading-none">¥999,999<span class="text-ink-tertiary">.43</span></div>
-            <div class="mt-3 flex items-center gap-3 text-[11.5px]">
-              <div class="flex items-center gap-1.5 text-down mono">
-                <span>▼</span>
-                <span>0.06%</span>
-                <span class="text-ink-tertiary">·</span>
-                <span>−¥55.20</span>
+      <!-- HERO STRIP: net value + composition -->
+      <section class="frame px-0 pt-0 overflow-hidden">
+        <!-- top label bar -->
+        <div class="h-7 px-4 border-b border-line-subtle flex items-center justify-between bg-base/60">
+          <div class="flex items-center gap-3">
+            <span class="mono text-[10px] text-ink-tertiary tracking-[0.14em]">FINANCIAL OVERVIEW</span>
+            <span class="mono text-[10px] text-ink-muted">net + composition + 30D + risk</span>
+          </div>
+          <div class="flex items-center gap-2 text-[10.5px] mono text-ink-tertiary">
+            <span>4 panels</span>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-12">
+          <!-- Big NAV -->
+          <div class="col-span-4 px-6 py-5 border-r border-line-subtle">
+            <div class="lcaps mb-2">net asset value</div>
+            <div class="mono num text-[44px] leading-none">¥999,999<span class="text-ink-tertiary text-[26px]">.43</span></div>
+            <div class="mt-3 grid grid-cols-2 gap-3">
+              <div class="border-l-2 border-down pl-2.5">
+                <div class="lcaps text-[9.5px] mb-0.5">today</div>
+                <div class="mono text-[13px] text-down">▼ 0.06% · −¥55.20</div>
               </div>
-              <div class="text-ink-tertiary mono">D / 当日</div>
-            </div>
-            <div class="mt-1.5 text-[11px] mono text-ink-tertiary flex items-center gap-2">
-              <span class="text-up">▲ +0.00%</span>
-              <span>·</span>
-              <span>+¥0.00</span>
-              <span class="ml-1">累计</span>
-            </div>
-          </div>
-
-          <!-- 5 small KPIs (right, 8 cols) -->
-          <div class="col-span-8 grid grid-cols-5 gap-0">
-            <!-- 现金 -->
-            <div class="px-5 first:pl-0 border-r border-line-subtle">
-              <div class="label-caps mb-2">现金</div>
-              <div class="mono num-tight text-[20px]">¥997,735<span class="text-ink-tertiary text-[14px]">.43</span></div>
-              <div class="text-[10.5px] mono text-ink-tertiary mt-2">99.77% 占比</div>
-            </div>
-            <!-- 持仓市值 -->
-            <div class="px-5 border-r border-line-subtle">
-              <div class="label-caps mb-2">持仓市值</div>
-              <div class="mono num-tight text-[20px]">¥2,264<span class="text-ink-tertiary text-[14px]">.00</span></div>
-              <div class="text-[10.5px] mono text-ink-tertiary mt-2">0.23% 占比</div>
-            </div>
-            <!-- 持仓数 -->
-            <div class="px-5 border-r border-line-subtle">
-              <div class="label-caps mb-2">持仓数</div>
-              <div class="mono num-tight text-[20px]">1<span class="text-ink-tertiary text-[14px]"> / 3</span></div>
-              <div class="text-[10.5px] mono text-ink-tertiary mt-2">watchlist 占用</div>
-            </div>
-            <!-- 总成交 -->
-            <div class="px-5 border-r border-line-subtle">
-              <div class="label-caps mb-2">总成交</div>
-              <div class="mono num-tight text-[20px]">2</div>
-              <div class="text-[10.5px] mono text-ink-tertiary mt-2 flex items-center gap-2">
-                <span class="text-up">▲ 1</span>
-                <span>·</span>
-                <span class="text-down">▼ 1</span>
+              <div class="border-l-2 border-line-strong pl-2.5">
+                <div class="lcaps text-[9.5px] mb-0.5">since inception</div>
+                <div class="mono text-[13px] text-ink-secondary">±0.00% · ¥0.00</div>
               </div>
             </div>
-            <!-- 净值快照 -->
-            <div class="px-5 pl-5">
-              <div class="label-caps mb-2">快照</div>
-              <div class="mono num-tight text-[20px]">30<span class="text-ink-tertiary text-[14px]"> 天</span></div>
-              <div class="text-[10.5px] mono text-ink-tertiary mt-2">最新 04-30</div>
+          </div>
+
+          <!-- Composition split bar (vertical) + 3 stats -->
+          <div class="col-span-3 px-5 py-5 border-r border-line-subtle">
+            <div class="lcaps mb-3">composition</div>
+            <!-- Vertical bar showing cash vs holdings vs headroom -->
+            <div class="flex gap-4 h-[110px]">
+              <div class="w-7 h-full bg-line-subtle relative flex flex-col-reverse">
+                <div class="bg-line-strong" style="height:99.77%"></div>
+                <div class="bg-accent" style="height:0.23%;min-height:3px"></div>
+              </div>
+              <div class="flex-1 flex flex-col justify-between text-[11px] mono leading-tight py-0.5">
+                <div>
+                  <div class="flex items-center gap-1.5"><span class="w-2 h-2 bg-accent"></span><span class="text-ink-secondary">持仓</span></div>
+                  <div class="text-ink-primary">¥2,264.00 <span class="text-ink-tertiary">· 0.23%</span></div>
+                </div>
+                <div>
+                  <div class="flex items-center gap-1.5"><span class="w-2 h-2 bg-line-strong"></span><span class="text-ink-secondary">现金</span></div>
+                  <div class="text-ink-primary">¥997,735.43 <span class="text-ink-tertiary">· 99.77%</span></div>
+                </div>
+                <div>
+                  <div class="text-ink-tertiary">单股上限 30%</div>
+                  <div class="text-up">余量 +29.77%</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 30-day mini-equity + drawdown -->
+          <div class="col-span-3 px-5 py-5 border-r border-line-subtle">
+            <div class="flex items-center justify-between mb-2">
+              <span class="lcaps">equity · 30D</span>
+              <span class="mono text-[10px] text-ink-tertiary">+0.42% / −0.18%</span>
+            </div>
+            <svg viewBox="0 0 220 100" class="w-full h-[110px]" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id="eg2" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#10B981" stop-opacity="0.20"/>
+                  <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+                </linearGradient>
+              </defs>
+              <line x1="0" y1="50" x2="220" y2="50" stroke="#3A3F47" stroke-dasharray="3 3" stroke-width="0.5"/>
+              <path d="M0 50 L8 44 L16 56 L24 48 L32 36 L40 42 L48 38 L56 30 L64 38 L72 22 L80 30 L88 40 L96 60 L104 48 L112 36 L120 24 L128 18 L136 30 L144 38 L152 24 L160 12 L168 22 L176 32 L184 40 L192 24 L200 30 L208 40 L216 46 L220 50 L220 80 L0 80 Z" fill="url(#eg2)"/>
+              <path d="M0 50 L8 44 L16 56 L24 48 L32 36 L40 42 L48 38 L56 30 L64 38 L72 22 L80 30 L88 40 L96 60 L104 48 L112 36 L120 24 L128 18 L136 30 L144 38 L152 24 L160 12 L168 22 L176 32 L184 40 L192 24 L200 30 L208 40 L216 46 L220 50" fill="none" stroke="#10B981" stroke-width="1.25" stroke-linejoin="round"/>
+              <circle cx="220" cy="50" r="2" fill="#10B981"/>
+              <!-- drawdown -->
+              <path d="M0 88 L40 90 L72 92 L96 96 L120 92 L160 90 L200 92 L220 94 L220 100 L0 100 Z" fill="#EF4444" fill-opacity="0.18"/>
+            </svg>
+          </div>
+
+          <!-- Risk gauge -->
+          <div class="col-span-2 px-5 py-5">
+            <div class="lcaps mb-3">risk headroom</div>
+            <div class="space-y-2.5">
+              <div>
+                <div class="flex items-center justify-between mono text-[10.5px] mb-1"><span class="text-ink-tertiary">单股上限</span><span class="text-up">29.77%</span></div>
+                <div class="h-1.5 bg-line-subtle relative">
+                  <div class="absolute left-0 top-0 bottom-0 bg-accent" style="width:0.77%"></div>
+                  <div class="absolute top-[-2px] bottom-[-2px] w-px bg-warn" style="left:100%;transform:translateX(-1px)"></div>
+                </div>
+              </div>
+              <div>
+                <div class="flex items-center justify-between mono text-[10.5px] mb-1"><span class="text-ink-tertiary">日亏熔断</span><span class="text-up">+2.94%</span></div>
+                <div class="h-1.5 bg-line-subtle relative">
+                  <div class="absolute left-0 top-0 bottom-0 bg-accent" style="width:2%"></div>
+                  <div class="absolute top-[-2px] bottom-[-2px] w-px bg-down" style="left:100%;transform:translateX(-1px)"></div>
+                </div>
+              </div>
+              <div>
+                <div class="flex items-center justify-between mono text-[10.5px] mb-1"><span class="text-ink-tertiary">回撤 30D</span><span class="text-ink-secondary">−0.18%</span></div>
+                <div class="h-1.5 bg-line-subtle relative">
+                  <div class="absolute left-0 top-0 bottom-0 hatch-down" style="width:6%"></div>
+                </div>
+              </div>
+              <div class="mono text-[10px] text-ink-tertiary pt-1">3 rules · 0 blacklist · 0 breach</div>
             </div>
           </div>
         </div>
-      </div>
+      </section>
 
-      <!-- Tabs -->
-      <div class="flex items-center justify-between mb-4">
-        <div class="flex items-center gap-px bg-elevated rounded-md p-0.5 border border-line-subtle">
-          <button class="px-3.5 h-7 rounded-sm bg-base text-[12px] text-ink-primary border border-line-subtle flex items-center gap-2">
-            <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-            <span>持仓</span>
-            <span class="mono text-[10px] text-ink-tertiary">1</span>
-          </button>
-          <button class="px-3.5 h-7 rounded-sm text-[12px] text-ink-tertiary hover:text-ink-secondary flex items-center gap-2 transition-colors">
-            <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 10 12 15 7 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span>流水</span>
-            <span class="mono text-[10px]">2</span>
-          </button>
-          <button class="px-3.5 h-7 rounded-sm text-[12px] text-ink-tertiary hover:text-ink-secondary flex items-center gap-2 transition-colors">
-            <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-            <span>净值曲线</span>
-          </button>
+      <!-- TABS -->
+      <div class="flex items-end justify-between border-b border-line-subtle">
+        <div class="flex items-center">
+          <div class="tab active">Positions <span class="text-ink-tertiary">[1]</span></div>
+          <div class="tab">Trades <span class="text-ink-tertiary">[2]</span></div>
+          <div class="tab">Equity</div>
+          <div class="tab">Snapshots <span class="text-ink-tertiary">[30]</span></div>
         </div>
-
-        <div class="flex items-center gap-3">
-          <div class="flex items-center gap-2 text-[11.5px] mono text-ink-tertiary">
-            <span>密度</span>
-            <div class="flex bg-elevated rounded-sm p-0.5 border border-line-subtle">
-              <button class="px-2 h-5 text-[10px] rounded-sm bg-base border border-line-subtle">紧凑</button>
-              <button class="px-2 h-5 text-[10px] rounded-sm text-ink-tertiary">默认</button>
-            </div>
+        <div class="flex items-center gap-2 pb-1">
+          <span class="mono text-[10.5px] text-ink-tertiary">density</span>
+          <div class="flex border border-line-subtle">
+            <button class="px-2 h-5 mono text-[10px] bg-elevated text-ink-primary">紧凑</button>
+            <button class="px-2 h-5 mono text-[10px] text-ink-tertiary border-l border-line-subtle">默认</button>
           </div>
-          <button class="h-7 px-2.5 rounded-md border border-line-subtle hover:border-line bg-surface text-[11.5px] text-ink-tertiary hover:text-ink-secondary transition-colors flex items-center gap-1.5">
-            <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            导出 CSV
-          </button>
+          <button class="h-6 px-2 mono text-[10.5px] border border-line-subtle text-ink-secondary hover:border-line">CSV</button>
+          <button class="h-6 px-2 mono text-[10.5px] border border-line-subtle text-ink-secondary hover:border-line">JSON</button>
         </div>
       </div>
 
-      <!-- Main Content: Positions table + Side panel -->
-      <div class="grid grid-cols-3 gap-4">
-        <!-- Positions Table -->
-        <div class="col-span-2 bg-surface border border-line-subtle rounded-xl overflow-hidden">
-          <table class="w-full text-[12.5px]">
+      <!-- POSITIONS GRID: rich table + side panels -->
+      <section id="positions" class="grid grid-cols-12 gap-5">
+
+        <!-- main table -->
+        <div class="col-span-8 frame px-0 pt-6 pb-0">
+          <span class="ftitle">[ open_positions ]</span>
+          <span class="fmeta">paper · 1 row</span>
+
+          <table class="w-full text-[12px]">
             <thead>
-              <tr class="border-b border-line-subtle">
-                <th class="label-caps text-left py-3 pl-5 font-medium">代码</th>
-                <th class="label-caps text-left py-3 font-medium">名称</th>
-                <th class="label-caps text-right py-3 font-medium">数量</th>
-                <th class="label-caps text-right py-3 font-medium">成本</th>
-                <th class="label-caps text-right py-3 font-medium">现价</th>
-                <th class="label-caps text-right py-3 font-medium">市值</th>
-                <th class="label-caps text-right py-3 font-medium">浮动盈亏</th>
-                <th class="label-caps text-right py-3 font-medium">涨跌</th>
-                <th class="label-caps text-left py-3 pr-5 pl-6 font-medium">占组合</th>
+              <tr class="border-y border-line-subtle bg-base/40">
+                <th class="lcaps text-left py-2 pl-5 font-medium">code</th>
+                <th class="lcaps text-left py-2 font-medium">name</th>
+                <th class="lcaps text-right py-2 font-medium">qty</th>
+                <th class="lcaps text-right py-2 font-medium">avg cost</th>
+                <th class="lcaps text-right py-2 font-medium">last</th>
+                <th class="lcaps text-right py-2 font-medium">5D</th>
+                <th class="lcaps text-right py-2 font-medium">mkt val</th>
+                <th class="lcaps text-right py-2 font-medium">P&amp;L</th>
+                <th class="lcaps text-right py-2 font-medium">P&amp;L%</th>
+                <th class="lcaps text-left py-2 pl-4 pr-5 font-medium">weight</th>
               </tr>
             </thead>
             <tbody>
-              <tr class="row-hover h-9 cursor-pointer">
-                <td class="mono text-ink-secondary pl-5">600506</td>
-                <td>
-                  <span>统一股份</span>
-                  <span class="ml-1.5 mono text-[10px] text-ink-muted">SH</span>
-                </td>
+              <tr class="row-hover h-10 cursor-pointer">
+                <td class="mono text-ink-primary pl-5">600506</td>
+                <td>统一股份 <span class="ml-1 mono text-[9.5px] text-ink-muted">SH</span></td>
                 <td class="mono text-right">100</td>
                 <td class="mono text-right text-ink-secondary">22.64</td>
                 <td class="mono text-right">22.64</td>
+                <td class="text-right pr-2"><svg width="44" height="14" class="inline-block align-middle"><path class="spark flat" d="M0 9 L8 7 L16 10 L24 6 L32 8 L44 7"/></svg></td>
                 <td class="mono text-right">¥2,264.00</td>
-                <td class="mono text-right text-ink-tertiary">¥0.00</td>
+                <td class="mono text-right text-ink-tertiary">±0.00</td>
                 <td class="mono text-right text-ink-tertiary">±0.00%</td>
-                <td class="pr-5 pl-6">
+                <td class="pl-4 pr-5">
                   <div class="flex items-center gap-2">
-                    <div class="flex-1 h-1 bg-line-subtle rounded-sm overflow-hidden max-w-[120px]">
-                      <div class="h-full bg-accent" style="width: 0.23%; min-width: 2px;"></div>
+                    <div class="flex-1 h-1.5 bg-line-subtle relative max-w-[120px]">
+                      <div class="absolute inset-y-0 left-0 bg-accent" style="width:0.77%;min-width:3px"></div>
+                      <div class="absolute top-[-2px] bottom-[-2px] w-px bg-warn" style="left:100%;transform:translateX(-1px)"></div>
                     </div>
-                    <span class="mono text-[11px] text-ink-secondary tabular-nums w-12 text-right">0.23%</span>
+                    <span class="mono text-[10.5px] text-ink-secondary w-10 text-right">0.23%</span>
                   </div>
                 </td>
               </tr>
 
-              <!-- Empty state row 1 -->
-              <tr class="h-9 border-t border-line-subtle">
-                <td class="mono text-ink-muted pl-5">600519</td>
-                <td>
-                  <span class="text-ink-tertiary">贵州茅台</span>
-                  <span class="ml-1.5 mono text-[10px] px-1.5 py-0.5 rounded-sm bg-down/10 text-down">最近被拦截</span>
-                </td>
-                <td class="mono text-right text-ink-muted">—</td>
-                <td class="mono text-right text-ink-muted">—</td>
-                <td class="mono text-right text-ink-tertiary">1,384.79</td>
-                <td class="mono text-right text-ink-muted">—</td>
-                <td class="mono text-right text-ink-muted">—</td>
-                <td class="mono text-right text-ink-muted">—</td>
-                <td class="pr-5 pl-6">
-                  <div class="h-1 bg-line-subtle rounded-sm max-w-[120px]"></div>
-                </td>
-              </tr>
-
-              <tr class="h-9 border-t border-line-subtle">
-                <td class="mono text-ink-muted pl-5">000001</td>
-                <td>
-                  <span class="text-ink-tertiary">平安银行</span>
-                  <span class="ml-1.5 mono text-[10px] px-1.5 py-0.5 rounded-sm bg-elevated text-ink-tertiary border border-line-subtle">已平仓</span>
-                </td>
-                <td class="mono text-right text-ink-muted">—</td>
-                <td class="mono text-right text-ink-muted">—</td>
-                <td class="mono text-right text-ink-tertiary">11.49</td>
-                <td class="mono text-right text-ink-muted">—</td>
-                <td class="mono text-right text-ink-muted">—</td>
-                <td class="mono text-right text-ink-muted">—</td>
-                <td class="pr-5 pl-6">
-                  <div class="h-1 bg-line-subtle rounded-sm max-w-[120px]"></div>
+              <!-- expandable detail row -->
+              <tr class="border-t border-line-subtle bg-base/30">
+                <td colspan="10" class="px-5 py-3">
+                  <div class="grid grid-cols-4 gap-5">
+                    <div>
+                      <div class="lcaps mb-1.5">trade origin</div>
+                      <div class="mono text-[11px]">#1 BUY @22.64 · 04-28 09:32</div>
+                      <div class="mono text-[10px] text-ink-tertiary mt-0.5">SmaCross 金叉触发</div>
+                    </div>
+                    <div>
+                      <div class="lcaps mb-1.5">cost basis</div>
+                      <div class="mono text-[11px]">¥2,264.00 + 佣金 ¥0.57</div>
+                      <div class="mono text-[10px] text-ink-tertiary mt-0.5">手续费率 0.025%</div>
+                    </div>
+                    <div>
+                      <div class="lcaps mb-1.5">scenarios</div>
+                      <div class="flex items-center gap-3 mono text-[11px]">
+                        <span class="text-up">+5% → +¥113.20</span>
+                        <span class="text-down">−5% → −¥113.20</span>
+                      </div>
+                      <div class="mono text-[10px] text-ink-tertiary mt-0.5">stop @21.50 (−5%) · take @24.97 (+10%)</div>
+                    </div>
+                    <div class="flex items-end justify-end gap-2">
+                      <button class="h-6 px-2 mono text-[10.5px] border border-line-subtle text-ink-secondary hover:border-line">查看 K 线 ↗</button>
+                      <button class="h-6 px-2 mono text-[10.5px] border border-down/40 text-down hover:bg-down/10">手动平仓</button>
+                    </div>
+                  </div>
                 </td>
               </tr>
 
-              <!-- Cash row -->
-              <tr class="border-t border-dashed border-line-subtle h-9 bg-base/40">
+              <!-- watchlist (no position) -->
+              <tr class="h-9 border-t border-line-subtle text-ink-tertiary">
+                <td class="mono pl-5">600519</td>
+                <td>贵州茅台 <span class="ml-1 mono text-[9.5px] px-1 py-px bg-down/10 text-down">BLK·BUY 14:35</span></td>
+                <td class="mono text-right">—</td>
+                <td class="mono text-right">—</td>
+                <td class="mono text-right">1,384.79</td>
+                <td class="text-right pr-2"><svg width="44" height="14" class="inline-block align-middle"><path class="spark down" d="M0 4 L8 6 L16 5 L24 9 L32 8 L44 11"/></svg></td>
+                <td class="mono text-right">—</td>
+                <td class="mono text-right">—</td>
+                <td class="mono text-right">—</td>
+                <td class="pl-4 pr-5"><div class="h-1.5 bg-line-subtle max-w-[120px]"></div></td>
+              </tr>
+              <tr class="h-9 border-t border-line-subtle text-ink-tertiary">
+                <td class="mono pl-5">000001</td>
+                <td>平安银行 <span class="ml-1 mono text-[9.5px] px-1 py-px bg-elevated border border-line-subtle">已平仓 04-26</span></td>
+                <td class="mono text-right">—</td>
+                <td class="mono text-right">—</td>
+                <td class="mono text-right">11.49</td>
+                <td class="text-right pr-2"><svg width="44" height="14" class="inline-block align-middle"><path class="spark" d="M0 11 L8 8 L16 9 L24 6 L32 5 L44 4"/></svg></td>
+                <td class="mono text-right">—</td>
+                <td class="mono text-right">—</td>
+                <td class="mono text-right">—</td>
+                <td class="pl-4 pr-5"><div class="h-1.5 bg-line-subtle max-w-[120px]"></div></td>
+              </tr>
+
+              <!-- cash row -->
+              <tr class="h-9 border-t border-dashed border-line-subtle bg-base/40">
                 <td class="pl-5 mono text-ink-tertiary">CASH</td>
-                <td class="text-ink-secondary"><span class="label-caps">现金 RMB</span></td>
+                <td class="text-ink-secondary"><span class="lcaps">现金 RMB</span></td>
+                <td class="mono text-right text-ink-muted">—</td>
                 <td class="mono text-right text-ink-muted">—</td>
                 <td class="mono text-right text-ink-muted">—</td>
                 <td class="mono text-right text-ink-muted">—</td>
                 <td class="mono text-right">¥997,735.43</td>
                 <td class="mono text-right text-ink-muted">—</td>
                 <td class="mono text-right text-ink-muted">—</td>
-                <td class="pr-5 pl-6">
+                <td class="pl-4 pr-5">
                   <div class="flex items-center gap-2">
-                    <div class="flex-1 h-1 bg-line-subtle rounded-sm overflow-hidden max-w-[120px]">
-                      <div class="h-full bg-line" style="width: 99.77%;"></div>
-                    </div>
-                    <span class="mono text-[11px] text-ink-secondary tabular-nums w-12 text-right">99.77%</span>
+                    <div class="flex-1 h-1.5 bg-line-subtle max-w-[120px]"><div class="h-full bg-line-strong" style="width:99.77%"></div></div>
+                    <span class="mono text-[10.5px] text-ink-secondary w-10 text-right">99.77%</span>
                   </div>
                 </td>
               </tr>
 
-              <!-- Total row -->
-              <tr class="border-t border-line-subtle h-9 bg-elevated/40">
-                <td class="pl-5"><span class="label-caps">合计</span></td>
+              <!-- total row -->
+              <tr class="h-9 border-t border-line bg-elevated/40">
+                <td class="pl-5 lcaps">合计</td>
                 <td></td>
+                <td class="mono text-right text-ink-tertiary">—</td>
                 <td class="mono text-right text-ink-tertiary">—</td>
                 <td class="mono text-right text-ink-tertiary">—</td>
                 <td class="mono text-right text-ink-tertiary">—</td>
                 <td class="mono text-right font-medium">¥999,999.43</td>
                 <td class="mono text-right text-ink-tertiary">¥0.00</td>
                 <td class="mono text-right text-ink-tertiary">±0.00%</td>
-                <td class="pr-5 pl-6">
+                <td class="pl-4 pr-5">
                   <div class="flex items-center gap-2">
-                    <div class="flex-1 h-1 bg-line-subtle rounded-sm overflow-hidden max-w-[120px]">
-                      <div class="h-full bg-accent" style="width: 100%"></div>
-                    </div>
-                    <span class="mono text-[11px] text-ink-primary tabular-nums w-12 text-right">100%</span>
+                    <div class="flex-1 h-1.5 bg-line-subtle max-w-[120px]"><div class="h-full bg-accent" style="width:100%"></div></div>
+                    <span class="mono text-[10.5px] text-ink-primary w-10 text-right">100%</span>
                   </div>
                 </td>
               </tr>
@@ -463,169 +439,223 @@
           </table>
         </div>
 
-        <!-- Side Panel -->
-        <div class="space-y-4">
-          <!-- Allocation Donut -->
-          <div class="bg-surface border border-line-subtle rounded-xl p-5">
-            <div class="flex items-center justify-between mb-4">
-              <h3 class="text-[13px] font-medium">资产配置</h3>
-              <span class="mono text-[10px] text-ink-tertiary">2 类</span>
-            </div>
+        <!-- side panel -->
+        <div class="col-span-4 space-y-5">
 
-            <!-- Donut SVG -->
-            <div class="relative flex items-center justify-center my-2">
-              <svg viewBox="0 0 200 200" class="w-[180px] h-[180px]">
-                <!-- Background ring -->
-                <circle cx="100" cy="100" r="76" fill="none" stroke="#1A1D21" stroke-width="20"/>
-                <!-- Cash arc (99.77%) -->
-                <circle cx="100" cy="100" r="76"
-                        fill="none" stroke="#3A3F47" stroke-width="20"
-                        stroke-dasharray="476.4 477.5"
-                        transform="rotate(-90 100 100)"
-                        stroke-linecap="butt"/>
-                <!-- Holdings arc (0.23%) -->
-                <circle cx="100" cy="100" r="76"
-                        fill="none" stroke="#10B981" stroke-width="20"
-                        stroke-dasharray="2 477.5"
-                        stroke-dashoffset="-476.4"
-                        transform="rotate(-90 100 100)"
-                        stroke-linecap="butt"/>
-                <!-- Inner hole label -->
-                <text x="100" y="92" text-anchor="middle" font-family="Geist Mono, monospace" font-size="10" fill="#6B7280" letter-spacing="1">CASH</text>
-                <text x="100" y="113" text-anchor="middle" font-family="Geist Mono, monospace" font-size="22" fill="#ECEDEE" letter-spacing="-0.5">99.77%</text>
-              </svg>
-            </div>
-
-            <!-- Legend -->
-            <div class="space-y-2.5 pt-2 mt-2 border-t border-line-subtle">
-              <div class="flex items-center justify-between text-[12px]">
-                <div class="flex items-center gap-2.5">
-                  <span class="w-2.5 h-2.5 rounded-sm bg-line-strong"></span>
-                  <span class="text-ink-secondary">现金</span>
-                </div>
-                <div class="text-right">
-                  <div class="mono">¥997,735.43</div>
-                  <div class="mono text-[10px] text-ink-tertiary mt-0.5">99.77%</div>
-                </div>
-              </div>
-              <div class="flex items-center justify-between text-[12px]">
-                <div class="flex items-center gap-2.5">
-                  <span class="w-2.5 h-2.5 rounded-sm bg-accent"></span>
-                  <span class="text-ink-secondary">600506 持仓</span>
-                </div>
-                <div class="text-right">
-                  <div class="mono">¥2,264.00</div>
-                  <div class="mono text-[10px] text-ink-tertiary mt-0.5">0.23%</div>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Cash vs Positions Bar -->
-          <div class="bg-surface border border-line-subtle rounded-xl p-5">
-            <div class="flex items-center justify-between mb-4">
-              <h3 class="text-[13px] font-medium">资金分布</h3>
-              <button class="text-ink-tertiary hover:text-ink-primary">
-                <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></svg>
-              </button>
-            </div>
-
-            <div class="space-y-2">
-              <div class="flex justify-between items-center mb-2">
-                <span class="mono text-[11px] text-ink-tertiary">¥0</span>
-                <span class="mono text-[11px] text-ink-tertiary">¥1.0M</span>
-              </div>
-              <div class="h-3 bg-line-subtle rounded-sm overflow-hidden flex">
-                <div class="bg-line-strong h-full" style="width: 99.77%; position: relative;">
-                  <span class="absolute inset-0 flex items-center justify-start pl-2 mono text-[9.5px] text-ink-secondary tracking-wider">CASH</span>
-                </div>
-                <div class="bg-accent h-full" style="width: 0.23%; min-width: 3px;"></div>
-              </div>
-              <div class="flex justify-between text-[11px] mono pt-2">
-                <div class="flex items-center gap-1.5">
-                  <span class="w-1.5 h-1.5 rounded-sm bg-line-strong"></span>
-                  <span class="text-ink-tertiary">现金</span>
-                  <span>99.77%</span>
-                </div>
-                <div class="flex items-center gap-1.5">
-                  <span class="w-1.5 h-1.5 rounded-sm bg-accent"></span>
-                  <span class="text-ink-tertiary">持仓</span>
-                  <span>0.23%</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="mt-5 pt-4 border-t border-line-subtle space-y-2">
-              <div class="flex justify-between items-center text-[11.5px]">
-                <span class="text-ink-tertiary">单股上限</span>
-                <span class="mono">30%</span>
-              </div>
-              <div class="flex justify-between items-center text-[11.5px]">
-                <span class="text-ink-tertiary">日亏损熔断</span>
-                <span class="mono text-down">−3.00%</span>
-              </div>
-              <div class="flex justify-between items-center text-[11.5px]">
-                <span class="text-ink-tertiary">距熔断阈值</span>
-                <span class="mono text-up">2.94%</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Recent Trades teaser -->
-          <div class="bg-surface border border-line-subtle rounded-xl p-5">
-            <div class="flex items-center justify-between mb-3">
-              <h3 class="text-[13px] font-medium">最近成交</h3>
-              <a href="#" class="text-[11px] text-ink-tertiary hover:text-ink-primary flex items-center gap-1">
-                全部 <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="9 18 15 12 9 6"/></svg>
-              </a>
-            </div>
-            <div class="space-y-2.5">
-              <div class="flex items-center justify-between py-1">
-                <div class="flex items-center gap-2.5">
-                  <span class="mono text-[9.5px] font-medium px-1.5 h-4 inline-flex items-center rounded-sm bg-up/15 text-up tracking-wider">BUY</span>
-                  <div>
-                    <div class="text-[11.5px]">600506 · 100 股</div>
-                    <div class="mono text-[10px] text-ink-tertiary">04-28 09:32</div>
+          <!-- recent trades -->
+          <div class="frame px-0 pt-6 pb-0">
+            <span class="ftitle">[ recent_trades ]</span>
+            <span class="fmeta">2 · paper</span>
+            <div class="px-4 py-1">
+              <div class="flex items-start gap-3 py-3 border-b border-line-subtle">
+                <span class="mono text-[10px] font-medium px-1.5 h-4 inline-flex items-center bg-up/15 text-up flex-shrink-0 mt-0.5">BUY</span>
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center justify-between text-[12px]">
+                    <span><span class="mono text-ink-tertiary">600506</span> 统一股份</span>
+                    <span class="mono">¥22.64</span>
                   </div>
-                </div>
-                <div class="text-right">
-                  <div class="mono text-[12px]">¥22.64</div>
-                  <div class="mono text-[10px] text-down">−¥2,264.57</div>
+                  <div class="flex items-center justify-between mono text-[10px] text-ink-tertiary mt-0.5">
+                    <span>04-28 09:32 · 100 股</span>
+                    <span class="text-down">−¥2,264.57</span>
+                  </div>
+                  <div class="mono text-[10px] text-ink-muted mt-0.5">SmaCross · note=金叉</div>
                 </div>
               </div>
-              <div class="border-t border-line-subtle"></div>
-              <div class="flex items-center justify-between py-1">
-                <div class="flex items-center gap-2.5">
-                  <span class="mono text-[9.5px] font-medium px-1.5 h-4 inline-flex items-center rounded-sm bg-down/15 text-down tracking-wider">SELL</span>
-                  <div>
-                    <div class="text-[11.5px]">000001 · 100 股</div>
-                    <div class="mono text-[10px] text-ink-tertiary">04-26 14:18</div>
+              <div class="flex items-start gap-3 py-3 border-b border-line-subtle">
+                <span class="mono text-[10px] font-medium px-1.5 h-4 inline-flex items-center bg-down/15 text-down flex-shrink-0 mt-0.5">SELL</span>
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center justify-between text-[12px]">
+                    <span><span class="mono text-ink-tertiary">000001</span> 平安银行</span>
+                    <span class="mono">¥11.49</span>
                   </div>
-                </div>
-                <div class="text-right">
-                  <div class="mono text-[12px]">¥11.49</div>
-                  <div class="mono text-[10px] text-up">+¥1,148.71</div>
+                  <div class="flex items-center justify-between mono text-[10px] text-ink-tertiary mt-0.5">
+                    <span>04-26 14:18 · 100 股</span>
+                    <span class="text-up">+¥1,148.71</span>
+                  </div>
+                  <div class="mono text-[10px] text-ink-muted mt-0.5">SmaCross · note=死叉</div>
                 </div>
               </div>
             </div>
+            <a href="#trades" class="block px-4 py-2.5 border-t border-line-subtle mono text-[11px] text-ink-tertiary hover:text-ink-primary flex items-center justify-between">
+              <span>全部成交</span><span class="text-ink-muted">→</span>
+            </a>
+          </div>
+
+          <!-- daily pnl heatmap -->
+          <div class="frame px-0 pt-6 pb-4">
+            <span class="ftitle">[ daily_pnl ]</span>
+            <span class="fmeta">30 · cal</span>
+            <div class="px-4 pt-2">
+              <!-- 6x5 calendar grid -->
+              <div class="grid grid-cols-7 gap-0.5 mb-2">
+                <div class="mono text-[8.5px] text-ink-muted text-center">M</div>
+                <div class="mono text-[8.5px] text-ink-muted text-center">T</div>
+                <div class="mono text-[8.5px] text-ink-muted text-center">W</div>
+                <div class="mono text-[8.5px] text-ink-muted text-center">T</div>
+                <div class="mono text-[8.5px] text-ink-muted text-center">F</div>
+                <div class="mono text-[8.5px] text-ink-muted text-center">S</div>
+                <div class="mono text-[8.5px] text-ink-muted text-center">S</div>
+              </div>
+              <div class="grid grid-cols-7 gap-0.5" id="cal"></div>
+              <script>
+                (function(){
+                  const days = [
+                    null,null,1,2,3,null,null,
+                    6,7,8,9,10,null,null,
+                    13,14,15,16,17,null,null,
+                    20,21,22,23,24,null,null,
+                    27,28,29,30,null,null,null
+                  ];
+                  // Mock daily returns (sign + magnitude)
+                  const ret = {1:0.3,2:-0.1,3:0.5,6:0.2,7:-0.4,8:0.1,9:0.6,10:-0.2,
+                              13:0.4,14:0.3,15:-0.5,16:0.7,17:-0.3,
+                              20:0.2,21:-0.1,22:0.4,23:-0.6,24:0.5,
+                              27:0.3,28:0.8,29:-0.2,30:-0.06};
+                  const cal = document.getElementById('cal');
+                  days.forEach(d => {
+                    const c = document.createElement('div');
+                    c.className = 'aspect-square flex items-center justify-center mono text-[8.5px]';
+                    if (d === null) { c.style.background = 'transparent'; c.innerHTML = ''; }
+                    else if (!(d in ret)) { c.style.background = '#16181C'; c.style.color = '#4B5563'; c.textContent = d; }
+                    else {
+                      const r = ret[d];
+                      const mag = Math.min(Math.abs(r), 0.8) / 0.8;
+                      const color = r > 0 ? `rgba(34,197,94,${0.15 + mag*0.6})` : `rgba(239,68,68,${0.15 + mag*0.6})`;
+                      c.style.background = color;
+                      c.style.color = '#ECEDEE';
+                      c.textContent = d;
+                      c.title = `${d}: ${r > 0 ? '+' : ''}${r.toFixed(2)}%`;
+                    }
+                    cal.appendChild(c);
+                  });
+                })();
+              </script>
+              <div class="flex items-center justify-between mt-3 mono text-[10px] text-ink-tertiary">
+                <div class="flex items-center gap-2">
+                  <span>−1%</span>
+                  <span class="w-3 h-3" style="background:rgba(239,68,68,0.75)"></span>
+                  <span class="w-3 h-3" style="background:rgba(239,68,68,0.30)"></span>
+                  <span class="w-3 h-3 bg-elevated"></span>
+                  <span class="w-3 h-3" style="background:rgba(34,197,94,0.30)"></span>
+                  <span class="w-3 h-3" style="background:rgba(34,197,94,0.75)"></span>
+                  <span>+1%</span>
+                </div>
+                <span>up 13 · dn 9</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- key stats -->
+          <div class="frame px-0 pt-6 pb-0">
+            <span class="ftitle">[ summary_stats ]</span>
+            <span class="fmeta">30D</span>
+            <dl class="px-4 py-2 divide-y divide-line-subtle">
+              <div class="flex justify-between py-2 text-[11.5px]"><dt class="text-ink-tertiary">总交易笔数</dt><dd class="mono">2 · 1B / 1S</dd></div>
+              <div class="flex justify-between py-2 text-[11.5px]"><dt class="text-ink-tertiary">胜率 (closed)</dt><dd class="mono text-up">100% · 1/1</dd></div>
+              <div class="flex justify-between py-2 text-[11.5px]"><dt class="text-ink-tertiary">平均持仓时长</dt><dd class="mono">3.4 D</dd></div>
+              <div class="flex justify-between py-2 text-[11.5px]"><dt class="text-ink-tertiary">夏普 (年化)</dt><dd class="mono">1.84</dd></div>
+              <div class="flex justify-between py-2 text-[11.5px]"><dt class="text-ink-tertiary">最大回撤</dt><dd class="mono text-down">−0.18% · 04-23</dd></div>
+              <div class="flex justify-between py-2 text-[11.5px]"><dt class="text-ink-tertiary">手续费累计</dt><dd class="mono text-ink-secondary">¥1.14</dd></div>
+              <div class="flex justify-between py-2 text-[11.5px]"><dt class="text-ink-tertiary">累计风控拦截</dt><dd class="mono text-down">3 · 全部 BUY</dd></div>
+            </dl>
           </div>
         </div>
-      </div>
+      </section>
 
-      <!-- Footer info -->
-      <div class="mt-6 flex items-center justify-between text-[11px] mono text-ink-muted">
-        <div class="flex items-center gap-2">
-          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
-          <span>价格按最近收盘估值 · 当前 0 浮盈是因价格 = 成本</span>
+      <!-- TRADES tab preview - full ledger -->
+      <section id="trades" class="frame px-0 pt-6 pb-0">
+        <span class="ftitle">[ trade_ledger ]</span>
+        <span class="fmeta">all · 2 fills</span>
+
+        <!-- filter strip -->
+        <div class="px-5 py-3 border-b border-line-subtle flex items-center gap-3 flex-wrap">
+          <div class="flex items-center gap-1 mono text-[11px]">
+            <span class="lcaps">range</span>
+            <button class="h-6 px-2 border border-line-subtle text-ink-secondary">04-01</button>
+            <span class="text-ink-muted">→</span>
+            <button class="h-6 px-2 border border-line-subtle text-ink-secondary">04-30</button>
+          </div>
+          <div class="flex items-center gap-px border border-line-subtle">
+            <button class="px-2 h-6 mono text-[10.5px] bg-elevated text-ink-primary">ALL</button>
+            <button class="px-2 h-6 mono text-[10.5px] text-up border-l border-line-subtle">BUY</button>
+            <button class="px-2 h-6 mono text-[10.5px] text-down border-l border-line-subtle">SELL</button>
+          </div>
+          <input type="text" placeholder="code or name" class="h-6 w-40 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-line">
+          <span class="ml-auto mono text-[10.5px] text-ink-tertiary">2 rows · ¥−1,116.43 net cash</span>
         </div>
-        <div class="flex items-center gap-2">
-          <span>状态</span>
-          <span class="status-dot pulse-soft" style="width:5px;height:5px;"></span>
-          <span class="text-ink-secondary">已同步</span>
+
+        <table class="w-full text-[12px]">
+          <thead>
+            <tr class="border-b border-line-subtle bg-base/40">
+              <th class="lcaps text-left py-2 pl-5 font-medium w-8">#</th>
+              <th class="lcaps text-left py-2 font-medium">timestamp</th>
+              <th class="lcaps text-left py-2 font-medium">side</th>
+              <th class="lcaps text-left py-2 font-medium">code</th>
+              <th class="lcaps text-left py-2 font-medium">name</th>
+              <th class="lcaps text-right py-2 font-medium">price</th>
+              <th class="lcaps text-right py-2 font-medium">qty</th>
+              <th class="lcaps text-right py-2 font-medium">commission</th>
+              <th class="lcaps text-right py-2 font-medium">cash Δ</th>
+              <th class="lcaps text-left py-2 font-medium">strat / signal</th>
+              <th class="lcaps text-right py-2 pr-5 font-medium">pnl</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="row-hover h-9 border-b border-line-subtle">
+              <td class="mono pl-5 text-ink-tertiary">2</td>
+              <td class="mono text-ink-secondary">2026-04-28 09:32:11</td>
+              <td><span class="mono text-[10px] font-medium px-1.5 h-4 inline-flex items-center bg-up/15 text-up tracking-wider">BUY</span></td>
+              <td class="mono">600506</td>
+              <td>统一股份</td>
+              <td class="mono text-right">22.64</td>
+              <td class="mono text-right">100</td>
+              <td class="mono text-right text-ink-tertiary">¥0.57</td>
+              <td class="mono text-right text-down">−¥2,264.57</td>
+              <td class="mono text-[11px]"><span class="text-ink-secondary">SmaCross</span> · <a href="#" class="text-accent hover:underline">→ #4</a></td>
+              <td class="mono text-right text-ink-tertiary pr-5">open</td>
+            </tr>
+            <tr class="row-hover h-9 border-b border-line-subtle">
+              <td class="mono pl-5 text-ink-tertiary">1</td>
+              <td class="mono text-ink-secondary">2026-04-26 14:18:43</td>
+              <td><span class="mono text-[10px] font-medium px-1.5 h-4 inline-flex items-center bg-down/15 text-down tracking-wider">SELL</span></td>
+              <td class="mono">000001</td>
+              <td>平安银行</td>
+              <td class="mono text-right">11.49</td>
+              <td class="mono text-right">100</td>
+              <td class="mono text-right text-ink-tertiary">¥0.29</td>
+              <td class="mono text-right text-up">+¥1,148.71</td>
+              <td class="mono text-[11px]"><span class="text-ink-secondary">SmaCross</span> · <a href="#" class="text-accent hover:underline">→ #2</a></td>
+              <td class="mono text-right text-up pr-5">+¥17.31</td>
+            </tr>
+          </tbody>
+          <tfoot>
+            <tr class="border-t border-line bg-elevated/40 h-9">
+              <td colspan="7" class="pl-5 lcaps">totals</td>
+              <td class="mono text-right text-ink-secondary">¥0.86</td>
+              <td class="mono text-right text-down">−¥1,115.86</td>
+              <td></td>
+              <td class="mono text-right text-up pr-5">+¥17.31</td>
+            </tr>
+          </tfoot>
+        </table>
+      </section>
+
+      <!-- footer -->
+      <section class="border-t border-line-subtle pt-3 mt-2 flex items-center justify-between mono text-[10.5px] text-ink-muted">
+        <div class="flex items-center gap-3">
+          <span>paper account · SQLite v3.44</span><span>·</span>
+          <span>30 daily snapshots</span><span>·</span>
+          <span class="text-warn">⚠ 价格按收盘估值 · 当前 0 浮盈是因价 = 成本</span>
         </div>
-      </div>
+        <div class="flex items-center gap-3">
+          <span>last sync 14:35:12</span><span>·</span>
+          <a href="dashboard.html" class="text-ink-tertiary hover:text-ink-primary">← dashboard</a>
+        </div>
+      </section>
+
     </div>
   </main>
 </div>
+
 </body>
 </html>
