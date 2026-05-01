@@ -100,23 +100,39 @@ export async function api<T = unknown>(
     cache: "no-store",
   });
 
-  let envelope: Envelope<T>;
+  let envelope: Envelope<T> | { detail?: Envelope<T> } | Record<string, unknown>;
   try {
     envelope = await response.json();
   } catch {
     throw new ApiError({
       code: "INVALID_RESPONSE",
-      message: `服务器返回非 JSON（${response.status}）`,
+      message: `服务器返回非 JSON（${response.status}）。检查后端是否启动以及 web/.env.local 的 NEXT_PUBLIC_API_BASE 是否指向正确的端口。`,
       requestId: "n/a",
       status: response.status,
     });
   }
 
   // 401 等 FastAPI HTTPException 的响应里 envelope 在 detail 字段里
-  const inner =
-    "detail" in (envelope as object) && (envelope as { detail?: Envelope<T> }).detail
-      ? (envelope as unknown as { detail: Envelope<T> }).detail
-      : envelope;
+  const wrapper = envelope as { detail?: Envelope<T>; ok?: unknown };
+  const inner: Envelope<T> | undefined =
+    wrapper.detail && typeof wrapper.detail === "object"
+      ? wrapper.detail
+      : (envelope as Envelope<T>);
+
+  // 校验响应符合我们的信封格式（防止前端转发到了错误的后端服务）
+  if (!inner || typeof inner.ok !== "boolean") {
+    const preview =
+      typeof envelope === "object"
+        ? JSON.stringify(envelope).slice(0, 120)
+        : String(envelope).slice(0, 120);
+    throw new ApiError({
+      code: "WRONG_BACKEND",
+      message:
+        `响应格式不是 quant-trading 信封（HTTP ${response.status}）。可能 NEXT_PUBLIC_API_BASE 指向了别的服务。响应预览: ${preview}`,
+      requestId: "n/a",
+      status: response.status,
+    });
+  }
 
   if (!inner.ok) {
     const err = inner.error ?? {

@@ -86,23 +86,46 @@ python -m scripts.daily_signal_scan
 python -m scripts.account_report
 ```
 
-### 5. 启动 Web API（可选）
+### 5. 启动 Web 控制台（可选）
+
+#### 5.1 启动后端 FastAPI
 
 ```bash
-# 开发模式（自动重载）
-.venv/bin/uvicorn api.main:app --reload --port 8000
+# 推荐 :8765（避免与常见 :8000 端口冲突）
+QT_API_TOKEN=mytoken .venv/bin/uvicorn api.main:app --reload --port 8765
 
 # OpenAPI 文档
-open http://localhost:8000/docs
+open http://localhost:8765/docs
 
 # 健康检查（无需 token）
-curl http://localhost:8000/api/health
+curl http://localhost:8765/api/health
 
-# 受保护端点（需要 token；启动时自动生成并打印到日志）
-curl -H "Authorization: Bearer $QT_API_TOKEN" http://localhost:8000/api/account
+# 受保护端点
+curl -H "Authorization: Bearer mytoken" http://localhost:8765/api/account
 ```
 
 固定 token：在 `.env` 中设置 `QT_API_TOKEN=<your-secret>`，否则每次启动会自动生成。
+
+#### 5.2 启动前端 Next.js
+
+```bash
+cd web
+cp .env.local.example .env.local       # 首次需要，确认 API 端口一致
+pnpm install                            # 首次需要
+pnpm dev                                # 默认 :3000
+
+# 浏览器打开 http://localhost:3000
+# 第一次会要求填 API token（与上面 QT_API_TOKEN 一致）
+```
+
+> **常见坑：端口冲突**
+>
+> 默认前端把 `/api/*` 转发到 `http://localhost:8765`。如果你机器上 `:8765` 被占用、
+> 或后端跑在别的端口，请改 `web/.env.local` 的 `NEXT_PUBLIC_API_BASE`，并保持后端
+> `--port` 一致。
+>
+> Web 上看到 `WRONG_BACKEND` 错误码 = 前端请求被转发到了别的服务（比如 docker 容器），
+> 检查端口配置即可。
 
 ## 模拟账户
 
