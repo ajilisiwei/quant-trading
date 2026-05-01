@@ -19,6 +19,7 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -52,6 +53,34 @@ from broker.paper import (
 
 
 # ---------------------------------------------------------------------- #
+# .env 加载（uvicorn 不会自动读，必须显式加载一次）
+# ---------------------------------------------------------------------- #
+def _load_dotenv() -> None:
+    """从项目根 ``.env`` 加载 ``QT_*`` 等环境变量到 ``os.environ``.
+
+    优先级：**真实 shell env > .env**（``override=False``）—— 这样
+    ``QT_FEISHU_WEBHOOK="..." uvicorn ...`` 形式仍能覆盖文件值。
+
+    ``python-dotenv`` 是 akshare 的间接依赖，必然在 venv 里；为防止极端
+    场景下缺失，import 失败时静默降级。
+    """
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        logging.getLogger(__name__).warning(
+            "python-dotenv 未安装；跳过 .env 加载。"
+            "在 .env 中配置 QT_* 变量将不会生效。"
+        )
+        return
+
+    project_root = Path(__file__).resolve().parent.parent
+    env_file = project_root / ".env"
+    if env_file.exists():
+        load_dotenv(env_file, override=False)
+        logging.getLogger(__name__).info("已加载 %s", env_file)
+
+
+# ---------------------------------------------------------------------- #
 # 日志
 # ---------------------------------------------------------------------- #
 def _setup_logging() -> None:
@@ -81,6 +110,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 def create_app() -> FastAPI:
     _setup_logging()
+    _load_dotenv()
 
     app = FastAPI(
         title="Quant Trading API",
