@@ -1,7 +1,7 @@
 # A 股量化交易系统 — 项目进度
 
 > 项目路径: /Users/daiweiwei/workbench/ai/quant-trading
-> 更新时间: 2026-05-04
+> 更新时间: 2026-05-05
 
 ## 总览
 
@@ -65,10 +65,12 @@
 
 | 任务 | 状态 | 文件 | 说明 |
 |------|:----:|------|------|
-| 风控模块 | ✅ | `risk/checker.py` | 黑名单 / 单股仓位上限 / 日亏损熔断；已集成进 daily_signal_scan |
-| 同花顺实时行情接入 | ❌ | | 本机已安装+认证，可作为数据源 |
+| 风控模块 | ✅ | `risk/checker.py` | 黑名单 / 单股仓位上限 / 日亏损熔断 |
+| 模拟券商账户 | ✅ | `broker/paper.py` | SQLite 持久化；信号 → 风控 → 模拟成交 → 飞书简报 |
+| 账户每日简报 | ✅ | `scripts/account_report.py` | 独立的账户净值/持仓/日内盈亏推送 |
+| 同花顺实时行情接入 | ❌ | | macOS 客户端无公开 API；可考虑 iFinD / TuShare |
 | 分钟线/实时 tick 数据 | ❌ | | |
-| 自动下单（同花顺客户端） | ❌ | | EasyTrader 模拟客户端下单 |
+| 自动下单（券商正式 API） | ❌ | | EasyTrader/QMT 仅 Windows；macOS 走券商 REST API |
 | 半自动交易（信号确认 → 人工下单） | ❌ | | 先用飞书通知，人工决策 |
 
 ## 阶段七：进阶 ❌

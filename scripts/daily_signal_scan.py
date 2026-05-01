@@ -31,7 +31,12 @@ import backtrader as bt
 import yaml
 
 from backtest.feed import load_backtrader_data
-from risk import RiskContext, filter_signals, load_risk_rules
+from broker import (
+    BrokerError,
+    PaperBroker,
+    open_paper_broker,
+)
+from risk import filter_signals, load_risk_rules
 from signals.feishu import (
     ENV_FEISHU_WEBHOOK,
     get_webhook_url,
@@ -40,6 +45,9 @@ from signals.feishu import (
 )
 from strategies.mean_reversion import MeanReversion
 from strategies.sma_cross import SmaCross
+
+# 单笔下单数量（A 股最小 100 股）；后续接入仓位管理时再算
+DEFAULT_ORDER_QTY = 100
 
 logger = logging.getLogger(__name__)
 
@@ -219,16 +227,25 @@ def _scan_all(
     watchlist: list[dict[str, str]],
     strategies: tuple[StrategySpec, ...] = REGISTERED_STRATEGIES,
     lookback_days: int = LOOKBACK_DAYS,
-) -> list[dict[str, Any]]:
-    """扫描所有股票 × 所有策略，返回所有命中的信号列表."""
+) -> tuple[list[dict[str, Any]], dict[str, float]]:
+    """扫描所有股票 × 所有策略.
+
+    :returns: ``(hits, prices)``，其中
+        - ``hits`` 是所有命中的信号；
+        - ``prices`` 是 ``{code: last_close}`` —— 不论是否命中信号，
+          只要扫描成功就会记录最后一根 bar 的收盘价，供 broker 估值用。
+    """
     start, end = _date_range(lookback_days)
     hits: list[dict[str, Any]] = []
+    prices: dict[str, float] = {}
     for item in watchlist:
         code, name = item["code"], item["name"]
         for spec in strategies:
             sig = _scan_one(code, name, spec, start, end)
             if sig is not None:
                 hits.append(sig)
+                # 信号自带 last_close
+                prices[code] = float(sig["price"])
                 logger.info(
                     "命中信号 %s | %s(%s) | %s @ %.2f",
                     sig["type"],
@@ -241,25 +258,92 @@ def _scan_all(
                 logger.debug(
                     "无信号 %s × %s(%s)", spec.name, name, code
                 )
-    return hits
+    return hits, prices
+
+
+def _collect_missing_prices(
+    watchlist: list[dict[str, str]],
+    known: dict[str, float],
+    lookback_days: int = LOOKBACK_DAYS,
+) -> dict[str, float]:
+    """补齐扫描期间未记录到的股票收盘价（用于持仓估值）.
+
+    扫描时若所有策略都没产生信号但策略未崩溃，``prices`` 里仍会缺失该股票。
+    本函数对缺失的代码再走一次轻量数据加载（命中本地缓存时基本零成本）。
+    """
+    out = dict(known)
+    start, end = _date_range(lookback_days)
+    for item in watchlist:
+        code = item["code"]
+        if code in out:
+            continue
+        try:
+            feed = load_backtrader_data(
+                stock_code=code,
+                start_date=start,
+                end_date=end,
+                name=code,
+            )
+            # PandasData.dataname 是 DataFrame，可以直接取最后一行 close
+            df = feed.params.dataname
+            if hasattr(df, "tail") and len(df) > 0:
+                out[code] = float(df["close"].iloc[-1])
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("补齐 %s 收盘价失败: %s", code, exc)
+    return out
 
 
 # ---------------------------------------------------------------------- #
 # 推送
 # ---------------------------------------------------------------------- #
+def _account_stats(broker: PaperBroker, prices: dict[str, float]) -> dict[str, Any]:
+    """从 broker 当前状态构造每日简报需要的 stats 字典."""
+    portfolio_value = broker.get_portfolio_value(prices)
+    daily_pnl_pct = broker.get_daily_pnl_pct(prices)
+    daily_pnl = portfolio_value * daily_pnl_pct / 100.0
+    positions = broker.get_positions(prices)
+    positions_detail = [
+        {
+            "code": p.code,
+            "name": p.name,
+            "qty": (
+                f"{p.qty} 股 @ 成本 {p.cost:.2f} → 现 {p.market_value / p.qty:.2f}"
+                if p.qty
+                else f"{p.qty} 股"
+            ),
+            "cost": p.cost,
+        }
+        for p in positions.values()
+    ]
+    return {
+        "net_value": portfolio_value,
+        "daily_pnl": daily_pnl,
+        "daily_pnl_pct": daily_pnl_pct,
+        "positions": len(positions),
+        "positions_detail": positions_detail,
+    }
+
+
 def _push_signals(
     signals: list[dict[str, Any]],
     blocked: list[dict[str, Any]] | None = None,
+    account_stats: dict[str, Any] | None = None,
 ) -> None:
     """逐条推送放行的信号，并在汇总卡片中标注被风控拦截的条目."""
     blocked = blocked or []
 
     if not signals and not blocked:
         logger.info("今日无信号触发")
+        # 仍然推送一份账户简报（如有）
+        if account_stats:
+            send_daily_summary(
+                date=datetime.now().strftime("%Y-%m-%d"),
+                stats=account_stats,
+                signals_today=[],
+            )
         return
 
     for sig in signals:
-        # 在原始 reason 后追加策略名称，方便接收方识别
         ok = send_feishu_signal(
             signal_type=sig["type"],
             stock_code=sig["code"],
@@ -276,9 +360,7 @@ def _push_signals(
         all_signals.append(
             {
                 **b,
-                # 在 type 上加前缀让收件人一眼看到被拦截
                 "type": f"BLOCKED-{b.get('type', '')}",
-                # reason 字段用风控原因覆盖
                 "reason": b.get("risk_reason", b.get("reason", "")),
             }
         )
@@ -288,15 +370,61 @@ def _push_signals(
         or (blocked[0].get("date") if blocked else None)
         or datetime.now().strftime("%Y-%m-%d")
     )
+    stats = account_stats or {
+        "positions": 0,
+        "positions_detail": [],
+        "daily_pnl": None,
+    }
     send_daily_summary(
         date=base_date,
-        stats={
-            "positions": 0,
-            "positions_detail": [],
-            "daily_pnl": None,
-        },
+        stats=stats,
         signals_today=all_signals,
     )
+
+
+# ---------------------------------------------------------------------- #
+# 模拟下单
+# ---------------------------------------------------------------------- #
+def _execute_passed_signals(
+    broker: PaperBroker,
+    signals: list[dict[str, Any]],
+    qty: int = DEFAULT_ORDER_QTY,
+) -> list[dict[str, Any]]:
+    """把风控通过的信号在模拟账户上立即成交.
+
+    返回成功成交的信号列表（成交失败的会从结果剔除并打日志）。
+    """
+    executed: list[dict[str, Any]] = []
+    for sig in signals:
+        try:
+            trade = broker.submit_order(
+                code=sig["code"],
+                name=sig["name"],
+                side=sig["type"],
+                price=float(sig["price"]),
+                qty=qty,
+                note=sig.get("strategy", ""),
+            )
+        except BrokerError as exc:
+            logger.warning(
+                "模拟下单失败 %s %s(%s): %s",
+                sig["type"],
+                sig["name"],
+                sig["code"],
+                exc,
+            )
+            continue
+        logger.info(
+            "模拟成交 %s %s(%s) %d @ %.2f → cash_delta=%+.2f",
+            trade.side,
+            trade.name,
+            trade.code,
+            trade.qty,
+            trade.price,
+            trade.cash_delta,
+        )
+        executed.append(sig)
+    return executed
 
 
 # ---------------------------------------------------------------------- #
@@ -334,14 +462,23 @@ def main(lookback_days: int = LOOKBACK_DAYS) -> None:
         len(REGISTERED_STRATEGIES),
         lookback_days,
     )
-    signals = _scan_all(watchlist, lookback_days=lookback_days)
+    signals, prices = _scan_all(watchlist, lookback_days=lookback_days)
     logger.info("扫描结束，共命中 %d 条信号", len(signals))
 
-    # 风控过滤：黑名单 / 单股仓位 / 日亏损熔断
+    # 打开模拟账户并补齐持仓估值需要的收盘价
+    broker = open_paper_broker()
+    prices = _collect_missing_prices(watchlist, prices, lookback_days=lookback_days)
+    logger.info(
+        "模拟账户 | 现金=%.2f 净值=%.2f 持仓=%d 当日盈亏=%+.2f%%",
+        broker.get_cash(),
+        broker.get_portfolio_value(prices),
+        len(broker.get_positions(prices)),
+        broker.get_daily_pnl_pct(prices),
+    )
+
+    # 风控过滤：使用真实账户上下文，三条规则全部生效
     rules = load_risk_rules()
-    # 信号扫描场景没有真实账户，使用零持仓零亏损上下文 → 仅黑名单生效；
-    # 接入实盘后这里替换为真实 RiskContext。
-    context = RiskContext()
+    context = broker.get_risk_context(prices)
     passed, blocked = filter_signals(signals, context=context, rules=rules)
     logger.info(
         "风控结果：放行 %d 条 / 拦截 %d 条",
@@ -349,7 +486,15 @@ def main(lookback_days: int = LOOKBACK_DAYS) -> None:
         len(blocked),
     )
 
-    _push_signals(passed, blocked=blocked)
+    # 模拟成交（资金/持仓不足会再被拦掉一层）
+    executed = _execute_passed_signals(broker, passed)
+
+    # 当日快照：把今天的净值写入 daily_snapshots，作为明日盈亏对比基线
+    broker.take_snapshot(prices)
+
+    # 推送：信号 + 风控拦截 + 真实账户摘要
+    stats = _account_stats(broker, prices)
+    _push_signals(executed, blocked=blocked, account_stats=stats)
 
 
 if __name__ == "__main__":

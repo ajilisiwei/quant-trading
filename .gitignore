@@ -31,6 +31,7 @@ data/cache/
 logs/
 *.db
 *.sqlite
+*.sqlite3
 *.parquet
 
 # API keys

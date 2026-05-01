@@ -31,6 +31,16 @@ portfolio:
     - code: "600506"
       name: "统一股份"
 
+# 模拟券商账户（broker/paper.py，SQLite 持久化）
+broker:
+  paper:
+    # 数据库路径，相对项目根；data/ 目录已被 .gitignore，不会进版本库
+    db_path: "data/paper_account.db"
+    # 首次创建账户时的初始资金；后续会从 SQLite 读取，本字段不再生效
+    initial_cash: 1000000
+    # 双边手续费率（万 2.5）
+    commission: 0.00025
+
 # 风控规则（用于 scripts/daily_signal_scan.py 信号过滤，未来对接实盘下单）
 risk:
   # 单股最大仓位占比（占组合净值），0~1；当前没有真实账户时仅作为占位

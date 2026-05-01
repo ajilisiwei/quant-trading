@@ -179,7 +179,7 @@ class TestScanOne:
 # _scan_all
 # ---------------------------------------------------------------------- #
 class TestScanAll:
-    def test_aggregates_hits(self) -> None:
+    def test_aggregates_hits_and_prices(self) -> None:
         watchlist = [
             {"code": "600519", "name": "贵州茅台"},
             {"code": "000001", "name": "平安银行"},
@@ -199,11 +199,13 @@ class TestScanAll:
             return None
 
         with patch.object(dss, "_scan_one", side_effect=fake_scan_one):
-            hits = dss._scan_all(watchlist)
+            hits, prices = dss._scan_all(watchlist)
 
         # 2 只股票 × 2 策略 = 4 次扫描，仅 600519 命中（每个策略各一次）
         assert len(hits) == 2
         assert {h["code"] for h in hits} == {"600519"}
+        # 命中的股票收盘价被收集到 prices
+        assert prices == {"600519": 1700.0}
 
 
 # ---------------------------------------------------------------------- #
@@ -218,6 +220,25 @@ class TestPushSignals:
             dss._push_signals([])
         mocked_signal.assert_not_called()
         mocked_summary.assert_not_called()
+
+    def test_no_signals_with_account_stats_pushes_summary(self) -> None:
+        # 即使没有信号，传入账户摘要时也应该推送一份每日简报
+        stats = {
+            "net_value": 100_000.0,
+            "daily_pnl": 100.0,
+            "daily_pnl_pct": 0.1,
+            "positions": 0,
+            "positions_detail": [],
+        }
+        with (
+            patch.object(dss, "send_feishu_signal") as mocked_signal,
+            patch.object(dss, "send_daily_summary", return_value=True) as mocked_summary,
+        ):
+            dss._push_signals([], blocked=[], account_stats=stats)
+        mocked_signal.assert_not_called()
+        mocked_summary.assert_called_once()
+        kwargs = mocked_summary.call_args.kwargs
+        assert kwargs["stats"] == stats
 
     def test_pushes_each_signal_and_summary(self) -> None:
         signals = [
@@ -291,6 +312,20 @@ class TestMain:
         mocked_scan.assert_not_called()
         mocked_push.assert_not_called()
 
+    def _setup_broker(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+    ):
+        """创建一个隔离的临时 PaperBroker 并 monkeypatch open_paper_broker."""
+        from broker import PaperBroker
+
+        broker = PaperBroker(
+            db_path=tmp_path / "broker.db", initial_cash=1_000_000.0
+        )
+        monkeypatch.setattr(dss, "open_paper_broker", lambda: broker)
+        return broker
+
     def test_runs_full_pipeline(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -301,20 +336,44 @@ class TestMain:
         )
         monkeypatch.setattr(dss, "DEFAULT_CONFIG_PATH", cfg)
         monkeypatch.setattr(dss, "get_webhook_url", lambda: "https://x")
-        fake_signals = [{"type": "BUY", "code": "600519", "name": "X", "price": 1.0}]
+        broker = self._setup_broker(monkeypatch, tmp_path)
+
+        fake_signals = [
+            {
+                "type": "BUY",
+                "code": "600519",
+                "name": "贵州茅台",
+                "price": 1700.0,
+                "strategy": "SmaCross",
+                "reason": "金叉",
+            }
+        ]
         with (
-            patch.object(dss, "_scan_all", return_value=fake_signals) as mocked_scan,
+            patch.object(
+                dss, "_scan_all", return_value=(fake_signals, {"600519": 1700.0})
+            ) as mocked_scan,
+            patch.object(
+                dss, "_collect_missing_prices", side_effect=lambda wl, p, **_: p
+            ),
             patch.object(dss, "_push_signals") as mocked_push,
         ):
             dss.main()
+
         mocked_scan.assert_called_once()
-        # 默认风控规则不限制，全部信号放行
-        mocked_push.assert_called_once_with(fake_signals, blocked=[])
+        # 风控放行后写入了 broker
+        positions = broker.get_positions({"600519": 1700.0})
+        assert "600519" in positions
+        assert positions["600519"].qty == dss.DEFAULT_ORDER_QTY
+        # _push_signals 收到 executed + blocked 空 + account_stats
+        mocked_push.assert_called_once()
+        args, kwargs = mocked_push.call_args
+        assert args[0] == fake_signals
+        assert kwargs["blocked"] == []
+        assert kwargs["account_stats"]["positions"] == 1
 
     def test_blocked_signals_are_passed_to_push(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        # 在配置文件里设置黑名单，验证扫描后被拦截
         cfg = tmp_path / "config.yaml"
         cfg.write_text(
             'portfolio:\n'
@@ -326,22 +385,78 @@ class TestMain:
             encoding="utf-8",
         )
         monkeypatch.setattr(dss, "DEFAULT_CONFIG_PATH", cfg)
-        # 风控配置文件路径与 watchlist 同一个
         from risk import config_loader as risk_cfg
         monkeypatch.setattr(risk_cfg, "DEFAULT_CONFIG_PATH", cfg)
         monkeypatch.setattr(dss, "get_webhook_url", lambda: "https://x")
+        broker = self._setup_broker(monkeypatch, tmp_path)
 
         fake_signals = [
-            {"type": "BUY", "code": "600519", "name": "贵州茅台", "price": 1700.0}
+            {
+                "type": "BUY",
+                "code": "600519",
+                "name": "贵州茅台",
+                "price": 1700.0,
+                "strategy": "SmaCross",
+                "reason": "金叉",
+            }
         ]
         with (
-            patch.object(dss, "_scan_all", return_value=fake_signals),
+            patch.object(
+                dss, "_scan_all", return_value=(fake_signals, {"600519": 1700.0})
+            ),
+            patch.object(
+                dss, "_collect_missing_prices", side_effect=lambda wl, p, **_: p
+            ),
             patch.object(dss, "_push_signals") as mocked_push,
         ):
             dss.main()
 
-        passed_arg, _ = mocked_push.call_args
-        blocked_kwarg = mocked_push.call_args.kwargs["blocked"]
-        assert passed_arg[0] == []  # 全部被拦截
-        assert len(blocked_kwarg) == 1
-        assert blocked_kwarg[0]["risk_rule"] == "blacklist"
+        # 黑名单拦截，broker 不应有任何持仓
+        assert broker.get_positions({}) == {}
+        # _push_signals(executed=[], blocked=[1])
+        args, kwargs = mocked_push.call_args
+        assert args[0] == []
+        assert len(kwargs["blocked"]) == 1
+        assert kwargs["blocked"][0]["risk_rule"] == "blacklist"
+
+    def test_insufficient_cash_signal_is_dropped(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # broker 现金少得连一笔 BUY 都买不起 → submit_order 抛错 → 被剔除
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text(
+            'portfolio:\n  watchlist:\n    - {code: "600519", name: "贵州茅台"}\n',
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(dss, "DEFAULT_CONFIG_PATH", cfg)
+        monkeypatch.setattr(dss, "get_webhook_url", lambda: "https://x")
+        from broker import PaperBroker
+        broker = PaperBroker(
+            db_path=tmp_path / "broker.db", initial_cash=100.0  # 极少
+        )
+        monkeypatch.setattr(dss, "open_paper_broker", lambda: broker)
+
+        fake_signals = [
+            {
+                "type": "BUY",
+                "code": "600519",
+                "name": "贵州茅台",
+                "price": 1700.0,
+                "strategy": "SmaCross",
+                "reason": "金叉",
+            }
+        ]
+        with (
+            patch.object(
+                dss, "_scan_all", return_value=(fake_signals, {"600519": 1700.0})
+            ),
+            patch.object(
+                dss, "_collect_missing_prices", side_effect=lambda wl, p, **_: p
+            ),
+            patch.object(dss, "_push_signals") as mocked_push,
+        ):
+            dss.main()
+
+        assert broker.get_positions({}) == {}
+        args, _ = mocked_push.call_args
+        assert args[0] == []  # executed 列表为空

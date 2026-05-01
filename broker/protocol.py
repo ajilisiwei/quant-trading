@@ -1,0 +1,101 @@
+"""券商接口契约.
+
+用 :class:`typing.Protocol` 做 duck typing，不强制继承 ABC。任何"长得像 broker"的对象
+都能被传给 ``daily_signal_scan`` 等流程使用，未来对接真实券商 API（华泰 PTrade /
+中信 Q-API / 盈透 IB Gateway 等）只需实现同一组方法。
+
+主要方法：
+
+- ``get_cash()`` 当前可用现金
+- ``get_positions(prices)`` 持仓字典（含市值，需要外部传入收盘价）
+- ``get_portfolio_value(prices)`` 组合净值 = 现金 + 总市值
+- ``get_daily_pnl_pct(prices)`` 当日组合盈亏百分比（依赖 :meth:`take_snapshot`）
+- ``get_risk_context(prices)`` 直接拼装为风控需要的 :class:`RiskContext`
+- ``submit_order(...)`` 模拟提交并立即按 price 成交
+- ``take_snapshot(prices, date)`` 当日净值快照，作为次日盈亏对比基线
+- ``list_trades(...)`` 历史成交流水
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Protocol, runtime_checkable
+
+from risk.types import Position, RiskContext
+
+
+# ---------------------------------------------------------------------- #
+# 值对象
+# ---------------------------------------------------------------------- #
+@dataclass(frozen=True)
+class Trade:
+    """单条成交记录."""
+
+    id: int
+    code: str
+    name: str
+    side: str            # "BUY" / "SELL"
+    price: float
+    qty: int
+    commission: float
+    cash_delta: float    # 对现金的影响（BUY 为负、SELL 为正）
+    note: str
+    submitted_at: datetime
+
+
+@dataclass(frozen=True)
+class AccountSnapshot:
+    """单日账户净值快照，用于计算日内盈亏."""
+
+    date: str            # YYYY-MM-DD
+    portfolio_value: float
+    cash: float
+    positions_value: float
+
+
+# ---------------------------------------------------------------------- #
+# Protocol
+# ---------------------------------------------------------------------- #
+@runtime_checkable
+class BrokerProtocol(Protocol):
+    """券商接口契约（同步接口）.
+
+    所有"市值/盈亏"相关方法都需要外部提供 ``prices: dict[code, last_close]``
+    —— broker 自己不做行情，由调用方（信号扫描器）从数据层拿当日收盘价传进来。
+    """
+
+    # ---- 查询 -------------------------------------------------------- #
+    def get_cash(self) -> float: ...
+
+    def get_positions(self, prices: dict[str, float]) -> dict[str, Position]: ...
+
+    def get_portfolio_value(self, prices: dict[str, float]) -> float: ...
+
+    def get_daily_pnl_pct(self, prices: dict[str, float]) -> float: ...
+
+    def get_risk_context(self, prices: dict[str, float]) -> RiskContext: ...
+
+    def list_trades(self, limit: int = 50) -> list[Trade]: ...
+
+    # ---- 写操作 ------------------------------------------------------ #
+    def submit_order(
+        self,
+        code: str,
+        name: str,
+        side: str,
+        price: float,
+        qty: int,
+        note: str = "",
+    ) -> Trade: ...
+
+    def take_snapshot(
+        self, prices: dict[str, float], date: str | None = None
+    ) -> AccountSnapshot: ...
+
+
+__all__ = [
+    "Trade",
+    "AccountSnapshot",
+    "BrokerProtocol",
+]

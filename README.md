@@ -14,7 +14,7 @@ quant-trading/
 ├── backtest/         # 回测引擎 + 绩效 + 网格搜索 + 组合回测
 ├── risk/             # 风控 (黑名单 / 单股仓位 / 日亏损熔断)
 ├── signals/          # 飞书 Bot 推送
-├── broker/           # 券商接口 (规划中)
+├── broker/           # 模拟券商 (PaperBroker, SQLite 持久化)
 ├── config/           # 配置文件与 Settings
 ├── utils/            # 通用工具
 ├── notebooks/        # Jupyter 分析笔记
@@ -76,9 +76,34 @@ python -m examples.send_signal
 # 每日收盘简报（适合放进 cron）
 python -m scripts.daily_report
 
-# 每日信号扫描：对 watchlist × 所有策略扫一遍 → 风控过滤 → 飞书推送
+# 每日信号扫描：扫描 → 风控过滤 → 模拟成交 → 飞书账户简报
 python -m scripts.daily_signal_scan
+
+# 账户每日简报（独立于信号扫描，仅查看模拟账户状态）
+python -m scripts.account_report
 ```
+
+## 模拟账户
+
+`scripts/daily_signal_scan` 跑出的信号会自动在本地模拟账户上成交：
+
+- 持久化在 `data/paper_account.db`（SQLite，`.gitignore` 已忽略）
+- 默认初始资金 100 万，双边手续费万 2.5（在 `config.yaml` 的 `broker.paper` 段调整）
+- 风控规则使用真实账户上下文 —— 黑名单、单股仓位上限、日亏损熔断三条全部生效
+
+查看当前账户状态：
+
+```python
+from broker import open_paper_broker
+b = open_paper_broker()
+print("现金:", b.get_cash())
+print("持仓:", b.get_positions({}))
+print("最近成交:", b.list_trades(limit=10))
+print("历史快照:", b.list_snapshots(limit=10))
+```
+
+> 当前是**纯本地模拟**。macOS 同花顺客户端没有公开 API，EasyTrader/xtquant 仅 Windows，
+> 接入真实账户需要走正式券商 API（华泰 PTrade / 中信 Q-API / 盈透 IB Gateway）。
 
 ## 风控规则
 
@@ -120,10 +145,15 @@ pytest -m unit
   QT_FEISHU_WEBHOOK="https://open.feishu.cn/..." \
   .venv/bin/python -m scripts.daily_report >> logs/daily.log 2>&1
 
-# 收盘后 35 分钟扫描策略信号
+# 收盘后 35 分钟扫描策略信号 + 模拟成交 + 推送
 35 15 * * 1-5 cd /path/to/quant-trading && \
   QT_FEISHU_WEBHOOK="https://open.feishu.cn/..." \
   .venv/bin/python -m scripts.daily_signal_scan >> logs/scan.log 2>&1
+
+# 收盘后 50 分钟推送账户简报（即使没新信号也会发）
+50 15 * * 1-5 cd /path/to/quant-trading && \
+  QT_FEISHU_WEBHOOK="https://open.feishu.cn/..." \
+  .venv/bin/python -m scripts.account_report >> logs/account.log 2>&1
 ```
 
 ## 技术栈
