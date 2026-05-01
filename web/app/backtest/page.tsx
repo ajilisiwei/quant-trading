@@ -10,6 +10,7 @@ import type { ListResult, SingleBacktestResult, Strategy } from "@/lib/types";
 import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
 import { Tabs } from "@/components/domain/Tabs";
+import { Select } from "@/components/domain/Select";
 import { KPI, KPIStrip } from "@/components/domain/KPI";
 import {
   ErrorBanner,
@@ -143,17 +144,17 @@ function SingleTab() {
                 <div className="h-8 bg-elevated/30 animate-pulse" />
               )}
               {strategies.data && (
-                <select
+                <Select
                   value={strategyId}
                   onChange={(e) => setStrategyId(e.target.value)}
-                  className="w-full h-8 px-2.5 text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+                  wrapperClassName="w-full"
                 >
                   {strategies.data.items.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               )}
             </Field>
 
@@ -531,14 +532,14 @@ function OptimizeTab() {
               </Field>
             </div>
             <Field label="策略">
-              <select
+              <Select
                 value={strategyId}
                 onChange={(e) => setStrategyId(e.target.value)}
-                className="w-full h-8 px-2.5 text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+                wrapperClassName="w-full"
               >
                 <option value="sma_cross">sma_cross</option>
                 <option value="mean_reversion">mean_reversion</option>
-              </select>
+              </Select>
             </Field>
             <Field label="fast 列表（逗号分隔）">
               <input
@@ -559,15 +560,15 @@ function OptimizeTab() {
               />
             </Field>
             <Field label="排序指标">
-              <select
+              <Select
                 value={metric}
                 onChange={(e) => setMetric(e.target.value)}
-                className="w-full h-8 px-2.5 text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+                wrapperClassName="w-full"
               >
                 <option value="sharpe_ratio">sharpe_ratio</option>
                 <option value="total_return_pct">total_return_pct</option>
                 <option value="annual_return_pct">annual_return_pct</option>
-              </select>
+              </Select>
             </Field>
             <div className="flex gap-2 pt-1">
               <button

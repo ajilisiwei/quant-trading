@@ -38,6 +38,7 @@ import {
   EmptyState,
 } from "@/components/domain/States";
 import { CandleChart } from "@/components/domain/CandleChart";
+import { Select } from "@/components/domain/Select";
 
 type TabId = "watchlist" | "cached" | "detail";
 
@@ -466,9 +467,9 @@ function DetailContent({ code }: { code: string }) {
           {tableData.error && <ErrorBanner error={tableData.error} />}
           {tableData.data && (
             <>
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto overflow-y-auto max-h-[420px] border border-line-subtle">
                 <table className="w-full text-[11px] min-w-[640px]">
-                  <thead>
+                  <thead className="sticky top-0 z-[1] bg-surface">
                     <tr className="border-b border-line-subtle bg-base/40">
                       <th className="label-caps text-left py-2 pl-3 font-medium">date</th>
                       <th className="label-caps text-right py-2 font-medium">open</th>
@@ -574,19 +575,19 @@ function Pagination({
       <div className="flex items-center gap-2">
         <label className="flex items-center gap-1.5 text-ink-tertiary">
           每页
-          <select
+          <Select
+            size="sm"
             value={pageSize}
             onChange={(e) =>
               onPageSizeChange(Number(e.target.value) as PageSize)
             }
-            className="h-6 px-1.5 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
           >
             {PAGE_SIZE_OPTIONS.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <div className="flex border border-line-subtle">
           <button

@@ -219,6 +219,54 @@ calendar / date-picker / progress / skeleton
 - 排序仅单列，不支持多列嵌套
 - 行 hover：左侧出 4px accent 色边条
 
+#### 表格高度与滚动（强制）
+
+> **可能产生数据膨胀的表格 MUST 设置最大高度 + 内部滚动**，避免无限增长把页面撑出 viewport。
+
+约束：
+
+- 容器 `max-h-[420px]`（默认）/ `max-h-[60vh]`（Detail / 主区表）/ `max-h-[300px]`（dashboard 侧栏 mini 表）
+- 容器 `overflow-y-auto`；横向数据多时同时 `overflow-x-auto + min-w-[N]px`
+- `<thead>` 必须 `sticky top-0 z-[1]` + 显式背景（`bg-surface` 或 `bg-elevated`）防止滚动时穿透
+- 容器须有 1px `border-line-subtle` 让滚动区视觉闭合
+- 行数 ≤ 单屏（≈ 12 行）的表可不设 max-h；其他必设
+
+例：
+
+```tsx
+<div className="overflow-x-auto overflow-y-auto max-h-[420px] border border-line-subtle">
+  <table className="w-full text-[11px] min-w-[640px]">
+    <thead className="sticky top-0 z-[1] bg-surface">
+      ...
+    </thead>
+    <tbody>...</tbody>
+  </table>
+</div>
+```
+
+### 受控控件 — 严禁裸用 `<select>`
+
+> **所有下拉框必须使用 `components/domain/Select`**；裸用 native `<select>` 会带入操作系统默认外观，与 design tokens 完全不协调（macOS 灰色立体按钮 / Windows 白底箭头），且暗色主题下基本不可读。
+
+`Select` 组件内部仍使用原生 `<select>`，但通过 `appearance: none` 抹掉系统外观，保留：
+
+- 键盘可达性（`Tab`/方向键全部正常）
+- 移动端 native picker（iOS / Android 各自的滚轮）
+- 屏幕阅读器语义
+
+视觉规范与 `<input>` 完全对齐：mono / 12px / `bg-base` / 1px `border-line-subtle` / focus 收缩到 accent。右侧自绘 lucide `ChevronDown` 替代系统箭头。
+
+```tsx
+import { Select } from "@/components/domain/Select";
+
+<Select value={v} onChange={(e) => setV(e.target.value)} wrapperClassName="w-full">
+  <option value="a">A</option>
+  <option value="b">B</option>
+</Select>
+```
+
+尺寸：`size="md"` (h-8，默认表单用) / `size="sm"` (h-7，分页器 / topbar 用)。
+
 ### 数字格式化
 
 | 类型 | 示例 |
