@@ -467,13 +467,11 @@ function DetailContent({ code }: { code: string }) {
           {tableData.error && <ErrorBanner error={tableData.error} />}
           {tableData.data && (
             <>
-              {/* viewport-tracked 高度：表格 + pagination 整体贴近窗口底，
-                  高度跟随窗口变化；行多时表内滚动，行少时自然收尾。
-                  offset ≈ ticker 28 + topbar 48 + page padding 40 + PageHeader ~70
-                  + Tabs 48 + Frame pt-6 + stats ~86 + chart 320 + chart mb-4
-                  + frame px-3 padding + pagination ~52 ≈ 580px。
-                  min-h-[260px] 兜底小屏。 */}
-              <div className="overflow-x-auto overflow-y-auto border border-line-subtle max-h-[calc(100vh-580px)] min-h-[260px]">
+              {/* viewport-tracked 高度：表格 + pagination 整体高度跟随窗口；
+                  offset 760 = 表上方 ~616 + 下方 pagination 88 + 底部 ~56 margin
+                  （TickerTape + TopBar 已移出 main scroll，main 自身高度 = 100vh-76）。
+                  min-h-[300px] 兜底；表内 sticky thead，行多时内部滚动。 */}
+              <div className="overflow-x-auto overflow-y-auto border border-line-subtle max-h-[calc(100vh-760px)] min-h-[300px]">
                 <table className="w-full text-[11px] min-w-[640px]">
                   <thead className="sticky top-0 z-[1] bg-surface">
                     <tr className="border-b border-line-subtle bg-base/40">

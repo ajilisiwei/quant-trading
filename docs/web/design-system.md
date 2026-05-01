@@ -219,6 +219,30 @@ calendar / date-picker / progress / skeleton
 - 排序仅单列，不支持多列嵌套
 - 行 hover：左侧出 4px accent 色边条
 
+#### 顶部栏 — 永不被滚出（强制）
+
+> **TickerTape + TopBar 必须放在 `<main>` 滚动容器之外**。这两条信息条是用户随时
+> 想看的（实时报价 + 当前页面 + ⌘K），如果跟随页面内容一起滚动，长页面下会被
+> 滚到 viewport 之外，体验非常糟糕。
+
+正确结构（见 `components/layouts/AppShell.tsx`）：
+
+```tsx
+<div className="flex h-screen overflow-hidden">         {/* 整个屏幕，不滚 */}
+  <Sidebar />
+  <div className="flex-1 flex flex-col min-w-0">        {/* 内容列 */}
+    <TickerTape />                                       {/* 永远在顶 */}
+    <TopBar />                                           {/* 永远在顶 */}
+    <main className="flex-1 overflow-y-auto">            {/* 唯一滚动区 */}
+      {children}
+    </main>
+  </div>
+</div>
+```
+
+错的写法（不要再回退）：把 TickerTape / TopBar 放进 main 里然后给 TopBar 加
+`sticky top-0` —— TickerTape 仍会被滚出，且 sticky 在某些 flex 上下文下表现不一致。
+
 #### 表格高度与滚动（强制）
 
 > **数据型表格统一采用"viewport-tracked max-h + 内部 v-scroll + sticky thead"模式**：
@@ -229,38 +253,44 @@ calendar / date-picker / progress / skeleton
 ##### 标准模板
 
 ```tsx
-{/* offset 估算：ticker 28 + topbar 48 + page py 40 + PageHeader / Tabs
-    + 当前 Frame 在表格之上的内容（stats strip / chart 等） + Frame padding
-    + pagination ≈ 实测 600 上下；min-h 兜底小屏。 */}
+{/* offset = 表上方占用 + 表下方占用 + 底部 ~56px 可见 margin
+    （TickerTape 28 + TopBar 48 是 100vh 的一部分，要算进上方占用）
+    具体取值见下方表；min-h 兜底小屏 / 折叠态。 */}
 <div className="overflow-x-auto overflow-y-auto border border-line-subtle
-                max-h-[calc(100vh-580px)] min-h-[260px]">
+                max-h-[calc(100vh-760px)] min-h-[300px]">
   <table className="w-full text-[11px] min-w-[640px]">
     <thead className="sticky top-0 z-[1] bg-surface">…</thead>
     <tbody>…</tbody>
   </table>
 </div>
-{/* pagination 在外，确保 "贴底" 是可见的 */}
+{/* pagination / footer 必须放在滚动容器外，才能"贴底" */}
 <Pagination ... />
 ```
 
 约束：
 
-- `max-h` **必须**用 `calc(100vh - Npx)`；N 由实测得出（estimate above-table layout）
-- `min-h-[260px]` 兜底（小屏 / 横向折叠态 / dev tools 占走垂直空间时仍可读）
+- `max-h` **必须**用 `calc(100vh - Npx)`；N = 表**上方**占用 + 表**下方**占用 + 底部 margin (≥ 24px)
+- `min-h-[300px]` 兜底（小屏 / 横向折叠态 / dev tools 占走垂直空间时仍可读）
 - `<thead>` 必须 `sticky top-0 z-[1]` + 显式背景（`bg-surface` / `bg-elevated`）
 - 容器 1px `border-line-subtle` 让滚动区视觉闭合
 - 横向数据多时同时 `overflow-x-auto + min-w-[N]px`
 - pagination / footer 控件 **必须放在滚动容器外**，否则就不再"贴底"
+- TickerTape (28) + TopBar (48) 已在 main 之外，**仍要计入** offset 的"上方占用"
+  （因为 viewport-relative 计算从 `100vh` 出发）
 
-##### 常见 offset 参考（仅作起点；自行 fine-tune）
+##### 常见 offset 参考（含底部 ~56px margin；自行 fine-tune）
 
-| 场景 | 上方占用 | offset 取值 |
-|------|----------|------------|
-| 主区表，紧跟 PageHeader（无 chart） | ~196px | `calc(100vh-260px)` |
-| 主区表，PageHeader + Tabs | ~244px | `calc(100vh-300px)` |
-| 主区表，PageHeader + Tabs + KPIStrip | ~344px | `calc(100vh-400px)` |
-| 详情页表，PageHeader + Tabs + Stats + Chart(320px) | ~528px | `calc(100vh-580px)` |
-| Dashboard 侧栏 mini 表（col-span-4） | 取自父高度 | `max-h-[calc(100vh-200px)] min-h-[200px]` |
+| 场景 | offset 取值 | 估算公式 |
+|------|------------|----------|
+| 主区表，紧跟 PageHeader（无 chart） | `calc(100vh-360px)` | 76 + 20 + 70 + 88 + 50 + 56 |
+| 主区表，PageHeader + Tabs | `calc(100vh-420px)` | + 64 |
+| 主区表，PageHeader + Tabs + KPIStrip | `calc(100vh-540px)` | + 120 |
+| 详情页表，PageHeader + Tabs + Stats + Chart(320px) | `calc(100vh-760px)` | + 102_stats + 320_chart |
+| Dashboard 侧栏 mini 表（col-span-4） | `calc(100vh-340px)` `min-h-[260px]` | 父级有自己的内容堆叠 |
+
+> 公式中：`76` = TickerTape 28 + TopBar 48；`88` = pagination ≈ 52 + frame pb + page pb；
+> `50` = Frame pt-6 装饰 + 周边间距；`56` = 底部到 viewport 底的可见 margin。
+> 具体某页测不准时，先用上表起点，再在 1080p / 1440p 两个视口实测调到底部留白舒服。
 
 ##### 行数 ≤ 单屏（≈ 8 行）的小表
 
