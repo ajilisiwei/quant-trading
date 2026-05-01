@@ -114,6 +114,9 @@ def backtest_single(body: SingleBacktestRequest) -> Envelope:
     )
     trades = strat.analyzers.trade_recorder.get_analysis()
 
+    # 还原逐日 equity 曲线（基于 TimeReturn analyzer 的逐日 returns 累乘）
+    equity = _build_equity_series(strat, initial_value)
+
     return success(
         {
             "code": body.code,
@@ -122,8 +125,34 @@ def backtest_single(body: SingleBacktestRequest) -> Envelope:
             "report": report.as_dict(),
             "trades": trades,
             "trades_count": len(trades),
+            "equity": equity,
         }
     )
+
+
+def _build_equity_series(
+    strategy: bt.Strategy, initial_value: float
+) -> list[dict[str, Any]]:
+    """从 TimeReturn analyzer 还原逐日净值序列。
+
+    返回 ``[{date, value}, ...]``。失败时返回空列表，前端按缺失处理。
+    """
+    try:
+        analysis = strategy.analyzers.time_return.get_analysis()
+    except (AttributeError, KeyError):
+        return []
+    out: list[dict[str, Any]] = []
+    value = float(initial_value)
+    for dt_key in sorted(analysis.keys()):
+        ret = float(analysis[dt_key])
+        value = value * (1.0 + ret)
+        out.append(
+            {
+                "date": dt_key.strftime("%Y-%m-%d") if hasattr(dt_key, "strftime") else str(dt_key),
+                "value": round(value, 2),
+            }
+        )
+    return out
 
 
 # ---------------------------------------------------------------------- #

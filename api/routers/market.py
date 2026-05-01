@@ -136,6 +136,51 @@ def stock_daily(
 
 
 @router.get(
+    "/ticker",
+    response_model=Envelope,
+    summary="watchlist 滚动报价（最新收盘 + 当日涨跌幅）",
+)
+def get_ticker() -> Envelope:
+    """供顶部 TickerTape 使用：watchlist 每只 + 最近 2 根 K 线算 change_pct。
+
+    若本地缺数据，change_pct 返回 None；前端用 "—" 显示。
+    """
+    items: list[dict[str, Any]] = []
+    for w in _read_watchlist():
+        code = w["code"]
+        last_close: float | None = None
+        prev_close: float | None = None
+        last_date = ""
+        f = DAILY_DIR / f"{code}.parquet"
+        if f.exists():
+            try:
+                df = pd.read_parquet(f, columns=["date", "close"])
+                if len(df) >= 1:
+                    last_close = float(df["close"].iloc[-1])
+                    last_date = pd.Timestamp(df["date"].iloc[-1]).strftime(
+                        "%Y-%m-%d"
+                    )
+                if len(df) >= 2:
+                    prev_close = float(df["close"].iloc[-2])
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("ticker 读取 %s 失败: %s", f, exc)
+        change_pct: float | None = None
+        if last_close is not None and prev_close not in (None, 0):
+            change_pct = (last_close - prev_close) / prev_close * 100
+        items.append(
+            {
+                "code": code,
+                "name": w.get("name") or "",
+                "market": w.get("market", "ASHARE"),
+                "last_close": last_close,
+                "change_pct": change_pct,
+                "last_date": last_date,
+            }
+        )
+    return success({"items": items, "total": len(items)})
+
+
+@router.get(
     "/stocks/cached", response_model=Envelope, summary="本地已缓存股票列表"
 )
 def list_cached_stocks() -> Envelope:

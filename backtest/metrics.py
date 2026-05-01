@@ -66,6 +66,12 @@ def attach_analyzers(cerebro: bt.Cerebro, risk_free_rate: float = 0.02) -> None:
         bt.analyzers.Returns, _name="returns", timeframe=bt.TimeFrame.Days
     )
     cerebro.addanalyzer(bt.analyzers.TradeAnalyzer, _name="trades")
+    # 逐日 returns，前端用于绘制资金曲线
+    cerebro.addanalyzer(
+        bt.analyzers.TimeReturn,
+        _name="time_return",
+        timeframe=bt.TimeFrame.Days,
+    )
 
 
 # ---------------------------------------------------------------------- #
