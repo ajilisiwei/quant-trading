@@ -32,7 +32,17 @@ from api.errors import (
     unhandled_error_handler,
     validation_error_handler,
 )
-from api.routers import account, dashboard, health
+from api.routers import (
+    account,
+    backtest,
+    dashboard,
+    health,
+    market,
+    risk,
+    settings as settings_router,
+    signals,
+    strategies,
+)
 from broker.paper import (
     BrokerError,
     InsufficientCash,
@@ -119,6 +129,12 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(account.router)
     app.include_router(dashboard.router)
+    app.include_router(settings_router.router)
+    app.include_router(risk.router)
+    app.include_router(market.router)
+    app.include_router(strategies.router)
+    app.include_router(signals.router)
+    app.include_router(backtest.router)
 
     return app
 

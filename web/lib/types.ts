@@ -85,3 +85,174 @@ export interface ManualOrderRequest {
   market?: string;
   currency?: string;
 }
+
+// ─────────────────────────────────────────────────────────── //
+// Settings
+// ─────────────────────────────────────────────────────────── //
+export interface ConfigData {
+  config: Record<string, unknown>;
+  path: string;
+  exists: boolean;
+  size_bytes?: number;
+}
+
+export interface ConfigRawData {
+  text: string;
+  path: string;
+}
+
+export interface EnvVar {
+  key: string;
+  value: string;
+  configured: boolean;
+  sensitive: boolean;
+}
+
+export interface FeishuStatus {
+  configured: boolean;
+  masked_url: string;
+  source: "QT_FEISHU_WEBHOOK" | "config.yaml" | "none";
+}
+
+export interface SystemHealthData {
+  data: {
+    status: string;
+    cached_stocks: number;
+    cache_size_bytes: number;
+    last_snapshot: string | null;
+  };
+  broker: {
+    status: string;
+    db_path: string;
+    db_size_bytes: number;
+    trades_count: number;
+    positions_count: number;
+    snapshots_count: number;
+  };
+  feishu: { status: string; configured: boolean };
+  tasks: { status: string; last_run: string | null };
+}
+
+// ─────────────────────────────────────────────────────────── //
+// Risk
+// ─────────────────────────────────────────────────────────── //
+export interface BlacklistEntry {
+  code: string;
+  reason: string;
+}
+
+export interface RiskRules {
+  max_position_pct: number;
+  daily_loss_limit_pct: number | null;
+  blacklist: BlacklistEntry[];
+}
+
+// ─────────────────────────────────────────────────────────── //
+// Market
+// ─────────────────────────────────────────────────────────── //
+export interface WatchlistItem {
+  code: string;
+  name: string;
+  market: string;
+}
+
+export interface CachedStock {
+  code: string;
+  rows: number;
+  last_close: number;
+  last_date: string;
+  size_bytes: number;
+}
+
+export interface DailyKLine {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  amount: number;
+  change_pct: number;
+}
+
+export interface DailyData {
+  code: string;
+  rows: DailyKLine[];
+  meta: { first_date: string; last_date: string; row_count: number };
+}
+
+// ─────────────────────────────────────────────────────────── //
+// Strategies + Backtest
+// ─────────────────────────────────────────────────────────── //
+export interface StrategyParam {
+  name: string;
+  type: "int" | "float";
+  default: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  label?: string;
+}
+
+export interface Strategy {
+  id: string;
+  name: string;
+  description: string;
+  params: StrategyParam[];
+}
+
+export interface PerfReport {
+  total_return_pct: number;
+  annual_return_pct: number;
+  max_drawdown_pct: number;
+  sharpe_ratio: number;
+  win_rate: number;
+  total_trades: number;
+  avg_holding_days: number;
+  initial_cash: number;
+  final_value: number;
+}
+
+export interface BacktestTrade {
+  date: string;
+  side: "BUY" | "SELL";
+  price: number;
+  size: number;
+  commission: number;
+}
+
+export interface SingleBacktestResult {
+  code: string;
+  strategy_id: string;
+  params: Record<string, unknown>;
+  report: PerfReport;
+  trades: BacktestTrade[];
+  trades_count: number;
+}
+
+// ─────────────────────────────────────────────────────────── //
+// Signals
+// ─────────────────────────────────────────────────────────── //
+export interface SignalItem {
+  type: "BUY" | "SELL" | "HOLD";
+  code: string;
+  name: string;
+  price: number;
+  date: string;
+  strategy: string;
+  reason: string;
+  risk_rule?: string | null;
+  risk_reason?: string | null;
+}
+
+export interface ScanResult {
+  scan_at?: string | null;
+  passed: number;
+  blocked: number;
+  total: number;
+  duration_ms: number;
+  items: SignalItem[];
+  blocked_items: SignalItem[];
+  note?: string;
+  error?: string;
+}

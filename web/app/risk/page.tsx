@@ -1,10 +1,338 @@
-import { PagePlaceholder } from "@/components/PagePlaceholder";
+"use client";
+
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Plus, Trash2 } from "lucide-react";
+import { api, ApiError } from "@/lib/api";
+import { cn } from "@/lib/cn";
+import { formatPercent } from "@/lib/format";
+import type { ListResult, RiskRules, BlacklistEntry } from "@/lib/types";
+import { PageHeader } from "@/components/domain/PageHeader";
+import { Frame } from "@/components/domain/Frame";
+import { Tabs } from "@/components/domain/Tabs";
+import { ErrorBanner, SectionSkeleton, EmptyState } from "@/components/domain/States";
+
+type TabId = "rules" | "blacklist" | "blocked";
 
 export default function RiskPage() {
+  const [tab, setTab] = useState<TabId>("rules");
+
   return (
-    <PagePlaceholder
-      title="Risk"
-      description="见 docs/web/pages/06-risk.md · 规则配置 + 拦截记录"
-    />
+    <div>
+      <PageHeader
+        title="Risk"
+        badges={
+          <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
+            RULES
+          </span>
+        }
+        meta={<span>黑名单 + 单股仓位 + 日亏损熔断</span>}
+      />
+
+      <div className="mb-4">
+        <Tabs
+          active={tab}
+          onChange={(id) => setTab(id as TabId)}
+          tabs={[
+            { id: "rules", label: "规则" },
+            { id: "blacklist", label: "黑名单" },
+            { id: "blocked", label: "拦截记录" },
+          ]}
+        />
+      </div>
+
+      {tab === "rules" && <RulesTab />}
+      {tab === "blacklist" && <BlacklistTab />}
+      {tab === "blocked" && <BlockedTab />}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+function RulesTab() {
+  const queryClient = useQueryClient();
+  const rules = useQuery({
+    queryKey: ["risk", "rules"],
+    queryFn: () => api<RiskRules>("/api/risk/rules"),
+  });
+
+  const [posPct, setPosPct] = useState<number>(0.3);
+  const [lossEnabled, setLossEnabled] = useState<boolean>(true);
+  const [lossPct, setLossPct] = useState<number>(-3);
+
+  // 读到数据后初始化本地编辑值
+  useEffect(() => {
+    if (!rules.data) return;
+    setPosPct(rules.data.max_position_pct);
+    setLossEnabled(rules.data.daily_loss_limit_pct !== null);
+    setLossPct(rules.data.daily_loss_limit_pct ?? -3);
+  }, [rules.data]);
+
+  const patch = useMutation({
+    mutationFn: (body: { max_position_pct: number; daily_loss_limit_pct: number | null }) =>
+      api<RiskRules>("/api/risk/rules", { method: "PATCH", body }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["risk"] });
+    },
+  });
+
+  if (rules.isLoading) return <SectionSkeleton height={300} />;
+  if (rules.error) return <ErrorBanner error={rules.error} />;
+  if (!rules.data) return null;
+
+  const dirty =
+    posPct !== rules.data.max_position_pct ||
+    lossEnabled !== (rules.data.daily_loss_limit_pct !== null) ||
+    (lossEnabled && lossPct !== rules.data.daily_loss_limit_pct);
+
+  const save = () =>
+    patch.mutate({
+      max_position_pct: posPct,
+      daily_loss_limit_pct: lossEnabled ? lossPct : null,
+    });
+
+  return (
+    <div className="space-y-4">
+      <Frame title="position_limit" meta="单股最大仓位占比">
+        <div className="px-4 pb-4 space-y-3">
+          <p className="text-[11.5px] text-ink-tertiary">
+            限制单只股票占组合净值的最大比例。仅对 BUY 信号生效。
+          </p>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="label-caps">阈值</span>
+              <span className="mono text-[18px] num-tight">
+                {(posPct * 100).toFixed(0)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={posPct}
+              onChange={(e) => setPosPct(parseFloat(e.target.value))}
+              className="w-full accent-emerald-500"
+            />
+            <div className="flex justify-between mono text-[10px] text-ink-tertiary">
+              <span>0%</span>
+              <span>50%</span>
+              <span>100%</span>
+            </div>
+          </div>
+        </div>
+      </Frame>
+
+      <Frame title="daily_loss" meta="日亏损熔断">
+        <div className="px-4 pb-4 space-y-3">
+          <p className="text-[11.5px] text-ink-tertiary">
+            组合当日亏损达到阈值后，拦截所有 BUY 信号；SELL 信号（止损/平仓）总是放行。
+          </p>
+          <label className="flex items-center gap-2 text-[12px]">
+            <input
+              type="checkbox"
+              checked={!lossEnabled}
+              onChange={(e) => setLossEnabled(!e.target.checked)}
+              className="accent-emerald-500"
+            />
+            <span>不启用此规则</span>
+          </label>
+          <div
+            className={cn(
+              "space-y-2 transition-opacity",
+              !lossEnabled && "opacity-40 pointer-events-none",
+            )}
+          >
+            <div className="flex items-center justify-between">
+              <span className="label-caps">阈值</span>
+              <span className="mono text-[18px] num-tight text-down">
+                {formatPercent(lossPct, { sign: false })}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={-10}
+              max={0}
+              step={0.5}
+              value={lossPct}
+              onChange={(e) => setLossPct(parseFloat(e.target.value))}
+              className="w-full accent-emerald-500"
+              disabled={!lossEnabled}
+            />
+            <div className="flex justify-between mono text-[10px] text-ink-tertiary">
+              <span>-10%</span>
+              <span>-5%</span>
+              <span>0%</span>
+            </div>
+          </div>
+        </div>
+      </Frame>
+
+      <div className="flex items-center gap-3 mt-2">
+        <button
+          type="button"
+          disabled={!dirty || patch.isPending}
+          onClick={save}
+          className={cn(
+            "h-8 px-4 mono text-[12px] font-medium",
+            dirty
+              ? "bg-accent hover:bg-accent-hover text-base"
+              : "bg-elevated text-ink-tertiary cursor-not-allowed",
+          )}
+        >
+          {patch.isPending ? "保存中…" : "保存"}
+        </button>
+        {!dirty && (
+          <span className="text-[11px] text-ink-tertiary">无修改</span>
+        )}
+        {patch.error && <ErrorBanner error={patch.error} />}
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+function BlacklistTab() {
+  const queryClient = useQueryClient();
+  const list = useQuery({
+    queryKey: ["risk", "blacklist"],
+    queryFn: () => api<ListResult<BlacklistEntry>>("/api/risk/blacklist"),
+  });
+
+  const [code, setCode] = useState("");
+  const [reason, setReason] = useState("");
+
+  const add = useMutation({
+    mutationFn: (body: { code: string; reason: string }) =>
+      api("/api/risk/blacklist", { method: "POST", body }),
+    onSuccess: () => {
+      setCode("");
+      setReason("");
+      queryClient.invalidateQueries({ queryKey: ["risk"] });
+    },
+  });
+
+  const remove = useMutation({
+    mutationFn: (c: string) =>
+      api(`/api/risk/blacklist/${c}`, { method: "DELETE" }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["risk"] }),
+  });
+
+  return (
+    <Frame title="blacklist" meta={`${list.data?.total ?? 0} entries`}>
+      {list.isLoading && <SectionSkeleton height={200} />}
+      {list.error && <ErrorBanner error={list.error} />}
+      {list.data && (
+        <div className="px-3 pb-4">
+          <table className="w-full text-[12px]">
+            <thead>
+              <tr className="border-b border-line-subtle bg-base/40">
+                <th className="label-caps text-left py-2 pl-3 font-medium">
+                  code
+                </th>
+                <th className="label-caps text-left py-2 font-medium">
+                  原因
+                </th>
+                <th className="label-caps text-right py-2 pr-3 font-medium">
+                  操作
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.data.items.length === 0 && (
+                <tr>
+                  <td colSpan={3}>
+                    <EmptyState
+                      title="黑名单为空"
+                      description="添加代码后，扫描结果中该代码的所有信号都会被拦截"
+                    />
+                  </td>
+                </tr>
+              )}
+              {list.data.items.map((b) => (
+                <tr
+                  key={b.code}
+                  className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
+                >
+                  <td className="mono text-ink-primary pl-3">{b.code}</td>
+                  <td className="text-ink-secondary">
+                    {b.reason || (
+                      <span className="text-ink-muted">—</span>
+                    )}
+                  </td>
+                  <td className="text-right pr-3">
+                    <button
+                      type="button"
+                      onClick={() => remove.mutate(b.code)}
+                      disabled={remove.isPending}
+                      className="text-ink-tertiary hover:text-down disabled:opacity-50"
+                      aria-label={`删除 ${b.code}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+
+          {/* 添加表单 */}
+          <div className="mt-4 pt-4 border-t border-line-subtle flex items-center gap-2">
+            <input
+              type="text"
+              value={code}
+              onChange={(e) => setCode(e.target.value)}
+              placeholder="代码 (如 688999)"
+              className="h-8 px-2.5 mono text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent w-40"
+            />
+            <input
+              type="text"
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              placeholder="原因 (可选)"
+              className="h-8 px-2.5 text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent flex-1"
+            />
+            <button
+              type="button"
+              onClick={() => code.trim() && add.mutate({ code: code.trim(), reason: reason.trim() })}
+              disabled={!code.trim() || add.isPending}
+              className="h-8 px-3 bg-accent hover:bg-accent-hover text-base text-[12px] font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
+            >
+              <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+              添加
+            </button>
+          </div>
+
+          {add.error && (
+            <div className="mt-2">
+              <ErrorBanner error={add.error} />
+            </div>
+          )}
+        </div>
+      )}
+    </Frame>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+function BlockedTab() {
+  const list = useQuery({
+    queryKey: ["risk", "blocked"],
+    queryFn: () => api<ListResult<unknown> & { note?: string }>("/api/risk/blocked"),
+  });
+
+  return (
+    <Frame title="blocked_history" meta="拦截记录">
+      {list.isLoading && <SectionSkeleton height={120} />}
+      {list.error && <ErrorBanner error={list.error} />}
+      {list.data && (
+        <EmptyState
+          title="尚未持久化拦截记录"
+          description={
+            list.data.note ?? "扫描时实时返回拦截信息；Sprint 2 升级为 SQLite 落库"
+          }
+        />
+      )}
+    </Frame>
   );
 }
