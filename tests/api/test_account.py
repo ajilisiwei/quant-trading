@@ -301,3 +301,59 @@ class TestTakeSnapshot:
         assert snap["date"] == "2026-04-30"
         # cash 98999.75 + market_value 1200 = 100199.75
         assert snap["portfolio_value"] == pytest.approx(1_000_199.75)
+
+
+# ---------------------------------------------------------------------- #
+# Phase A4 · manual_order 走风控
+# ---------------------------------------------------------------------- #
+class TestManualOrderRiskGate:
+    def test_blacklist_blocks_manual_order(
+        self,
+        client: TestClient,
+        auth_headers: dict,
+        tmp_path,
+        monkeypatch,
+    ) -> None:
+        # 临时 config 含黑名单
+        from pathlib import Path
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text(
+            "risk:\n"
+            "  max_position_pct: 0.30\n"
+            "  daily_loss_limit_pct: -3.0\n"
+            "  blacklist:\n"
+            "    - code: '600519'\n"
+            "      reason: '测试拉黑'\n",
+            encoding="utf-8",
+        )
+        # 替换 risk 模块的 config 路径
+        import risk.config_loader as rcl
+        monkeypatch.setattr(rcl, "DEFAULT_CONFIG_PATH", cfg)
+
+        body = {
+            "code": "600519",
+            "name": "贵州茅台",
+            "side": "BUY",
+            "price": 1500.0,
+            "qty": 100,
+        }
+        resp = client.post("/api/account/manual_order", json=body, headers=auth_headers)
+        assert resp.status_code == 422
+        err = resp.json()["error"]
+        assert err["code"] == "RISK_BLOCKED"
+        assert "测试拉黑" in err["message"] or "黑名单" in err["message"]
+
+    def test_normal_order_passes_through_risk(
+        self, client: TestClient, auth_headers: dict
+    ) -> None:
+        # 默认无规则，正常下单仍通过
+        body = {
+            "code": "000001",
+            "name": "平安银行",
+            "side": "BUY",
+            "price": 11.0,
+            "qty": 100,
+        }
+        resp = client.post("/api/account/manual_order", json=body, headers=auth_headers)
+        assert resp.status_code == 200
+        assert resp.json()["data"]["code"] == "000001"

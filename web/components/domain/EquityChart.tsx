@@ -3,8 +3,9 @@
 import { useMemo, useState } from "react";
 import {
   Area,
-  AreaChart,
+  ComposedChart,
   CartesianGrid,
+  Line,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
@@ -45,6 +46,9 @@ interface Props {
   showStats?: boolean;
   /** 默认区间，默认 1M（不足则降级到 MAX） */
   defaultRange?: RangeKey;
+  /** 基准曲线 buy-and-hold（同区间持有不动）—— 提供时叠加显示 */
+  baselineEquity?: EquityPoint[];
+  baselineLabel?: string;
 }
 
 export function EquityChart({
@@ -54,6 +58,8 @@ export function EquityChart({
   height = 240,
   showStats = true,
   defaultRange = "1M",
+  baselineEquity,
+  baselineLabel = "买入并持有",
 }: Props) {
   const [range, setRange] = useState<RangeKey>(defaultRange);
 
@@ -75,6 +81,13 @@ export function EquityChart({
     () => [...data].sort((a, b) => a.date.localeCompare(b.date)),
     [data],
   );
+  const sortedBaseline = useMemo(
+    () =>
+      baselineEquity
+        ? [...baselineEquity].sort((a, b) => a.date.localeCompare(b.date))
+        : null,
+    [baselineEquity],
+  );
 
   // 区间过滤
   const filtered = useMemo(() => {
@@ -83,10 +96,37 @@ export function EquityChart({
     return sorted.slice(-days);
   }, [sorted, range]);
 
+  // 把 baseline 按日期 join 到 filtered 上
+  const merged = useMemo(() => {
+    if (!sortedBaseline || sortedBaseline.length === 0) {
+      return filtered.map((p) => ({ ...p, baseline_value: undefined }));
+    }
+    const baselineMap = new Map<string, number>();
+    for (const b of sortedBaseline) {
+      baselineMap.set(b.date, b.portfolio_value);
+    }
+    return filtered.map((p) => ({
+      ...p,
+      baseline_value: baselineMap.get(p.date),
+    }));
+  }, [filtered, sortedBaseline]);
+
   // 区间统计
   const stats = useMemo(() => computeStats(filtered), [filtered]);
+  const baselineStats = useMemo(() => {
+    if (!sortedBaseline || sortedBaseline.length === 0) return null;
+    // 取与 filtered 同区间的 baseline
+    const dates = new Set(filtered.map((p) => p.date));
+    const sliced = sortedBaseline.filter((p) => dates.has(p.date));
+    if (sliced.length < 2) return null;
+    return computeStats(sliced);
+  }, [filtered, sortedBaseline]);
 
-  const values = filtered.map((d) => d.portfolio_value);
+  const values = merged.flatMap((d) => {
+    const arr = [d.portfolio_value];
+    if (d.baseline_value !== undefined) arr.push(d.baseline_value);
+    return arr;
+  });
   const yMin = Math.min(...values, baseline ?? Infinity);
   const yMax = Math.max(...values, baseline ?? -Infinity);
   const padding = (yMax - yMin) * 0.1 || yMax * 0.001;
@@ -125,6 +165,24 @@ export function EquityChart({
               label="波动"
               value={formatPercent(stats.volatility, { sign: false })}
             />
+            {baselineStats && (
+              <>
+                <Divider />
+                <StatCol
+                  label={`vs ${baselineLabel}`}
+                  value={formatPercent(
+                    stats.totalReturn - baselineStats.totalReturn,
+                  )}
+                  tone={
+                    stats.totalReturn > baselineStats.totalReturn
+                      ? "up"
+                      : stats.totalReturn < baselineStats.totalReturn
+                        ? "down"
+                        : undefined
+                  }
+                />
+              </>
+            )}
           </div>
           <RangeChips active={range} onChange={setRange} disabledKeys={
             // 数据不足时禁用过短区间
@@ -134,8 +192,8 @@ export function EquityChart({
       )}
 
     <ResponsiveContainer width="100%" height={height}>
-      <AreaChart
-        data={filtered}
+      <ComposedChart
+        data={merged}
         margin={{ top: 10, right: 12, left: 12, bottom: 0 }}
       >
         <defs>
@@ -209,7 +267,25 @@ export function EquityChart({
           dot={false}
           activeDot={{ r: 3, stroke: "#10B981", strokeWidth: 1.5, fill: "#08090A" }}
         />
-      </AreaChart>
+        {sortedBaseline && sortedBaseline.length > 0 && (
+          <Line
+            type="monotone"
+            dataKey="baseline_value"
+            stroke="#9CA3AF"
+            strokeWidth={1.25}
+            strokeDasharray="4 3"
+            dot={false}
+            activeDot={{
+              r: 3,
+              stroke: "#9CA3AF",
+              strokeWidth: 1.25,
+              fill: "#08090A",
+            }}
+            name={baselineLabel}
+            connectNulls
+          />
+        )}
+      </ComposedChart>
     </ResponsiveContainer>
     </div>
   );

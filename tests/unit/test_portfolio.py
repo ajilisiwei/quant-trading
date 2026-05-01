@@ -235,3 +235,73 @@ class TestFormatPortfolioReport:
         assert "组合回测" in text
         assert "name-A" in text
         assert "name-B" in text
+
+
+# ---------------------------------------------------------------------- #
+# Phase A · 真组合指标（基于组合 daily 净值序列）
+# ---------------------------------------------------------------------- #
+class TestPortfolioMetrics:
+    def test_portfolio_metrics_fields_exist(self) -> None:
+        df = _df_from_closes(_trending_closes())
+
+        def fake_loader(stock_code, start_date, end_date, name=None, **_):
+            return AStockData(dataname=df, name=stock_code)
+
+        specs = [_spec("A"), _spec("B")]
+        with patch.object(pf, "load_backtrader_data", side_effect=fake_loader), \
+             patch.object(pf, "_peek_first_close", return_value=None):
+            report = pf.run_portfolio_backtest(
+                strategy_cls=SmaCross,
+                stocks=specs,
+                initial_cash=200_000.0,
+                strategy_params={"fast": 5, "slow": 20},
+                skip_below_min_lot=False,
+            )
+        assert len(report.equity) > 0
+        assert hasattr(report, "portfolio_sharpe")
+        assert hasattr(report, "portfolio_sortino")
+        assert hasattr(report, "portfolio_volatility_pct")
+        assert hasattr(report, "portfolio_max_drawdown_pct")
+        # 旧字段别名（向后兼容）
+        assert report.weighted_sharpe == report.portfolio_sharpe
+        assert report.weighted_max_drawdown_pct == report.portfolio_max_drawdown_pct
+
+    def test_skipped_when_allocation_below_min_lot(self) -> None:
+        df = _df_from_closes([1500.0] * 30)
+
+        def fake_loader(stock_code, start_date, end_date, name=None, **_):
+            return AStockData(dataname=df, name=stock_code)
+
+        specs = [_spec("EXPENSIVE_A"), _spec("EXPENSIVE_B")]
+        with patch.object(pf, "load_backtrader_data", side_effect=fake_loader):
+            report = pf.run_portfolio_backtest(
+                strategy_cls=SmaCross,
+                stocks=specs,
+                initial_cash=200_000.0,
+                strategy_params={"fast": 5, "slow": 20},
+                skip_below_min_lot=True,
+            )
+        assert len(report.skipped) == 2
+        assert report.skipped[0].min_required == 150_000.0
+        assert "不足 1 手" in report.skipped[0].reason
+        assert report.final_value == pytest.approx(200_000.0)
+
+    def test_equity_series_returned(self) -> None:
+        df = _df_from_closes(_trending_closes())
+
+        def fake_loader(stock_code, start_date, end_date, name=None, **_):
+            return AStockData(dataname=df, name=stock_code)
+
+        specs = [_spec("A"), _spec("B")]
+        with patch.object(pf, "load_backtrader_data", side_effect=fake_loader), \
+             patch.object(pf, "_peek_first_close", return_value=None):
+            report = pf.run_portfolio_backtest(
+                strategy_cls=SmaCross,
+                stocks=specs,
+                initial_cash=200_000.0,
+                strategy_params={"fast": 5, "slow": 20},
+                skip_below_min_lot=False,
+            )
+        assert len(report.equity) >= 30
+        assert all("date" in p and "value" in p for p in report.equity)
+        assert report.equity[-1]["value"] == pytest.approx(report.final_value, rel=0.01)

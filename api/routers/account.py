@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 from api.auth import require_token
 from api.deps import get_broker
 from api.envelope import Envelope, success
+from api.errors import APIError, Code
 from broker import PaperBroker
 
 router = APIRouter(
@@ -144,16 +145,47 @@ class ManualOrderRequest(BaseModel):
 @router.post(
     "/manual_order",
     response_model=Envelope,
-    summary="手动模拟下单",
+    summary="手动模拟下单（走风控）",
     description=(
-        "在 PaperBroker 上立即按 ``price`` 成交。"
-        "现金不足 / 持仓不足 / 参数非法时返回 422 + 错误码。"
+        "在 PaperBroker 上立即按 ``price`` 成交。\n\n"
+        "**风控**：与扫描信号同样走 ``risk.filter_signals`` —— 黑名单 / 日亏损"
+        "熔断 / 单股仓位上限命中时返回 422 + 风控原因。\n\n"
+        "现金不足 / 持仓不足 / 参数非法同样返回 422。"
     ),
 )
 def manual_order(
     body: ManualOrderRequest,
     broker: PaperBroker = Depends(get_broker),
 ) -> Envelope:
+    # 1) 先走风控（与扫描信号同一套规则）
+    from risk import filter_signals, load_risk_rules
+
+    rules = load_risk_rules()
+    # 把订单包装成 signal 形态以复用 filter_signals
+    fake_signal = {
+        "type": body.side,
+        "code": body.code,
+        "name": body.name,
+        "price": body.price,
+    }
+    # 用当前价作为 prices 上下文；如果 broker 没该 code 的持仓，prices 不影响估值
+    prices = {body.code: body.price}
+    risk_ctx = broker.get_risk_context(prices)
+    passed, blocked = filter_signals([fake_signal], context=risk_ctx, rules=rules)
+    if blocked:
+        b = blocked[0]
+        raise APIError(
+            f"风控拦截：{b.get('risk_reason')}",
+            code=Code.RISK_BLOCKED,
+            details={
+                "risk_rule": b.get("risk_rule"),
+                "risk_reason": b.get("risk_reason"),
+                "side": body.side,
+                "code": body.code,
+            },
+        )
+
+    # 2) 风控通过 → 真正下单
     trade = broker.submit_order(
         code=body.code,
         name=body.name,

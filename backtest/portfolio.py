@@ -7,22 +7,27 @@
     所以这里采用"独立子回测 + 资金分桶"的简化方案：
         - 每只股票分配独立资金桶（默认等权）；
         - 各自跑独立 cerebro，互不干扰；
-        - 末尾把所有桶的最终净值加总，得到组合级绩效。
+        - **末尾把每只股票的逐日 equity 序列按日期对齐合并 → 得到组合 daily 净值
+          序列**，再基于这条序列重新计算组合层级的 sharpe / sortino / max_drawdown
+          / volatility（diversification benefit 在数学上得到体现，不再是 naive
+          加权平均）。
 
     优点：
         - 与现有策略无侵入；
         - 易测、易调试；
-        - 子回测可并行（暂未启用，留给未来）。
+        - 子回测可并行（暂未启用，留给未来）；
+        - 组合指标在数学定义上是"专业"的，与 buy-and-hold 基准对比有意义。
 
     局限：
         - 不支持跨标的的资金调度（如卖出 A 后用回款买入 B）；
-        - 不计算组合级夏普（需要日度净值序列），目前用桶的加权平均近似。
+        - 子回测各自独立 cash buckets，"未交易资金"也按现金计入组合净值。
 """
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass, field
+from typing import Any
 
 import backtrader as bt
 
@@ -31,9 +36,14 @@ from backtest.metrics import (
     PerformanceReport,
     analyze_performance,
     attach_analyzers,
+    build_equity_series,
+    metrics_from_equity,
 )
 
 logger = logging.getLogger(__name__)
+
+# A 股最小交易单位：100 股 / 手
+MIN_LOT = 100
 
 
 @dataclass(frozen=True)
@@ -55,6 +65,7 @@ class StockResult:
     allocated_cash: float
     final_value: float
     report: PerformanceReport
+    equity: tuple[dict[str, Any], ...] = field(default_factory=tuple)
 
     @property
     def pnl(self) -> float:
@@ -68,20 +79,46 @@ class StockResult:
 
 
 @dataclass(frozen=True)
+class SkippedStock:
+    """因资金不足 1 手而被跳过的标的."""
+
+    code: str
+    name: str
+    allocated_cash: float
+    min_required: float
+    reason: str
+
+
+@dataclass(frozen=True)
 class PortfolioReport:
-    """组合级绩效汇总."""
+    """组合级绩效汇总（基于组合 daily 净值序列计算的"真"指标）."""
 
     initial_cash: float
     final_value: float
     total_return_pct: float
-    weighted_max_drawdown_pct: float
-    weighted_sharpe: float
+    # 真组合层级指标（基于组合 daily portfolio_value 序列重算）
+    portfolio_max_drawdown_pct: float
+    portfolio_sharpe: float
+    portfolio_sortino: float
+    portfolio_volatility_pct: float
     total_trades: int
     stocks: tuple[StockResult, ...] = field(default_factory=tuple)
+    skipped: tuple[SkippedStock, ...] = field(default_factory=tuple)
+    # 组合 daily equity 序列 [{date, value}]
+    equity: tuple[dict[str, Any], ...] = field(default_factory=tuple)
 
     @property
     def pnl(self) -> float:
         return self.final_value - self.initial_cash
+
+    # --- 向后兼容别名（旧字段名保留为只读属性） --- #
+    @property
+    def weighted_max_drawdown_pct(self) -> float:
+        return self.portfolio_max_drawdown_pct
+
+    @property
+    def weighted_sharpe(self) -> float:
+        return self.portfolio_sharpe
 
 
 # ---------------------------------------------------------------------- #
@@ -92,9 +129,29 @@ def _normalize_weights(specs: list[StockSpec]) -> list[float]:
     weights = [max(0.0, s.weight) for s in specs]
     total = sum(weights)
     if total <= 0:
-        # 全部权重 0 / 负，退化为等权
         return [1.0 / len(specs)] * len(specs)
     return [w / total for w in weights]
+
+
+def _peek_first_close(spec: StockSpec) -> float | None:
+    """探查标的起始日附近的收盘价，用于"分配资金 < 1 手"预检查.
+
+    出错时返回 None（让上层回退到尝试性下单）。
+    """
+    try:
+        feed = load_backtrader_data(
+            stock_code=spec.code,
+            start_date=spec.start_date,
+            end_date=spec.end_date,
+            name=spec.code,
+        )
+        # AStockData 内部 dataname 是已加载的 DataFrame
+        df = getattr(feed, "p", None) and feed.p.dataname
+        if df is None or len(df) == 0:
+            return None
+        return float(df["close"].iloc[0])
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _run_single_stock(
@@ -103,9 +160,9 @@ def _run_single_stock(
     cash: float,
     commission: float,
     risk_free_rate: float,
-    strategy_params: dict | None,
+    strategy_params: dict[str, Any] | None,
 ) -> StockResult:
-    """独立跑一只股票的回测."""
+    """独立跑一只股票的回测；返回带 equity 序列的 StockResult."""
     cerebro = bt.Cerebro()
     cerebro.broker.setcash(cash)
     cerebro.broker.setcommission(commission=commission)
@@ -128,12 +185,71 @@ def _run_single_stock(
         final_value=final_value,
         risk_free_rate=risk_free_rate,
     )
+    equity = build_equity_series(results[0], initial_value=cash)
     return StockResult(
         spec=spec,
         allocated_cash=cash,
         final_value=final_value,
         report=report,
+        equity=tuple(equity),
     )
+
+
+def _zero_result(spec: StockSpec, cash: float) -> StockResult:
+    """构造"零交易"的 StockResult（用于失败 / 跳过的桶）."""
+    return StockResult(
+        spec=spec,
+        allocated_cash=cash,
+        final_value=cash,
+        report=PerformanceReport(
+            total_return_pct=0.0,
+            annual_return_pct=0.0,
+            max_drawdown_pct=0.0,
+            sharpe_ratio=0.0,
+            win_rate=0.0,
+            total_trades=0,
+            avg_holding_days=0.0,
+            initial_cash=cash,
+            final_value=cash,
+        ),
+        equity=tuple(),
+    )
+
+
+def _merge_equity_curves(
+    results: list[StockResult],
+    initial_cash: float,
+) -> list[dict[str, Any]]:
+    """把多只 StockResult.equity 按日期对齐合并为组合 daily 净值序列.
+
+    缺失某只股票当日数据时按上一次值 forward-fill；首日尚无 fill 时用该桶的
+    ``allocated_cash``（等同于"还没开始交易，全在现金"）。
+    """
+    if not results:
+        return []
+    # union of all dates
+    date_set: set[str] = set()
+    for r in results:
+        for pt in r.equity:
+            date_set.add(pt["date"])
+    if not date_set:
+        # 全空（可能没数据 / 失败回退）—— 用单点 [initial]
+        return [{"date": "init", "value": float(initial_cash)}]
+    sorted_dates = sorted(date_set)
+    # 按桶 forward-fill
+    out: list[dict[str, Any]] = []
+    last_value: dict[str, float] = {r.spec.code: r.allocated_cash for r in results}
+    indexes: dict[str, int] = {r.spec.code: 0 for r in results}
+    for d in sorted_dates:
+        for r in results:
+            i = indexes[r.spec.code]
+            while i < len(r.equity) and r.equity[i]["date"] <= d:
+                last_value[r.spec.code] = float(r.equity[i]["value"])
+                i += 1
+            indexes[r.spec.code] = i
+        total = sum(last_value.values())
+        out.append({"date": d, "value": round(total, 4)})
+    return out
 
 
 # ---------------------------------------------------------------------- #
@@ -145,7 +261,8 @@ def run_portfolio_backtest(
     initial_cash: float = 300_000.0,
     commission: float = 2.5e-4,
     risk_free_rate: float = 0.02,
-    strategy_params: dict | None = None,
+    strategy_params: dict[str, Any] | None = None,
+    skip_below_min_lot: bool = True,
 ) -> PortfolioReport:
     """组合回测：把 ``initial_cash`` 按权重分配给多只股票，独立跑回测后汇总.
 
@@ -155,7 +272,8 @@ def run_portfolio_backtest(
     :param commission: 单边手续费率。
     :param risk_free_rate: 用于夏普比率。
     :param strategy_params: 注入到策略的其他参数（如 ``{"fast": 5, "slow": 20}``）。
-    :returns: :class:`PortfolioReport`。
+    :param skip_below_min_lot: 当某只股票的分配资金 < 1 手价格时，跳过该桶
+        （计入 ``skipped`` 列表）。默认 True；设为 False 可关闭检查（调试 / 测试用）。
     """
     if not stocks:
         raise ValueError("stocks 不能为空")
@@ -173,7 +291,30 @@ def run_portfolio_backtest(
     )
 
     results: list[StockResult] = []
+    skipped: list[SkippedStock] = []
     for spec, cash in zip(stocks, cash_alloc):
+        # A 股 100 股粒度预检查：分配资金 < 1 手价格 → 跳过该桶
+        if skip_below_min_lot:
+            first_close = _peek_first_close(spec)
+            if first_close is not None and first_close > 0:
+                min_required = first_close * MIN_LOT
+                if cash < min_required:
+                    msg = (
+                        f"分配资金 ¥{cash:,.0f} 不足 1 手 "
+                        f"(¥{first_close:.2f} × {MIN_LOT} = ¥{min_required:,.0f})"
+                    )
+                    logger.warning("跳过 %s(%s): %s", spec.name, spec.code, msg)
+                    skipped.append(
+                        SkippedStock(
+                            code=spec.code,
+                            name=spec.name,
+                            allocated_cash=cash,
+                            min_required=min_required,
+                            reason=msg,
+                        )
+                    )
+                    results.append(_zero_result(spec, cash))
+                    continue
         try:
             r = _run_single_stock(
                 strategy_cls=strategy_cls,
@@ -183,30 +324,14 @@ def run_portfolio_backtest(
                 risk_free_rate=risk_free_rate,
                 strategy_params=strategy_params,
             )
-        except Exception as exc:  # noqa: BLE001 — 单只失败不应阻塞整体
+        except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "标的 %s(%s) 回测失败，分配资金计入闲置: %s",
                 spec.name,
                 spec.code,
                 exc,
             )
-            # 失败的桶视为现金不动，零收益
-            r = StockResult(
-                spec=spec,
-                allocated_cash=cash,
-                final_value=cash,
-                report=PerformanceReport(
-                    total_return_pct=0.0,
-                    annual_return_pct=0.0,
-                    max_drawdown_pct=0.0,
-                    sharpe_ratio=0.0,
-                    win_rate=0.0,
-                    total_trades=0,
-                    avg_holding_days=0.0,
-                    initial_cash=cash,
-                    final_value=cash,
-                ),
-            )
+            r = _zero_result(spec, cash)
         results.append(r)
         logger.info(
             "  %s(%s) 分配=%.2f 期末=%.2f 收益=%.2f%%",
@@ -219,25 +344,25 @@ def run_portfolio_backtest(
 
     final_value = sum(r.final_value for r in results)
     total_return = (final_value - initial_cash) / initial_cash * 100.0
-
-    # 加权聚合（用资金权重）
-    weighted_dd = sum(
-        r.report.max_drawdown_pct * (r.allocated_cash / initial_cash)
-        for r in results
-    )
-    weighted_sharpe = sum(
-        r.report.sharpe_ratio * (r.allocated_cash / initial_cash) for r in results
-    )
     total_trades = sum(r.report.total_trades for r in results)
+
+    # 组合 daily 净值序列（按日期对齐合并）
+    equity = _merge_equity_curves(results, initial_cash)
+    # 真组合层级指标（基于这条 equity 序列重算）
+    pm = metrics_from_equity(equity, risk_free_rate=risk_free_rate)
 
     return PortfolioReport(
         initial_cash=initial_cash,
         final_value=final_value,
         total_return_pct=total_return,
-        weighted_max_drawdown_pct=weighted_dd,
-        weighted_sharpe=weighted_sharpe,
+        portfolio_max_drawdown_pct=pm["max_drawdown_pct"],
+        portfolio_sharpe=pm["sharpe_ratio"],
+        portfolio_sortino=pm["sortino_ratio"],
+        portfolio_volatility_pct=pm["volatility_pct"],
         total_trades=total_trades,
         stocks=tuple(results),
+        skipped=tuple(skipped),
+        equity=tuple(equity),
     )
 
 
@@ -248,9 +373,15 @@ def format_portfolio_report(report: PortfolioReport) -> str:
         f"  初始资金        : {report.initial_cash:>14,.2f}",
         f"  期末净值        : {report.final_value:>14,.2f}",
         f"  组合收益率(%)   : {report.total_return_pct:>14.2f}",
-        f"  加权回撤(%)     : {report.weighted_max_drawdown_pct:>14.2f}",
-        f"  加权夏普        : {report.weighted_sharpe:>14.2f}",
+        f"  最大回撤(%)     : {report.portfolio_max_drawdown_pct:>14.2f}",
+        f"  夏普比率        : {report.portfolio_sharpe:>14.2f}",
+        f"  Sortino         : {report.portfolio_sortino:>14.2f}",
+        f"  波动率(%)       : {report.portfolio_volatility_pct:>14.2f}",
         f"  总交易次数      : {report.total_trades:>14d}",
+    ]
+    if report.skipped:
+        lines.append(f"  已跳过(< 1 手) : {len(report.skipped):>14d}")
+    lines += [
         "",
         f"  {'标的':<20}{'分配':>14}{'期末':>14}{'收益(%)':>10}{'交易':>6}",
         "  " + "-" * 64,
@@ -263,13 +394,22 @@ def format_portfolio_report(report: PortfolioReport) -> str:
             f"{r.return_pct:>10.2f}"
             f"{r.report.total_trades:>6d}"
         )
+    if report.skipped:
+        lines.append("")
+        lines.append("  已跳过：")
+        for s in report.skipped:
+            lines.append(
+                f"    {s.name}({s.code}): {s.reason}"
+            )
     lines.append("=" * 56)
     return "\n".join(lines)
 
 
 __all__ = [
+    "MIN_LOT",
     "StockSpec",
     "StockResult",
+    "SkippedStock",
     "PortfolioReport",
     "run_portfolio_backtest",
     "format_portfolio_report",

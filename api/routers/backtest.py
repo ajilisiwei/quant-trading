@@ -118,8 +118,14 @@ def backtest_single(body: SingleBacktestRequest) -> Envelope:
     )
     trades = strat.analyzers.trade_recorder.get_analysis()
 
-    # 还原逐日 equity 曲线（基于 TimeReturn analyzer 的逐日 returns 累乘）
-    equity = _build_equity_series(strat, initial_value)
+    # 还原逐日 equity 曲线（与 portfolio backtest 共用同一 helper）
+    from backtest.metrics import build_equity_series
+    equity = build_equity_series(strat, initial_value)
+
+    # 基准对比：同区间"买入并持有"的资金曲线
+    baseline_equity, baseline_return_pct = _build_buy_and_hold_baseline(
+        body.code, start, end, initial_value, commission=body.commission
+    )
 
     return success(
         {
@@ -130,33 +136,120 @@ def backtest_single(body: SingleBacktestRequest) -> Envelope:
             "trades": trades,
             "trades_count": len(trades),
             "equity": equity,
+            "baseline_equity": baseline_equity,
+            "baseline_return_pct": baseline_return_pct,
         }
     )
 
 
-def _build_equity_series(
-    strategy: bt.Strategy, initial_value: float
-) -> list[dict[str, Any]]:
-    """从 TimeReturn analyzer 还原逐日净值序列。
+def _build_portfolio_baseline(
+    specs: list[StockSpec],
+    initial_cash: float,
+    commission: float,
+) -> tuple[list[dict[str, Any]], float]:
+    """组合层级 buy-and-hold 基准.
 
-    返回 ``[{date, value}, ...]``。失败时返回空列表，前端按缺失处理。
+    每只股票按权重分到一桶资金，每桶各自起始日全仓买入持有；按日合并加和。
     """
-    try:
-        analysis = strategy.analyzers.time_return.get_analysis()
-    except (AttributeError, KeyError):
-        return []
-    out: list[dict[str, Any]] = []
-    value = float(initial_value)
-    for dt_key in sorted(analysis.keys()):
-        ret = float(analysis[dt_key])
-        value = value * (1.0 + ret)
-        out.append(
-            {
-                "date": dt_key.strftime("%Y-%m-%d") if hasattr(dt_key, "strftime") else str(dt_key),
-                "value": round(value, 2),
-            }
+    if not specs:
+        return [], 0.0
+    weights = [max(0.0, s.weight) for s in specs]
+    total_w = sum(weights)
+    if total_w <= 0:
+        weights = [1.0] * len(specs)
+        total_w = float(len(specs))
+    cash_alloc = [initial_cash * (w / total_w) for w in weights]
+    # 每只算 buy-and-hold equity
+    per_stock_equity: list[list[dict[str, Any]]] = []
+    for spec, cash in zip(specs, cash_alloc):
+        eq, _ = _build_buy_and_hold_baseline(
+            spec.code, spec.start_date, spec.end_date, cash, commission=commission
         )
-    return out
+        if not eq:
+            # 数据缺失 → 该桶按现金不动
+            eq = []
+        per_stock_equity.append(eq)
+    # 合并：日期 union + forward fill
+    date_set: set[str] = set()
+    for lst in per_stock_equity:
+        for p in lst:
+            date_set.add(p["date"])
+    if not date_set:
+        return [], 0.0
+    sorted_dates = sorted(date_set)
+    last_value = list(cash_alloc)
+    indexes = [0] * len(per_stock_equity)
+    out: list[dict[str, Any]] = []
+    for d in sorted_dates:
+        for i, lst in enumerate(per_stock_equity):
+            j = indexes[i]
+            while j < len(lst) and lst[j]["date"] <= d:
+                last_value[i] = float(lst[j]["value"])
+                j += 1
+            indexes[i] = j
+        out.append({"date": d, "value": round(sum(last_value), 2)})
+    if not out:
+        return [], 0.0
+    ret = (out[-1]["value"] - initial_cash) / initial_cash * 100.0
+    return out, round(ret, 4)
+
+
+def _build_buy_and_hold_baseline(
+    code: str,
+    start: str,
+    end: str,
+    initial_value: float,
+    commission: float = 0.00025,
+) -> tuple[list[dict[str, Any]], float]:
+    """构造"同区间买入并持有"的对比 equity 曲线.
+
+    口径：起始日开盘按当日 close 用 ``initial_value × (1 - commission)`` 全仓买入
+    （A 股 100 股粒度近似），剩余现金按 0 计息持有。每日 mark-to-market = 现金 +
+    持仓 × 当日 close。终止日终值 → ``baseline_return_pct``。
+
+    数据缺失（本地无 parquet）→ 返回空列表 + 0%。
+    """
+    from pathlib import Path
+    import pandas as pd
+
+    PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+    daily = PROJECT_ROOT / "data" / "daily" / f"{code}.parquet"
+    if not daily.exists():
+        return [], 0.0
+    try:
+        df = pd.read_parquet(daily, columns=["date", "close"]).sort_values("date")
+        # 区间过滤
+        ts_start = pd.to_datetime(start)
+        ts_end = pd.to_datetime(end)
+        df = df[(df["date"] >= ts_start) & (df["date"] <= ts_end)].reset_index(drop=True)
+        if df.empty:
+            return [], 0.0
+        first_close = float(df["close"].iloc[0])
+        if first_close <= 0:
+            return [], 0.0
+        # 100 股粒度全仓买入
+        usable_cash = initial_value * (1 - commission)
+        qty = int(usable_cash // (first_close * 100)) * 100
+        if qty <= 0:
+            return [], 0.0
+        cost = qty * first_close * (1 + commission)
+        cash_left = initial_value - cost
+        out: list[dict[str, Any]] = []
+        for _, r in df.iterrows():
+            mark_value = cash_left + qty * float(r["close"])
+            out.append(
+                {
+                    "date": pd.Timestamp(r["date"]).strftime("%Y-%m-%d"),
+                    "value": round(mark_value, 2),
+                }
+            )
+        if not out:
+            return [], 0.0
+        ret_pct = (out[-1]["value"] - initial_value) / initial_value * 100.0
+        return out, round(ret_pct, 4)
+    except Exception:  # noqa: BLE001
+        logger.exception("baseline 计算失败 %s", code)
+        return [], 0.0
 
 
 # ---------------------------------------------------------------------- #
@@ -207,14 +300,27 @@ def backtest_portfolio(body: PortfolioRequest) -> Envelope:
         commission=body.commission,
         strategy_params=safe_params,
     )
+    # 组合 buy-and-hold 基准：每只股票分配资金各自 buy-and-hold，再合并
+    baseline_equity, baseline_return = _build_portfolio_baseline(
+        specs, body.initial_cash, body.commission
+    )
+
     return success(
         {
             "initial_cash": report.initial_cash,
             "final_value": report.final_value,
             "total_return_pct": report.total_return_pct,
-            "weighted_max_drawdown_pct": report.weighted_max_drawdown_pct,
-            "weighted_sharpe": report.weighted_sharpe,
+            # 新版"真"组合指标（基于组合 daily 净值序列）
+            "portfolio_max_drawdown_pct": report.portfolio_max_drawdown_pct,
+            "portfolio_sharpe": report.portfolio_sharpe,
+            "portfolio_sortino": report.portfolio_sortino,
+            "portfolio_volatility_pct": report.portfolio_volatility_pct,
+            # 旧字段保留为别名（前端迁移期间双读）
+            "weighted_max_drawdown_pct": report.portfolio_max_drawdown_pct,
+            "weighted_sharpe": report.portfolio_sharpe,
             "total_trades": report.total_trades,
+            "baseline_equity": baseline_equity,
+            "baseline_return_pct": baseline_return,
             "stocks": [
                 {
                     "code": r.spec.code,
@@ -227,6 +333,17 @@ def backtest_portfolio(body: PortfolioRequest) -> Envelope:
                 }
                 for r in report.stocks
             ],
+            "skipped": [
+                {
+                    "code": s.code,
+                    "name": s.name,
+                    "allocated_cash": s.allocated_cash,
+                    "min_required": s.min_required,
+                    "reason": s.reason,
+                }
+                for s in report.skipped
+            ],
+            "equity": list(report.equity),
             "rendered": format_portfolio_report(report),
         }
     )

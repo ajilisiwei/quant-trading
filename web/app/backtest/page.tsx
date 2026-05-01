@@ -311,7 +311,14 @@ function BacktestResultView({ data }: { data: SingleBacktestResult }) {
       </Frame>
 
       {data.equity && data.equity.length > 0 && (
-        <Frame title="equity_curve" meta={`${data.equity.length} bars`}>
+        <Frame
+          title="equity_curve"
+          meta={
+            data.baseline_return_pct !== undefined
+              ? `${data.equity.length} bars · 基准 ${data.baseline_return_pct >= 0 ? "+" : ""}${data.baseline_return_pct.toFixed(2)}%`
+              : `${data.equity.length} bars`
+          }
+        >
           <div className="px-3 pb-4">
             <EquityChart
               data={data.equity.map((p) => ({
@@ -319,6 +326,13 @@ function BacktestResultView({ data }: { data: SingleBacktestResult }) {
                 portfolio_value: p.value,
               }))}
               baseline={r.initial_cash}
+              baselineEquity={
+                data.baseline_equity?.map((p) => ({
+                  date: p.date,
+                  portfolio_value: p.value,
+                }))
+              }
+              baselineLabel={`持有 ${data.code}`}
               height={260}
             />
           </div>
@@ -742,14 +756,37 @@ function StockRowEditor({
 
 function PortfolioResultView({ data }: { data: PortfolioBacktestResult }) {
   const totalWeight = data.stocks.reduce((s, x) => s + (x.weight || 0), 0) || 1;
+  // 兼容老 API（极少触发）：portfolio_* 缺失时回退 weighted_*
+  const dd =
+    data.portfolio_max_drawdown_pct ?? data.weighted_max_drawdown_pct ?? 0;
+  const sharpe = data.portfolio_sharpe ?? data.weighted_sharpe ?? 0;
+  const sortino = data.portfolio_sortino ?? 0;
+  const vol = data.portfolio_volatility_pct ?? 0;
   return (
     <>
+      {data.skipped && data.skipped.length > 0 && (
+        <div className="border border-warn/40 bg-warn/[0.06] px-3 py-2.5 mono text-[11.5px]">
+          <div className="text-warn font-medium mb-1">
+            ⚠ {data.skipped.length} 只标的因资金不足 1 手被跳过
+          </div>
+          <ul className="space-y-0.5 text-ink-secondary">
+            {data.skipped.map((s) => (
+              <li key={s.code}>
+                <span className="text-ink-tertiary">{s.code}</span>{" "}
+                <span className="text-ink-secondary">{s.name || "—"}</span>
+                <span className="text-ink-muted"> · </span>
+                {s.reason}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <Frame
         title="portfolio_performance"
-        meta={`${data.stocks.length} 只 · 同策略`}
+        meta={`${data.stocks.length} 只 · 真组合指标`}
       >
         <div className="px-0 pb-0">
-          <KPIStrip cols={4}>
+          <KPIStrip cols={5}>
             <KPI
               label="组合总收益"
               value={
@@ -761,29 +798,61 @@ function PortfolioResultView({ data }: { data: PortfolioBacktestResult }) {
               hint={`期末 ${formatAmount(data.final_value, "RMB")}`}
             />
             <KPI
-              label="加权回撤"
+              label="最大回撤"
               value={
                 <span className="text-down">
-                  {formatPercent(data.weighted_max_drawdown_pct, {
-                    sign: false,
-                  })}
+                  {formatPercent(dd, { sign: false })}
                 </span>
               }
-              hint="按权重平均"
+              hint="组合 daily 序列"
             />
             <KPI
-              label="加权夏普"
-              value={data.weighted_sharpe.toFixed(2)}
-              hint="按权重平均"
+              label="夏普 (年化)"
+              value={sharpe.toFixed(2)}
+              hint={`Sortino ${sortino.toFixed(2)}`}
+            />
+            <KPI
+              label="波动 (年化)"
+              value={formatPercent(vol, { sign: false })}
+              hint="组合 daily std × √252"
             />
             <KPI
               label="总交易"
               value={String(data.total_trades)}
-              hint={`初始资金 ${formatAmount(data.initial_cash, "RMB")}`}
+              hint={`初始 ${formatAmount(data.initial_cash, "RMB")}`}
             />
           </KPIStrip>
         </div>
       </Frame>
+
+      {data.equity && data.equity.length > 1 && (
+        <Frame
+          title="portfolio_equity"
+          meta={
+            data.baseline_return_pct !== undefined
+              ? `${data.equity.length} bars · 基准 ${data.baseline_return_pct >= 0 ? "+" : ""}${data.baseline_return_pct.toFixed(2)}%`
+              : `${data.equity.length} bars`
+          }
+        >
+          <div className="px-3 pb-4">
+            <EquityChart
+              data={data.equity.map((p) => ({
+                date: p.date,
+                portfolio_value: p.value,
+              }))}
+              baseline={data.initial_cash}
+              baselineEquity={
+                data.baseline_equity?.map((p) => ({
+                  date: p.date,
+                  portfolio_value: p.value,
+                }))
+              }
+              baselineLabel="组合 Buy & Hold"
+              height={260}
+            />
+          </div>
+        </Frame>
+      )}
 
       <Frame title="per_stock" meta={`${data.stocks.length} 只`}>
         <div className="px-3 pb-3">

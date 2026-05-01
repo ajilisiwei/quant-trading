@@ -266,6 +266,9 @@ export interface SingleBacktestResult {
   trades_count: number;
   /** 逐日资金曲线，可能为空（缺数据时） */
   equity?: BacktestEquityPoint[];
+  /** 同区间"买入并持有"的基准曲线 */
+  baseline_equity?: BacktestEquityPoint[];
+  baseline_return_pct?: number;
 }
 
 export interface PortfolioStockResult {
@@ -278,14 +281,35 @@ export interface PortfolioStockResult {
   report: PerfReport;
 }
 
+export interface PortfolioSkippedStock {
+  code: string;
+  name: string;
+  allocated_cash: number;
+  min_required: number;
+  reason: string;
+}
+
 export interface PortfolioBacktestResult {
   initial_cash: number;
   final_value: number;
   total_return_pct: number;
+  /** 真组合层级指标（基于组合 daily 净值序列重算） */
+  portfolio_max_drawdown_pct: number;
+  portfolio_sharpe: number;
+  portfolio_sortino: number;
+  portfolio_volatility_pct: number;
+  /** 旧字段别名（前端迁移期间双读，新代码用 portfolio_* 字段） */
   weighted_max_drawdown_pct: number;
   weighted_sharpe: number;
   total_trades: number;
   stocks: PortfolioStockResult[];
+  /** 资金不足 1 手而被跳过的标的 */
+  skipped: PortfolioSkippedStock[];
+  /** 组合 daily equity 序列 */
+  equity: BacktestEquityPoint[];
+  /** 同区间组合 buy-and-hold 基准（按各股权重等额起始日全仓持有） */
+  baseline_equity?: BacktestEquityPoint[];
+  baseline_return_pct?: number;
   rendered: string;
 }
 

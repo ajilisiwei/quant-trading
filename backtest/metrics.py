@@ -166,3 +166,107 @@ def format_report(name: str, report: PerformanceReport) -> str:
         "=" * (22 + len(name)),
     ]
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------- #
+# 共享：从 backtrader 策略实例还原逐日资金曲线
+# ---------------------------------------------------------------------- #
+def build_equity_series(
+    strategy: "bt.Strategy", initial_value: float
+) -> list[dict[str, Any]]:
+    """从 ``TimeReturn`` analyzer 还原 ``[{date, value}]`` 序列.
+
+    ``attach_analyzers`` 已经挂上 ``time_return``；这里复用它，避免单股 / 组合
+    路径重复实现 equity 重建。
+    """
+    try:
+        analysis = strategy.analyzers.time_return.get_analysis()
+    except (AttributeError, KeyError):
+        return []
+    out: list[dict[str, Any]] = []
+    value = float(initial_value)
+    for dt_key in sorted(analysis.keys()):
+        ret = float(analysis[dt_key])
+        value = value * (1.0 + ret)
+        date_str = (
+            dt_key.strftime("%Y-%m-%d") if hasattr(dt_key, "strftime") else str(dt_key)
+        )
+        out.append({"date": date_str, "value": round(value, 4)})
+    return out
+
+
+# ---------------------------------------------------------------------- #
+# 真组合层级指标（基于组合 daily portfolio_value 序列重新计算）
+# ---------------------------------------------------------------------- #
+def metrics_from_equity(
+    equity: list[dict[str, Any]] | list[tuple[str, float]],
+    risk_free_rate: float = 0.02,
+) -> dict[str, float]:
+    """基于已对齐的 daily 净值序列计算 sharpe / sortino / volatility / max_drawdown.
+
+    与 ``PerformanceReport`` 字段命名一致（百分号含义保持一致：max_drawdown_pct
+    报"绝对值"，sharpe / sortino 是无单位比率，volatility_pct 报"年化百分比"）。
+
+    数据点 < 2 时所有指标返回 0.0（调用方应自行视情况显示"样本不足"）。
+    """
+    # 兼容 [{date,value}] 与 [(date,value)] 两种输入
+    values: list[float] = []
+    for it in equity:
+        if isinstance(it, dict):
+            v = it.get("value", 0.0)
+        else:
+            v = it[1]
+        try:
+            values.append(float(v))
+        except (TypeError, ValueError):
+            pass
+    if len(values) < 2:
+        return {
+            "max_drawdown_pct": 0.0,
+            "sharpe_ratio": 0.0,
+            "sortino_ratio": 0.0,
+            "volatility_pct": 0.0,
+        }
+    # daily returns
+    rets: list[float] = []
+    for i in range(1, len(values)):
+        prev = values[i - 1]
+        if prev > 0:
+            rets.append((values[i] - prev) / prev)
+    if not rets:
+        return {
+            "max_drawdown_pct": 0.0,
+            "sharpe_ratio": 0.0,
+            "sortino_ratio": 0.0,
+            "volatility_pct": 0.0,
+        }
+    mean = sum(rets) / len(rets)
+    var = sum((r - mean) ** 2 for r in rets) / len(rets)
+    stdev = var**0.5
+    daily_rf = risk_free_rate / 252.0
+    sqrt252 = 252.0**0.5
+    sharpe = ((mean - daily_rf) / stdev) * sqrt252 if stdev > 0 else 0.0
+    # sortino：仅下行波动
+    downside = [r - daily_rf for r in rets if r < daily_rf]
+    if downside:
+        d_var = sum(d**2 for d in downside) / len(rets)
+        d_std = d_var**0.5
+        sortino = ((mean - daily_rf) / d_std) * sqrt252 if d_std > 0 else 0.0
+    else:
+        sortino = 0.0
+    vol_pct = stdev * sqrt252 * 100.0
+    # max drawdown
+    peak = values[0]
+    max_dd = 0.0
+    for v in values:
+        if v > peak:
+            peak = v
+        dd_pct = (v - peak) / peak * 100.0 if peak > 0 else 0.0
+        if dd_pct < max_dd:
+            max_dd = dd_pct
+    return {
+        "max_drawdown_pct": abs(max_dd),
+        "sharpe_ratio": _safe_float(sharpe),
+        "sortino_ratio": _safe_float(sortino),
+        "volatility_pct": vol_pct,
+    }
