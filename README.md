@@ -10,16 +10,19 @@
 ```
 quant-trading/
 ├── data/             # 行情获取与本地存储 (AKShare → Parquet)
+├── markets/          # 市场抽象 (Symbol / Calendar / 货币格式化)
 ├── strategies/       # Backtrader 策略 (双均线 / 布林带均值回归)
 ├── backtest/         # 回测引擎 + 绩效 + 网格搜索 + 组合回测
 ├── risk/             # 风控 (黑名单 / 单股仓位 / 日亏损熔断)
 ├── signals/          # 飞书 Bot 推送
 ├── broker/           # 模拟券商 (PaperBroker, SQLite 持久化)
+├── api/              # FastAPI 后端 (REST + Bearer Token)
 ├── config/           # 配置文件与 Settings
 ├── utils/            # 通用工具
 ├── notebooks/        # Jupyter 分析笔记
 ├── scripts/          # 定时任务入口 (cron)
 ├── examples/         # 可执行示例
+├── docs/web/         # Web UI 设计文档与原型
 └── tests/            # 单元测试 (覆盖率 ≥ 95%)
 ```
 
@@ -82,6 +85,24 @@ python -m scripts.daily_signal_scan
 # 账户每日简报（独立于信号扫描，仅查看模拟账户状态）
 python -m scripts.account_report
 ```
+
+### 5. 启动 Web API（可选）
+
+```bash
+# 开发模式（自动重载）
+.venv/bin/uvicorn api.main:app --reload --port 8000
+
+# OpenAPI 文档
+open http://localhost:8000/docs
+
+# 健康检查（无需 token）
+curl http://localhost:8000/api/health
+
+# 受保护端点（需要 token；启动时自动生成并打印到日志）
+curl -H "Authorization: Bearer $QT_API_TOKEN" http://localhost:8000/api/account
+```
+
+固定 token：在 `.env` 中设置 `QT_API_TOKEN=<your-secret>`，否则每次启动会自动生成。
 
 ## 模拟账户
 
