@@ -10,13 +10,19 @@ from dataclasses import dataclass, field
 
 @dataclass(frozen=True)
 class Position:
-    """单只标的的当前持仓快照."""
+    """单只标的的当前持仓快照.
+
+    :param qty: 数量。A 股为整数（如 100 股），加密货币为浮点（如 0.0001 BTC）。
+        类型 ``float`` 兼容两者；显示时由 ``markets.format_quantity`` 按市场决定精度。
+    """
 
     code: str
     name: str
-    qty: int                 # 持仓股数
+    qty: float               # A 股 100 股 / 加密 0.0001 BTC 都用 float
     cost: float              # 平均成本价
     market_value: float      # 当前市值（最近收盘价 × qty）
+    market: str = "ASHARE"   # 默认 A 股
+    currency: str = "RMB"    # 计价币
 
 
 @dataclass(frozen=True)

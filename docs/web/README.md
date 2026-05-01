@@ -12,9 +12,10 @@
 | 2 | [modules.md](./modules.md) | 后端能力盘点 → 前端模块映射 |
 | 3 | [information-architecture.md](./information-architecture.md) | 全站路由、导航、页面层级 |
 | 4 | [design-system.md](./design-system.md) | 视觉调性、色板、组件、字体 |
-| 5 | [api-spec.md](./api-spec.md) | REST 端点契约 + 数据形态 |
-| 6 | [pages/](./pages/) | 7 个核心页面的逐页规格 |
-| 7 | [roadmap.md](./roadmap.md) | 开发阶段与里程碑 |
+| 5 | [ui-conventions.md](./ui-conventions.md) | **通用 UI 规范**（loading / 弹窗 / 响应式 / 分页 / 错误处理...）|
+| 6 | [api-spec.md](./api-spec.md) | REST 端点契约 + 数据形态 |
+| 7 | [pages/](./pages/) | 7 个核心页面的逐页规格 |
+| 8 | [roadmap.md](./roadmap.md) | 开发阶段与里程碑 |
 
 ## 一句话定位
 
