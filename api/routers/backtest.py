@@ -1,21 +1,24 @@
-"""``/api/backtest`` —— 单股 / 组合回测（同步）.
+"""``/api/backtest`` —— 单股 / 组合 / 网格.
 
-Sprint 1 简化：单股 / 组合都同步运行（< 5s 内可返回）。
-Sprint 2 计划：网格搜索异步任务 + SSE 进度。
+- 单股 / 组合：同步运行（< 5s）。
+- 网格搜索：异步任务（``api.tasks``）+ SSE 进度推送。
 """
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any
 
 import backtrader as bt
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from api.auth import require_token
 from api.envelope import Envelope, success
 from api.errors import APIError, Code
+from api.tasks import REGISTRY
 from backtest import (
     StockSpec,
     analyze_performance,
@@ -24,6 +27,7 @@ from backtest import (
     load_backtrader_data,
     run_portfolio_backtest,
 )
+from backtest.optimizer import grid_search
 from strategies.mean_reversion import MeanReversion
 from strategies.sma_cross import SmaCross
 
@@ -226,3 +230,125 @@ def backtest_portfolio(body: PortfolioRequest) -> Envelope:
             "rendered": format_portfolio_report(report),
         }
     )
+
+
+# ---------------------------------------------------------------------- #
+# Optimize（网格搜索 · 异步）
+# ---------------------------------------------------------------------- #
+class OptimizeRequest(BaseModel):
+    code: str = Field(..., min_length=1)
+    start_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    strategy_id: str = Field(..., min_length=1)
+    param_grid: dict[str, list[Any]] = Field(
+        ..., description="例如 {\"fast\":[3,5,8],\"slow\":[15,20,30]}"
+    )
+    metric: str = Field("sharpe_ratio")
+    initial_cash: float = Field(100_000.0, gt=0)
+    commission: float = Field(0.00025, ge=0, le=1)
+
+
+@router.post(
+    "/optimize",
+    response_model=Envelope,
+    summary="异步触发网格搜索；返回 task_id，监听 SSE 拿进度",
+)
+def optimize_async(body: OptimizeRequest) -> Envelope:
+    cls = _STRATEGY_REGISTRY.get(body.strategy_id)
+    if cls is None:
+        raise APIError(
+            f"未知策略 {body.strategy_id}", code=Code.BAD_REQUEST
+        )
+    if not body.param_grid:
+        raise APIError("参数网格为空", code=Code.BAD_REQUEST)
+    # 估算组合数（前端可读，限保护防爆）
+    total = 1
+    for vs in body.param_grid.values():
+        total *= max(1, len(vs))
+    if total > 500:
+        raise APIError(
+            f"组合数 {total} 超过 500 上限，请缩小网格", code=Code.BAD_REQUEST
+        )
+
+    start = body.start_date.replace("-", "")
+    end = body.end_date.replace("-", "")
+
+    def target(update):
+        update("progress", {"current": 0, "total": total, "phase": "init"})
+
+        def progress_cb(
+            current: int,
+            grand_total: int,
+            params: dict[str, Any],
+            trial: Any,
+        ) -> None:
+            payload = {
+                "current": current,
+                "total": grand_total,
+                "phase": "running",
+                "params": params,
+            }
+            if trial is not None:
+                payload["trial"] = {
+                    "params": trial.params,
+                    "report": trial.report.as_dict(),
+                }
+            update("progress", payload)
+
+        result = grid_search(
+            strategy_cls=cls,
+            stock_code=body.code,
+            start_date=start,
+            end_date=end,
+            param_grid=body.param_grid,
+            metric=body.metric,
+            initial_cash=body.initial_cash,
+            commission=body.commission,
+            progress_cb=progress_cb,
+        )
+        # 序列化输出
+        return {
+            "metric": result.metric,
+            "stock_code": result.stock_code,
+            "start_date": result.start_date,
+            "end_date": result.end_date,
+            "best": {
+                "params": result.best.params,
+                "report": result.best.report.as_dict(),
+            },
+            "trials": [
+                {"params": t.params, "report": t.report.as_dict()}
+                for t in result.trials
+            ],
+        }
+
+    task_id = REGISTRY.submit(kind="backtest.optimize", target=target)
+    return success({"task_id": task_id, "kind": "backtest.optimize", "total": total})
+
+
+@router.get(
+    "/optimize/{task_id}/events",
+    summary="SSE：订阅网格搜索进度",
+)
+def optimize_events(task_id: str):
+    def stream():
+        for ev in REGISTRY.subscribe(task_id):
+            yield f"data: {json.dumps(ev, ensure_ascii=False, default=str)}\n\n"
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get(
+    "/optimize/{task_id}",
+    response_model=Envelope,
+    summary="网格搜索任务状态快照",
+)
+def optimize_status(task_id: str) -> Envelope:
+    task = REGISTRY.get(task_id)
+    if task is None:
+        return success({"status": "not_found"})
+    return success(task.as_dict())

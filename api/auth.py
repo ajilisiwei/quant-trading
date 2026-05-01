@@ -13,7 +13,7 @@ import logging
 import os
 import secrets
 
-from fastapi import Header, HTTPException, status
+from fastapi import Header, HTTPException, Query, status
 
 from api.envelope import failure
 from api.errors import Code
@@ -68,37 +68,50 @@ def is_public_path(path: str) -> bool:
 # ---------------------------------------------------------------------- #
 # Dependency
 # ---------------------------------------------------------------------- #
-def require_token(authorization: str | None = Header(default=None)) -> str:
-    """FastAPI 依赖：检查 Bearer token；通过则返回 token，否则抛 401."""
+def require_token(
+    authorization: str | None = Header(default=None),
+    token_query: str | None = Query(default=None, alias="token"),
+) -> str:
+    """FastAPI 依赖：检查 Bearer token；通过则返回 token，否则抛 401.
+
+    优先级：``Authorization: Bearer xxx`` > ``?token=xxx`` 查询参数。
+    SSE / EventSource 接口使用 query 形式（浏览器原生 EventSource 不支持自定义 header）。
+    """
     expected = get_or_create_token()
 
-    if not authorization:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=failure(Code.UNAUTHORIZED, "缺少 Authorization 头").model_dump(
-                mode="json"
-            ),
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    # 1) 解析 Bearer header
+    bearer_token: str | None = None
+    if authorization:
+        parts = authorization.split(maxsplit=1)
+        if len(parts) != 2 or parts[0].lower() != "bearer":
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=failure(
+                    Code.UNAUTHORIZED,
+                    "Authorization 格式必须为 Bearer <token>",
+                ).model_dump(mode="json"),
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+        bearer_token = parts[1]
 
-    parts = authorization.split(maxsplit=1)
-    if len(parts) != 2 or parts[0].lower() != "bearer":
+    presented = bearer_token or token_query
+    if not presented:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=failure(
-                Code.UNAUTHORIZED, "Authorization 格式必须为 Bearer <token>"
+                Code.UNAUTHORIZED, "缺少 Authorization 头或 ?token= 查询参数"
             ).model_dump(mode="json"),
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    if not secrets.compare_digest(parts[1], expected):
+    if not secrets.compare_digest(presented, expected):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=failure(Code.UNAUTHORIZED, "Token 无效").model_dump(mode="json"),
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    return parts[1]
+    return presented
 
 
 __all__ = [

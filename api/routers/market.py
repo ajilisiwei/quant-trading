@@ -216,23 +216,21 @@ def list_cached_stocks() -> Envelope:
 # ---------------------------------------------------------------------- #
 # Helpers
 # ---------------------------------------------------------------------- #
-def _read_yaml() -> dict[str, Any]:
-    import yaml
+def _read_yaml() -> Any:
+    """Round-trip 读，结果可直接 mutate 后传给 ``_write_yaml``。
 
-    if not CONFIG_YAML.exists():
-        return {}
-    raw = yaml.safe_load(CONFIG_YAML.read_text(encoding="utf-8")) or {}
-    return raw if isinstance(raw, dict) else {}
+    返回 ruamel.yaml.CommentedMap（行为兼容 dict）；不存在时返回空映射。
+    """
+    from config.yaml_io import load_round_trip
+
+    return load_round_trip(CONFIG_YAML)
 
 
-def _write_yaml(data: dict[str, Any]) -> None:
-    import yaml
+def _write_yaml(data: Any) -> None:
+    """Round-trip 写回，保留注释与原结构。"""
+    from config.yaml_io import dump_round_trip
 
-    CONFIG_YAML.parent.mkdir(parents=True, exist_ok=True)
-    CONFIG_YAML.write_text(
-        yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
-        encoding="utf-8",
-    )
+    dump_round_trip(CONFIG_YAML, data)
 
 
 def _read_watchlist() -> list[dict[str, Any]]:

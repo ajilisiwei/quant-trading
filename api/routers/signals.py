@@ -1,21 +1,28 @@
 """``/api/signals`` —— 信号扫描 + 历史查询.
 
-Sprint 1 简化版：同步扫描（快），结果存内存 cache，进程重启丢失。
-Sprint 2 计划：异步任务 + SSE 进度 + SQLite 持久化。
+Sprint 2 升级：
+- 扫描结果除内存缓存外，**同步落库** 到 ``data/signals.db``
+  （``signals.store.SignalStore``），``/history`` 直接查表。
+- 新增异步扫描 ``POST /api/signals/scan/async`` + SSE
+  ``GET /api/signals/scan/{task_id}/events``。
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import StreamingResponse
 
 from api.auth import require_token
 from api.envelope import Envelope, success
 from api.state import SCAN_CACHE
+from api.tasks import REGISTRY
 from risk import filter_signals, load_risk_rules
+from signals.store import get_default_store
 
 logger = logging.getLogger(__name__)
 
@@ -71,8 +78,12 @@ def scan() -> Envelope:
     duration_ms = int((time.perf_counter() - started) * 1000)
     SCAN_CACHE.store(passed, blocked, 120, duration_ms)
 
+    # 落库历史（失败仅记日志，不影响响应）
+    run_id = get_default_store().record_run(passed=passed, blocked=blocked)
+
     return success(
         {
+            "run_id": run_id,
             "passed": len(passed),
             "blocked": len(blocked),
             "total": len(signals),
@@ -81,6 +92,108 @@ def scan() -> Envelope:
             "blocked_items": [_serialize(b) for b in blocked],
         }
     )
+
+
+# ---------------------------------------------------------------------- #
+# POST /api/signals/scan/async —— 异步扫描（立即返回 task_id）
+# ---------------------------------------------------------------------- #
+@router.post(
+    "/scan/async",
+    response_model=Envelope,
+    summary="异步触发扫描；立刻返回 task_id，监听 SSE 拿进度",
+)
+def scan_async() -> Envelope:
+    from scripts.daily_signal_scan import _load_watchlist, _scan_all
+
+    def target(update):
+        started = time.perf_counter()
+        watchlist = _load_watchlist()
+        total = len(watchlist)
+        update("progress", {"current": 0, "total": total, "phase": "init"})
+        if not watchlist:
+            SCAN_CACHE.store([], [], 0, 0)
+            return {
+                "passed": 0,
+                "blocked": 0,
+                "total": 0,
+                "duration_ms": 0,
+                "items": [],
+                "blocked_items": [],
+                "note": "watchlist 为空",
+            }
+
+        def progress_cb(current: int, total: int, item: dict[str, str]) -> None:
+            update(
+                "progress",
+                {
+                    "current": current,
+                    "total": total,
+                    "phase": "scanning",
+                    "current_code": item.get("code"),
+                    "current_name": item.get("name"),
+                },
+            )
+
+        signals, _prices = _scan_all(watchlist, progress_cb=progress_cb)
+        update(
+            "progress", {"current": total, "total": total, "phase": "filtering"}
+        )
+
+        rules = load_risk_rules()
+        passed, blocked = filter_signals(signals, rules=rules)
+        duration_ms = int((time.perf_counter() - started) * 1000)
+        SCAN_CACHE.store(passed, blocked, 120, duration_ms)
+        run_id = get_default_store().record_run(passed=passed, blocked=blocked)
+
+        return {
+            "run_id": run_id,
+            "passed": len(passed),
+            "blocked": len(blocked),
+            "total": len(signals),
+            "duration_ms": duration_ms,
+            "items": [_serialize(s) for s in passed],
+            "blocked_items": [_serialize(b) for b in blocked],
+        }
+
+    task_id = REGISTRY.submit(kind="signals.scan", target=target)
+    return success({"task_id": task_id, "kind": "signals.scan"})
+
+
+@router.get(
+    "/scan/{task_id}/events",
+    summary="SSE：订阅扫描任务进度",
+)
+def scan_events(task_id: str):
+    """SSE 进度流。前端::
+
+        const es = new EventSource('/api/signals/scan/<id>/events');
+        es.onmessage = (e) => console.log(JSON.parse(e.data));
+    """
+
+    def stream():
+        for ev in REGISTRY.subscribe(task_id):
+            yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get(
+    "/scan/{task_id}",
+    response_model=Envelope,
+    summary="任务状态快照（SSE 之外的兜底查询）",
+)
+def scan_task_status(task_id: str) -> Envelope:
+    task = REGISTRY.get(task_id)
+    if task is None:
+        return success({"status": "not_found"})
+    return success(task.as_dict())
 
 
 # ---------------------------------------------------------------------- #
@@ -106,17 +219,51 @@ def today() -> Envelope:
 
 
 # ---------------------------------------------------------------------- #
-# GET /api/signals/history —— 历史信号（暂未持久化）
+# GET /api/signals/history —— SQLite 落库历史
 # ---------------------------------------------------------------------- #
-@router.get("/history", response_model=Envelope, summary="历史信号（占位）")
-def history() -> Envelope:
-    return success(
-        {
-            "items": [],
-            "total": 0,
-            "note": "信号历史尚未持久化；Sprint 2 升级后落 SQLite",
-        }
+@router.get(
+    "/history",
+    response_model=Envelope,
+    summary="历史信号（含放行 + 拦截）",
+)
+def history(
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    type_filter: str | None = Query(
+        None, alias="type", description="BUY / SELL / HOLD（可选）"
+    ),
+    code: str | None = Query(None, description="代码精确匹配"),
+    blocked: bool | None = Query(None, description="只看拦截 / 只看放行"),
+    since: str | None = Query(
+        None, description="起始日期（ISO8601 含时分；按 run_at 过滤）"
+    ),
+) -> Envelope:
+    store = get_default_store()
+    items = store.list_signals(
+        limit=limit,
+        offset=offset,
+        type_filter=type_filter,
+        code=code,
+        blocked=blocked,
+        since=since,
     )
+    total = store.count(
+        type_filter=type_filter, code=code, blocked=blocked, since=since
+    )
+    return success({"items": items, "total": total, "limit": limit, "offset": offset})
+
+
+# ---------------------------------------------------------------------- #
+# GET /api/signals/runs —— 近 N 次扫描元信息
+# ---------------------------------------------------------------------- #
+@router.get(
+    "/runs",
+    response_model=Envelope,
+    summary="近 N 次扫描元信息（聚合）",
+)
+def runs(limit: int = Query(30, ge=1, le=200)) -> Envelope:
+    items = get_default_store().list_runs(limit=limit)
+    return success({"items": items, "total": len(items)})
 
 
 # ---------------------------------------------------------------------- #

@@ -29,7 +29,7 @@ from __future__ import annotations
 import itertools
 import logging
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Callable
 
 import backtrader as bt
 
@@ -143,6 +143,7 @@ def grid_search(
     initial_cash: float = 100_000.0,
     commission: float = 2.5e-4,
     risk_free_rate: float = 0.02,
+    progress_cb: "Callable[[int, int, dict[str, Any], TrialResult | None], None] | None" = None,
 ) -> OptimizationResult:
     """穷举 ``param_grid`` 中的所有参数组合，按 ``metric`` 排序.
 
@@ -197,6 +198,11 @@ def grid_search(
             )
         except Exception as exc:  # noqa: BLE001 — 单个组合失败不阻塞整体
             logger.warning("参数 %s 回测失败，跳过: %s", params, exc)
+            if progress_cb is not None:
+                try:
+                    progress_cb(i, len(combos), dict(params), None)
+                except Exception:  # noqa: BLE001
+                    logger.exception("progress_cb 抛错（已吞）")
             continue
 
         trial = TrialResult(params=dict(params), report=report)
@@ -212,6 +218,11 @@ def grid_search(
             report.max_drawdown_pct,
             report.total_trades,
         )
+        if progress_cb is not None:
+            try:
+                progress_cb(i, len(combos), dict(params), trial)
+            except Exception:  # noqa: BLE001
+                logger.exception("progress_cb 抛错（已吞）")
 
     if not trials:
         raise RuntimeError("所有参数组合均失败，请检查策略与数据")

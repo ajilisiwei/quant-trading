@@ -25,7 +25,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import backtrader as bt
 import yaml
@@ -227,9 +227,12 @@ def _scan_all(
     watchlist: list[dict[str, str]],
     strategies: tuple[StrategySpec, ...] = REGISTERED_STRATEGIES,
     lookback_days: int = LOOKBACK_DAYS,
+    progress_cb: Callable[[int, int, dict[str, str]], None] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, float]]:
     """扫描所有股票 × 所有策略.
 
+    :param progress_cb: 可选回调 ``(current, total, item) -> None``，
+        在每个 watchlist item 全部策略扫完后调用一次，用于异步任务进度上报。
     :returns: ``(hits, prices)``，其中
         - ``hits`` 是所有命中的信号；
         - ``prices`` 是 ``{code: last_close}`` —— 不论是否命中信号，
@@ -238,7 +241,8 @@ def _scan_all(
     start, end = _date_range(lookback_days)
     hits: list[dict[str, Any]] = []
     prices: dict[str, float] = {}
-    for item in watchlist:
+    total = len(watchlist)
+    for i, item in enumerate(watchlist, 1):
         code, name = item["code"], item["name"]
         for spec in strategies:
             sig = _scan_one(code, name, spec, start, end)
@@ -258,6 +262,11 @@ def _scan_all(
                 logger.debug(
                     "无信号 %s × %s(%s)", spec.name, name, code
                 )
+        if progress_cb is not None:
+            try:
+                progress_cb(i, total, item)
+            except Exception:  # noqa: BLE001
+                logger.exception("progress_cb 抛错（已吞）")
     return hits, prices
 
 

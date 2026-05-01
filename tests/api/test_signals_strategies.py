@@ -34,10 +34,17 @@ def test_today_initial(client: TestClient, auth_headers: dict) -> None:
     assert "blocked_items" in data
 
 
-def test_history_returns_empty(client: TestClient, auth_headers: dict) -> None:
+def test_history_returns_list(client: TestClient, auth_headers: dict) -> None:
+    """``/api/signals/history`` 现在返回 SQLite 中的真实数据.
+
+    内容随测试环境变化（共用 ``data/signals.db``），因此只断言契约：
+    items 是 list、total 是 int。
+    """
     resp = client.get("/api/signals/history", headers=auth_headers)
     assert resp.status_code == 200
-    assert resp.json()["data"]["items"] == []
+    data = resp.json()["data"]
+    assert isinstance(data["items"], list)
+    assert isinstance(data["total"], int)
 
 
 # ---------------------------------------------------------------------- #

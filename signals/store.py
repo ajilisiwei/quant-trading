@@ -1,0 +1,255 @@
+"""信号历史 SQLite 持久化 — Sprint 2 升级.
+
+设计原则：
+- **可选启用**：进程缓存（``api.state.SCAN_CACHE``）依然作主路径，store 只追加历史。
+- **无外键约束**：单表 ``signals`` 即可，run 元信息直接打平到每行（``run_at``）。
+- **轻量**：单文件 SQLite，无依赖，外部读取直接 ``sqlite3 data/signals.db``。
+- **路径与 PaperBroker 一致**：``data/`` 下，``.gitignore`` 已忽略 ``*.db``。
+
+表结构::
+
+    CREATE TABLE signals (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id          TEXT    NOT NULL,
+        run_at          TEXT    NOT NULL,        -- ISO8601 (秒级)
+        type            TEXT    NOT NULL,        -- BUY / SELL / HOLD
+        code            TEXT    NOT NULL,
+        name            TEXT,
+        price           REAL,
+        date            TEXT,                    -- 触发日期 (YYYY-MM-DD)
+        strategy        TEXT,
+        reason          TEXT,
+        risk_rule       TEXT,                    -- NULL = 放行
+        risk_reason     TEXT,
+        blocked         INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX ix_signals_run_at ON signals (run_at DESC);
+    CREATE INDEX ix_signals_code ON signals (code);
+"""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+import uuid
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Iterable
+
+logger = logging.getLogger(__name__)
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "signals.db"
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS signals (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id      TEXT    NOT NULL,
+    run_at      TEXT    NOT NULL,
+    type        TEXT    NOT NULL,
+    code        TEXT    NOT NULL,
+    name        TEXT,
+    price       REAL,
+    date        TEXT,
+    strategy    TEXT,
+    reason      TEXT,
+    risk_rule   TEXT,
+    risk_reason TEXT,
+    blocked     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_signals_run_at ON signals (run_at DESC);
+CREATE INDEX IF NOT EXISTS ix_signals_code   ON signals (code);
+"""
+
+
+class SignalStore:
+    """信号历史 SQLite 仓库.
+
+    用法::
+
+        store = SignalStore()
+        run_id = store.record_run(passed=[...], blocked=[...])
+        rows = store.list_signals(limit=100)
+    """
+
+    def __init__(self, db_path: Path | str = DEFAULT_DB_PATH) -> None:
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    # --------------------------- 初始化 --------------------------- #
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _init_schema(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(_SCHEMA)
+
+    # --------------------------- 写入 --------------------------- #
+    def record_run(
+        self,
+        passed: Iterable[dict[str, Any]],
+        blocked: Iterable[dict[str, Any]],
+        run_id: str | None = None,
+        run_at: str | None = None,
+    ) -> str:
+        """落库一次扫描结果。返回 ``run_id``（UUID4）。
+
+        失败时记 warning 但不抛 — store 是辅助路径，不阻断主流程。
+        """
+        rid = run_id or uuid.uuid4().hex[:12]
+        ts = run_at or datetime.now().isoformat(timespec="seconds")
+        rows = [
+            (rid, ts, sig, False) for sig in passed
+        ] + [
+            (rid, ts, sig, True) for sig in blocked
+        ]
+        if not rows:
+            return rid
+        try:
+            with self._connect() as conn:
+                conn.executemany(
+                    """
+                    INSERT INTO signals
+                        (run_id, run_at, type, code, name, price, date,
+                         strategy, reason, risk_rule, risk_reason, blocked)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        (
+                            rid,
+                            ts,
+                            str(sig.get("type") or "HOLD"),
+                            str(sig.get("code") or ""),
+                            sig.get("name"),
+                            _to_float(sig.get("price")),
+                            sig.get("date"),
+                            sig.get("strategy"),
+                            sig.get("reason"),
+                            sig.get("risk_rule"),
+                            sig.get("risk_reason"),
+                            1 if blocked_flag else 0,
+                        )
+                        for (rid, ts, sig, blocked_flag) in rows
+                    ],
+                )
+        except sqlite3.Error as exc:  # noqa: BLE001
+            logger.warning("写入 signals 历史失败: %s", exc)
+        return rid
+
+    # --------------------------- 读取 --------------------------- #
+    def list_signals(
+        self,
+        limit: int = 200,
+        offset: int = 0,
+        type_filter: str | None = None,
+        code: str | None = None,
+        blocked: bool | None = None,
+        since: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """查询历史信号，按 ``run_at`` 倒序.
+
+        :param type_filter: BUY / SELL / HOLD（None=全部）
+        :param code: 精确匹配
+        :param blocked: True/False/None
+        :param since: ``YYYY-MM-DD`` 起始日（含）
+        """
+        conds: list[str] = []
+        params: list[Any] = []
+        if type_filter:
+            conds.append("type = ?")
+            params.append(type_filter)
+        if code:
+            conds.append("code = ?")
+            params.append(code)
+        if blocked is not None:
+            conds.append("blocked = ?")
+            params.append(1 if blocked else 0)
+        if since:
+            conds.append("run_at >= ?")
+            params.append(since)
+        where = (" WHERE " + " AND ".join(conds)) if conds else ""
+        sql = f"""
+            SELECT * FROM signals
+            {where}
+            ORDER BY run_at DESC, id DESC
+            LIMIT ? OFFSET ?
+        """
+        params.extend([int(limit), int(offset)])
+        with self._connect() as conn:
+            cur = conn.execute(sql, params)
+            return [_row_to_dict(r) for r in cur.fetchall()]
+
+    def count(self, **kwargs: Any) -> int:
+        """与 ``list_signals`` 同筛选条件的 total."""
+        conds: list[str] = []
+        params: list[Any] = []
+        if kwargs.get("type_filter"):
+            conds.append("type = ?")
+            params.append(kwargs["type_filter"])
+        if kwargs.get("code"):
+            conds.append("code = ?")
+            params.append(kwargs["code"])
+        if kwargs.get("blocked") is not None:
+            conds.append("blocked = ?")
+            params.append(1 if kwargs["blocked"] else 0)
+        if kwargs.get("since"):
+            conds.append("run_at >= ?")
+            params.append(kwargs["since"])
+        where = (" WHERE " + " AND ".join(conds)) if conds else ""
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"SELECT COUNT(*) AS n FROM signals {where}", params
+            )
+            row = cur.fetchone()
+            return int(row["n"]) if row else 0
+
+    def list_runs(self, limit: int = 30) -> list[dict[str, Any]]:
+        """近 N 次扫描的元信息（按 run_id 聚合）."""
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                SELECT
+                    run_id,
+                    MAX(run_at)  AS run_at,
+                    COUNT(*)     AS total,
+                    SUM(CASE WHEN blocked = 0 THEN 1 ELSE 0 END) AS passed,
+                    SUM(CASE WHEN blocked = 1 THEN 1 ELSE 0 END) AS blocked
+                FROM signals
+                GROUP BY run_id
+                ORDER BY run_at DESC
+                LIMIT ?
+                """,
+                (int(limit),),
+            )
+            return [dict(r) for r in cur.fetchall()]
+
+
+# --------------------------- helpers --------------------------- #
+def _to_float(v: Any) -> float | None:
+    if v is None:
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    d = dict(row)
+    d["blocked"] = bool(d.get("blocked"))
+    return d
+
+
+# 进程级单例（mirror SCAN_CACHE）
+_DEFAULT: SignalStore | None = None
+
+
+def get_default_store() -> SignalStore:
+    """获取默认 store；首次调用时初始化（懒加载）。"""
+    global _DEFAULT
+    if _DEFAULT is None:
+        _DEFAULT = SignalStore()
+    return _DEFAULT

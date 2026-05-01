@@ -136,21 +136,16 @@ def list_blocked() -> Envelope:
 # ---------------------------------------------------------------------- #
 # Helpers
 # ---------------------------------------------------------------------- #
-def _read_yaml() -> dict[str, Any]:
-    import yaml
+def _read_yaml() -> Any:
+    """Round-trip 读取（保留注释，可 mutate 后写回）。"""
+    from config.yaml_io import load_round_trip
 
-    if not CONFIG_YAML.exists():
-        return {}
-    raw = yaml.safe_load(CONFIG_YAML.read_text(encoding="utf-8")) or {}
-    return raw if isinstance(raw, dict) else {}
+    return load_round_trip(CONFIG_YAML)
 
 
-def _write_yaml(data: dict[str, Any]) -> None:
-    import yaml
+def _write_yaml(data: Any) -> None:
+    """Round-trip 写回，保留 ``_read_yaml`` 读入的注释结构。"""
+    from config.yaml_io import dump_round_trip
 
-    CONFIG_YAML.parent.mkdir(parents=True, exist_ok=True)
-    CONFIG_YAML.write_text(
-        yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
-        encoding="utf-8",
-    )
+    dump_round_trip(CONFIG_YAML, data)
     logger.info("已写入 %s", CONFIG_YAML)
