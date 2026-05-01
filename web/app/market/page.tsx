@@ -38,7 +38,10 @@ import {
   EmptyState,
 } from "@/components/domain/States";
 import { CandleChart } from "@/components/domain/CandleChart";
-import { Select } from "@/components/domain/Select";
+import {
+  Pagination,
+  type PageSize,
+} from "@/components/domain/Pagination";
 
 type TabId = "watchlist" | "cached" | "detail";
 
@@ -311,9 +314,15 @@ function SortableWatchRow({
 
 // ─────────────────────────────────────────────────────────── //
 function CachedTab({ onView }: { onView: (code: string) => void }) {
+  const [page, setPage] = useState(0);
+  const [size, setSize] = useState<PageSize>(20);
   const list = useQuery({
-    queryKey: ["market", "cached"],
-    queryFn: () => api<ListResult<CachedStock>>("/api/market/stocks/cached"),
+    queryKey: ["market", "cached", page, size],
+    queryFn: () =>
+      api<ListResult<CachedStock>>(
+        `/api/market/stocks/cached?limit=${size}&offset=${page * size}`,
+      ),
+    placeholderData: (prev) => prev,
   });
 
   return (
@@ -378,6 +387,20 @@ function CachedTab({ onView }: { onView: (code: string) => void }) {
               </table>
             </div>
           )}
+          {list.data.items.length > 0 && (
+            <Pagination
+              pageIndex={page}
+              pageSize={size}
+              total={list.data.total}
+              totalPages={Math.max(1, Math.ceil(list.data.total / size))}
+              isFetching={list.isFetching}
+              onPageChange={setPage}
+              onPageSizeChange={(s) => {
+                setSize(s);
+                setPage(0);
+              }}
+            />
+          )}
         </div>
       )}
     </Frame>
@@ -399,9 +422,6 @@ function DetailTab({ code }: { code: string | null }) {
 
   return <DetailContent code={code} />;
 }
-
-const PAGE_SIZE_OPTIONS = [20, 50, 100] as const;
-type PageSize = (typeof PAGE_SIZE_OPTIONS)[number];
 
 function DetailContent({ code }: { code: string }) {
   // 1) 图表数据：尾部 120 根，asc，绘 K 线
@@ -541,121 +561,6 @@ function DetailContent({ code }: { code: string }) {
         </div>
       )}
     </Frame>
-  );
-}
-
-function Pagination({
-  pageIndex,
-  pageSize,
-  total,
-  totalPages,
-  isFetching,
-  onPageChange,
-  onPageSizeChange,
-}: {
-  pageIndex: number;
-  pageSize: PageSize;
-  total: number;
-  totalPages: number;
-  isFetching: boolean;
-  onPageChange: (i: number) => void;
-  onPageSizeChange: (s: PageSize) => void;
-}) {
-  const from = total === 0 ? 0 : pageIndex * pageSize + 1;
-  const to = Math.min(total, (pageIndex + 1) * pageSize);
-  const canPrev = pageIndex > 0;
-  const canNext = pageIndex < totalPages - 1;
-
-  return (
-    <div className="mt-3 pt-3 border-t border-line-subtle flex items-center justify-between mono text-[11px] flex-wrap gap-2">
-      <div className="flex items-center gap-3 text-ink-tertiary">
-        <span>
-          {from}–{to} / {total.toLocaleString()}
-        </span>
-        {isFetching && (
-          <span className="text-accent pulse-soft">syncing…</span>
-        )}
-      </div>
-      <div className="flex items-center gap-2">
-        <label className="flex items-center gap-1.5 text-ink-tertiary">
-          每页
-          <Select
-            size="sm"
-            value={pageSize}
-            onChange={(e) =>
-              onPageSizeChange(Number(e.target.value) as PageSize)
-            }
-          >
-            {PAGE_SIZE_OPTIONS.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </Select>
-        </label>
-        <div className="flex border border-line-subtle">
-          <button
-            type="button"
-            onClick={() => onPageChange(0)}
-            disabled={!canPrev}
-            className={cn(
-              "h-6 px-2 border-r border-line-subtle",
-              canPrev
-                ? "text-ink-secondary hover:bg-elevated/40"
-                : "text-ink-muted cursor-not-allowed",
-            )}
-            aria-label="第一页"
-          >
-            «
-          </button>
-          <button
-            type="button"
-            onClick={() => onPageChange(pageIndex - 1)}
-            disabled={!canPrev}
-            className={cn(
-              "h-6 px-2 border-r border-line-subtle",
-              canPrev
-                ? "text-ink-secondary hover:bg-elevated/40"
-                : "text-ink-muted cursor-not-allowed",
-            )}
-            aria-label="上一页"
-          >
-            ‹
-          </button>
-          <span className="h-6 px-2.5 inline-flex items-center text-ink-primary border-r border-line-subtle">
-            {pageIndex + 1} / {totalPages}
-          </span>
-          <button
-            type="button"
-            onClick={() => onPageChange(pageIndex + 1)}
-            disabled={!canNext}
-            className={cn(
-              "h-6 px-2 border-r border-line-subtle",
-              canNext
-                ? "text-ink-secondary hover:bg-elevated/40"
-                : "text-ink-muted cursor-not-allowed",
-            )}
-            aria-label="下一页"
-          >
-            ›
-          </button>
-          <button
-            type="button"
-            onClick={() => onPageChange(totalPages - 1)}
-            disabled={!canNext}
-            className={cn(
-              "h-6 px-2",
-              canNext
-                ? "text-ink-secondary hover:bg-elevated/40"
-                : "text-ink-muted cursor-not-allowed",
-            )}
-            aria-label="最后一页"
-          >
-            »
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }
 

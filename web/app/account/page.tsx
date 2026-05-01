@@ -25,6 +25,10 @@ import { Tabs } from "@/components/domain/Tabs";
 import { AllocationBar } from "@/components/domain/AllocationBar";
 import { EquityChart } from "@/components/domain/EquityChart";
 import { ManualOrderDialog } from "@/components/domain/ManualOrderDialog";
+import {
+  Pagination,
+  type PageSize,
+} from "@/components/domain/Pagination";
 
 type TabId = "positions" | "trades" | "equity";
 
@@ -38,15 +42,26 @@ export default function AccountPage() {
     queryFn: () => api<AccountSummary>("/api/account"),
   });
 
+  const [posPage, setPosPage] = useState(0);
+  const [posSize, setPosSize] = useState<PageSize>(20);
   const positions = useQuery({
-    queryKey: ["account", "positions"],
-    queryFn: () => api<ListResult<PositionItem>>("/api/account/positions"),
+    queryKey: ["account", "positions", posPage, posSize],
+    queryFn: () =>
+      api<ListResult<PositionItem>>(
+        `/api/account/positions?limit=${posSize}&offset=${posPage * posSize}`,
+      ),
+    placeholderData: (prev) => prev,
   });
 
+  const [tradePage, setTradePage] = useState(0);
+  const [tradeSize, setTradeSize] = useState<PageSize>(20);
   const trades = useQuery({
-    queryKey: ["account", "trades"],
+    queryKey: ["account", "trades", tradePage, tradeSize],
     queryFn: () =>
-      api<ListResult<TradeItem>>("/api/account/trades?limit=50"),
+      api<ListResult<TradeItem>>(
+        `/api/account/trades?limit=${tradeSize}&offset=${tradePage * tradeSize}`,
+      ),
+    placeholderData: (prev) => prev,
   });
 
   const snapshots = useQuery({
@@ -169,7 +184,23 @@ export default function AccountPage() {
             />
           )}
           {positions.data && positions.data.items.length > 0 && a && (
-            <PositionsTable items={positions.data.items} totalValue={a.portfolio_value} />
+            <>
+              <PositionsTable items={positions.data.items} totalValue={a.portfolio_value} />
+              <div className="px-3">
+                <Pagination
+                  pageIndex={posPage}
+                  pageSize={posSize}
+                  total={positions.data.total}
+                  totalPages={Math.max(1, Math.ceil(positions.data.total / posSize))}
+                  isFetching={positions.isFetching}
+                  onPageChange={setPosPage}
+                  onPageSizeChange={(s) => {
+                    setPosSize(s);
+                    setPosPage(0);
+                  }}
+                />
+              </div>
+            </>
           )}
         </Frame>
       )}
@@ -187,7 +218,23 @@ export default function AccountPage() {
             />
           )}
           {trades.data && trades.data.items.length > 0 && (
-            <TradesTable items={trades.data.items} />
+            <>
+              <TradesTable items={trades.data.items} />
+              <div className="px-3">
+                <Pagination
+                  pageIndex={tradePage}
+                  pageSize={tradeSize}
+                  total={trades.data.total}
+                  totalPages={Math.max(1, Math.ceil(trades.data.total / tradeSize))}
+                  isFetching={trades.isFetching}
+                  onPageChange={setTradePage}
+                  onPageSizeChange={(s) => {
+                    setTradeSize(s);
+                    setTradePage(0);
+                  }}
+                />
+              </div>
+            </>
           )}
         </Frame>
       )}

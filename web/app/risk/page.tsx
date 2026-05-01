@@ -10,6 +10,7 @@ import type { ListResult, RiskRules, BlacklistEntry } from "@/lib/types";
 import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
 import { Tabs } from "@/components/domain/Tabs";
+import { Pagination, type PageSize } from "@/components/domain/Pagination";
 import { ErrorBanner, SectionSkeleton, EmptyState } from "@/components/domain/States";
 
 type TabId = "rules" | "blacklist" | "blocked";
@@ -194,9 +195,15 @@ function RulesTab() {
 // ─────────────────────────────────────────────────────────── //
 function BlacklistTab() {
   const queryClient = useQueryClient();
+  const [page, setPage] = useState(0);
+  const [size, setSize] = useState<PageSize>(20);
   const list = useQuery({
-    queryKey: ["risk", "blacklist"],
-    queryFn: () => api<ListResult<BlacklistEntry>>("/api/risk/blacklist"),
+    queryKey: ["risk", "blacklist", page, size],
+    queryFn: () =>
+      api<ListResult<BlacklistEntry>>(
+        `/api/risk/blacklist?limit=${size}&offset=${page * size}`,
+      ),
+    placeholderData: (prev) => prev,
   });
 
   const [code, setCode] = useState("");
@@ -277,6 +284,20 @@ function BlacklistTab() {
             </tbody>
           </table>
           </div>
+          {list.data.items.length > 0 && (
+            <Pagination
+              pageIndex={page}
+              pageSize={size}
+              total={list.data.total}
+              totalPages={Math.max(1, Math.ceil(list.data.total / size))}
+              isFetching={list.isFetching}
+              onPageChange={setPage}
+              onPageSizeChange={(s) => {
+                setSize(s);
+                setPage(0);
+              }}
+            />
+          )}
 
           {/* 添加表单 */}
           <div className="mt-4 pt-4 border-t border-line-subtle flex items-center gap-2">

@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import {
+  Pagination,
+  type PageSize,
+} from "@/components/domain/Pagination";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play, X } from "lucide-react";
 import { api, subscribeSSE } from "@/lib/api";
@@ -282,18 +286,29 @@ type HistoryFilter = "all" | "passed" | "blocked";
 
 function HistoryTab() {
   const [filter, setFilter] = useState<HistoryFilter>("all");
+  const [page, setPage] = useState(0);
+  const [size, setSize] = useState<PageSize>(20);
   const blockedParam =
     filter === "passed" ? false : filter === "blocked" ? true : undefined;
 
+  // filter 变化时回第 0 页
+  useEffect(() => {
+    setPage(0);
+  }, [filter]);
+
   const list = useQuery({
-    queryKey: ["signals", "history", filter],
+    queryKey: ["signals", "history", filter, page, size],
     queryFn: () => {
-      const qs = new URLSearchParams({ limit: "200" });
+      const qs = new URLSearchParams({
+        limit: String(size),
+        offset: String(page * size),
+      });
       if (blockedParam !== undefined) qs.set("blocked", String(blockedParam));
       return api<ListResult<SignalHistoryRow>>(
         `/api/signals/history?${qs.toString()}`,
       );
     },
+    placeholderData: (prev) => prev,
   });
 
   const runs = useQuery({
@@ -337,7 +352,23 @@ function HistoryTab() {
             />
           )}
           {list.data && list.data.items.length > 0 && (
-            <HistoryTable rows={list.data.items} />
+            <>
+              <HistoryTable rows={list.data.items} />
+              <div className="px-3">
+                <Pagination
+                  pageIndex={page}
+                  pageSize={size}
+                  total={list.data.total}
+                  totalPages={Math.max(1, Math.ceil(list.data.total / size))}
+                  isFetching={list.isFetching}
+                  onPageChange={setPage}
+                  onPageSizeChange={(s) => {
+                    setSize(s);
+                    setPage(0);
+                  }}
+                />
+              </div>
+            </>
           )}
         </Frame>
       </div>

@@ -11,6 +11,8 @@ import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
 import { Tabs } from "@/components/domain/Tabs";
 import { Select } from "@/components/domain/Select";
+import { Pagination } from "@/components/domain/Pagination";
+import { usePagination } from "@/lib/usePagination";
 import { KPI, KPIStrip } from "@/components/domain/KPI";
 import {
   ErrorBanner,
@@ -256,6 +258,10 @@ function Field({
 
 function BacktestResultView({ data }: { data: SingleBacktestResult }) {
   const r = data.report;
+  const tradesPager = usePagination(data.trades, {
+    defaultPageSize: 20,
+    resetKey: `${data.code}:${data.strategy_id}`,
+  });
   return (
     <>
       <Frame
@@ -315,55 +321,65 @@ function BacktestResultView({ data }: { data: SingleBacktestResult }) {
         title="trades"
         meta={`${data.trades_count} fills`}
       >
-        <div className="px-0 pb-0 overflow-x-auto overflow-y-auto max-h-[calc(100vh-760px)] min-h-[300px]">
-          {data.trades.length === 0 ? (
-            <EmptyState
-              title="期间内无成交"
-              description="尝试改参数 / 时间区间"
-            />
-          ) : (
-            <table className="w-full text-[12px]">
-              <thead className="sticky top-0 z-[1] bg-surface">
-                <tr className="border-b border-line-subtle bg-base/80">
-                  <th className="label-caps text-left py-2 pl-3 font-medium">date</th>
-                  <th className="label-caps text-left py-2 font-medium">side</th>
-                  <th className="label-caps text-right py-2 font-medium">price</th>
-                  <th className="label-caps text-right py-2 font-medium">size</th>
-                  <th className="label-caps text-right py-2 pr-3 font-medium">fee</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.trades.map((t, i) => (
-                  <tr
-                    key={i}
-                    className="h-7 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
-                  >
-                    <td className="mono text-ink-secondary pl-3">
-                      {t.date}
-                    </td>
-                    <td>
-                      <span
-                        className={cn(
-                          "mono text-[10px] font-medium px-1.5 h-4 inline-flex items-center tracking-wider",
-                          t.side === "BUY"
-                            ? "bg-up/15 text-up"
-                            : "bg-down/15 text-down",
-                        )}
-                      >
-                        {t.side}
-                      </span>
-                    </td>
-                    <td className="mono text-right">{t.price.toFixed(2)}</td>
-                    <td className="mono text-right">{t.size}</td>
-                    <td className="mono text-right pr-3 text-ink-tertiary">
-                      {t.commission.toFixed(2)}
-                    </td>
+        {data.trades.length === 0 ? (
+          <EmptyState
+            title="期间内无成交"
+            description="尝试改参数 / 时间区间"
+          />
+        ) : (
+          <div className="px-3 pb-3">
+            <div className="overflow-x-auto overflow-y-auto border border-line-subtle max-h-[calc(100vh-760px)] min-h-[300px]">
+              <table className="w-full text-[12px]">
+                <thead className="sticky top-0 z-[1] bg-surface">
+                  <tr className="border-b border-line-subtle bg-base/80">
+                    <th className="label-caps text-left py-2 pl-3 font-medium">date</th>
+                    <th className="label-caps text-left py-2 font-medium">side</th>
+                    <th className="label-caps text-right py-2 font-medium">price</th>
+                    <th className="label-caps text-right py-2 font-medium">size</th>
+                    <th className="label-caps text-right py-2 pr-3 font-medium">fee</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
+                </thead>
+                <tbody>
+                  {tradesPager.sliced.map((t, i) => (
+                    <tr
+                      key={`${t.date}-${i}`}
+                      className="h-7 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
+                    >
+                      <td className="mono text-ink-secondary pl-3">
+                        {t.date}
+                      </td>
+                      <td>
+                        <span
+                          className={cn(
+                            "mono text-[10px] font-medium px-1.5 h-4 inline-flex items-center tracking-wider",
+                            t.side === "BUY"
+                              ? "bg-up/15 text-up"
+                              : "bg-down/15 text-down",
+                          )}
+                        >
+                          {t.side}
+                        </span>
+                      </td>
+                      <td className="mono text-right">{t.price.toFixed(2)}</td>
+                      <td className="mono text-right">{t.size}</td>
+                      <td className="mono text-right pr-3 text-ink-tertiary">
+                        {t.commission.toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pagination
+              pageIndex={tradesPager.pageIndex}
+              pageSize={tradesPager.pageSize}
+              total={data.trades.length}
+              totalPages={tradesPager.totalPages}
+              onPageChange={tradesPager.setPageIndex}
+              onPageSizeChange={tradesPager.setPageSize}
+            />
+          </div>
+        )}
       </Frame>
     </>
   );
@@ -871,13 +887,18 @@ function TrialsTable({
   metric: string;
   best?: OptimizeTrial;
 }) {
+  const pager = usePagination(trials, {
+    defaultPageSize: 20,
+    resetKey: trials.length,
+  });
   // 找出排序键的最值，用于颜色
   const metricVals = trials.map(
     (t) => (t.report as Record<string, number>)[metric] ?? 0,
   );
   const maxVal = Math.max(...metricVals);
   return (
-    <div className="overflow-x-auto overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-760px)] min-h-[300px]">
+    <div className="px-3 pb-3">
+      <div className="overflow-x-auto overflow-y-auto border border-line-subtle max-h-[calc(100vh-760px)] min-h-[300px]">
       <table className="w-full text-[11.5px] min-w-[760px]">
         <thead className="sticky top-0 z-[1] bg-surface">
           <tr className="border-b border-line-subtle bg-base/40">
@@ -890,13 +911,13 @@ function TrialsTable({
           </tr>
         </thead>
         <tbody>
-          {trials.map((t, i) => {
+          {pager.sliced.map((t, i) => {
             const m = (t.report as Record<string, number>)[metric] ?? 0;
             const isBest =
               best !== undefined && JSON.stringify(t.params) === JSON.stringify(best.params);
             return (
               <tr
-                key={i}
+                key={pager.pageIndex * pager.pageSize + i}
                 className={cn(
                   "h-7 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30",
                   isBest && "bg-accent/[0.06]",
@@ -941,6 +962,15 @@ function TrialsTable({
           })}
         </tbody>
       </table>
+      </div>
+      <Pagination
+        pageIndex={pager.pageIndex}
+        pageSize={pager.pageSize}
+        total={trials.length}
+        totalPages={pager.totalPages}
+        onPageChange={pager.setPageIndex}
+        onPageSizeChange={pager.setPageSize}
+      />
     </div>
   );
 }

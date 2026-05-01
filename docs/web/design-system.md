@@ -243,6 +243,72 @@ calendar / date-picker / progress / skeleton
 错的写法（不要再回退）：把 TickerTape / TopBar 放进 main 里然后给 TopBar 加
 `sticky top-0` —— TickerTape 仍会被滚出，且 sticky 在某些 flex 上下文下表现不一致。
 
+#### 列表必须分页（强制）
+
+> **所有可能膨胀的列表都必须分页**——不论数据来源是后端响应还是内联（回测结果、网格 trials）。
+> 默认每页 20，可选 50/100。分页器始终摆放在滚动容器**外侧**。
+
+##### 工具
+
+- **`components/domain/Pagination`** — 通用分页 UI。同时适用服务端 / 客户端分页。
+- **`lib/usePagination`** — 客户端切片 hook，配合 `Pagination` 使用（数据已全量在内存时）。
+
+##### 服务端分页（推荐 · 数据从后端拉）
+
+后端端点必须支持 `?limit=N&offset=M`，返回 `{ items, total, limit, offset }`。
+前端 React Query key 包含 `[page, size]`，配 `placeholderData: (prev) => prev`
+让翻页不闪屏。
+
+```tsx
+const [page, setPage] = useState(0);
+const [size, setSize] = useState<PageSize>(20);
+const list = useQuery({
+  queryKey: ["account", "trades", page, size],
+  queryFn: () =>
+    api<ListResult<TradeItem>>(
+      `/api/account/trades?limit=${size}&offset=${page * size}`,
+    ),
+  placeholderData: (prev) => prev,
+});
+// ...table renders list.data.items...
+<Pagination
+  pageIndex={page}
+  pageSize={size}
+  total={list.data.total}
+  totalPages={Math.max(1, Math.ceil(list.data.total / size))}
+  isFetching={list.isFetching}
+  onPageChange={setPage}
+  onPageSizeChange={(s) => { setSize(s); setPage(0); }}
+/>
+```
+
+##### 客户端分页（数据内联，如回测 trades / trials）
+
+```tsx
+const pager = usePagination(allTrials, {
+  defaultPageSize: 20,
+  resetKey: allTrials.length,  // 数据替换时回第 0 页
+});
+// pager.sliced — 当前页切片
+// pager.pageIndex / pageSize / totalPages / setPageIndex / setPageSize
+<Pagination
+  pageIndex={pager.pageIndex} pageSize={pager.pageSize}
+  total={allTrials.length} totalPages={pager.totalPages}
+  onPageChange={pager.setPageIndex}
+  onPageSizeChange={pager.setPageSize}
+/>
+```
+
+##### 豁免（不必分页）
+
+只有当列表内容**结构性短**且**用户不会感觉需要翻页**时，可不分页：
+
+- Dashboard 顶部 KPI 摘要（5 个卡片，固定）
+- Settings 环境变量列表（QT_* 前缀 · ≤ 10）
+- 单股回测的 portfolio detail 段落、4 行 Account 摘要 dl
+
+但**这些容器仍要遵守"viewport-tracked max-h + overflow-y"**（见下节）。
+
 #### 内容容器高度与滚动（强制 · 适用所有页面）
 
 > **所有可能膨胀的内容容器（表格、卡片网格、列表、长文本预览…）统一采用
