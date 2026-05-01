@@ -174,6 +174,24 @@ class TestScanOne:
             sig = dss._scan_one("999999", "X", spec, "20260101", "20260601")
         assert sig is None
 
+    def test_buy_signal_attaches_atr_stops(self) -> None:
+        df = _df_from_closes(_last_bar_buy_closes())
+
+        def fake_loader(stock_code, start_date, end_date, name=None, **_):
+            return AStockData(dataname=df, name=stock_code)
+
+        with patch.object(dss, "load_backtrader_data", side_effect=fake_loader):
+            spec = dss.StrategySpec(cls=SmaCross, name="SmaCross 双均线")
+            sig = dss._scan_one("600519", "贵州茅台", spec, "20260101", "20260601")
+        assert sig is not None
+        assert sig["type"] == "BUY"
+        # BUY 信号应自动附带 ATR + 止损/止盈
+        assert sig.get("atr") is not None
+        assert sig.get("stop_loss") is not None
+        assert sig.get("take_profit") is not None
+        # 止损 < 入场价 < 止盈
+        assert sig["stop_loss"] < sig["price"] < sig["take_profit"]
+
 
 # ---------------------------------------------------------------------- #
 # _scan_all

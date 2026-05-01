@@ -408,7 +408,7 @@ function HistoryTab() {
 function HistoryTable({ rows }: { rows: SignalHistoryRow[] }) {
   return (
     <div className="overflow-x-auto overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-420px)] min-h-[300px]">
-      <table className="w-full text-[11.5px] min-w-[760px]">
+      <table className="w-full text-[11.5px] min-w-[880px]">
         <thead className="sticky top-0 z-[1] bg-surface">
           <tr className="border-b border-line-subtle bg-base/40">
             <th className="label-caps text-left py-2 pl-3 font-medium">
@@ -418,6 +418,7 @@ function HistoryTable({ rows }: { rows: SignalHistoryRow[] }) {
             <th className="label-caps text-left py-2 font-medium">code</th>
             <th className="label-caps text-left py-2 font-medium">name</th>
             <th className="label-caps text-right py-2 font-medium">price</th>
+            <th className="label-caps text-right py-2 font-medium">SL/TP</th>
             <th className="label-caps text-left py-2 font-medium">strategy</th>
             <th className="label-caps text-left py-2 pr-3 font-medium">
               reason
@@ -458,6 +459,21 @@ function HistoryTable({ rows }: { rows: SignalHistoryRow[] }) {
                 {r.price === null || r.price === undefined
                   ? "—"
                   : formatAmount(r.price, "RMB")}
+              </td>
+              <td className="mono text-right text-[10.5px] whitespace-nowrap">
+                {r.stop_loss != null || r.take_profit != null ? (
+                  <>
+                    <span className="text-down">
+                      {r.stop_loss != null ? r.stop_loss.toFixed(2) : "—"}
+                    </span>
+                    <span className="text-ink-tertiary mx-0.5">/</span>
+                    <span className="text-up">
+                      {r.take_profit != null ? r.take_profit.toFixed(2) : "—"}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-ink-muted">—</span>
+                )}
               </td>
               <td className="mono text-ink-tertiary truncate max-w-[120px]">
                 {r.strategy ?? "—"}

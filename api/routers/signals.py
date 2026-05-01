@@ -280,4 +280,7 @@ def _serialize(sig: dict[str, Any]) -> dict[str, Any]:
         "reason": sig.get("reason"),
         "risk_rule": sig.get("risk_rule"),
         "risk_reason": sig.get("risk_reason"),
+        "atr": sig.get("atr"),
+        "stop_loss": sig.get("stop_loss"),
+        "take_profit": sig.get("take_profit"),
     }

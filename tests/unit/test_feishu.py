@@ -196,6 +196,42 @@ class TestSendFeishuSignal:
         feishu.send_feishu_signal("UNKNOWN", "000001", "平安银行", 11.4, "x")
         assert captured["payload"]["card"]["header"]["template"] == "grey"
 
+    def test_buy_with_atr_stops_renders_stop_take_rr(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured = _capture_payload(monkeypatch)
+        feishu.send_feishu_signal(
+            signal_type="BUY",
+            stock_code="600519",
+            stock_name="贵州茅台",
+            price=100.0,
+            reason="金叉",
+            strategy="SmaCross",
+            stop_loss=96.0,
+            take_profit=106.0,
+        )
+        body = captured["payload"]["card"]["elements"][0]["text"]["content"]
+        assert "止损/止盈" in body
+        assert "96.00" in body
+        assert "106.00" in body
+        # R:R = (106-100)/(100-96) = 1.5
+        assert "R:R 1.50" in body
+
+    def test_signal_without_stops_omits_stop_line(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured = _capture_payload(monkeypatch)
+        feishu.send_feishu_signal(
+            signal_type="SELL",
+            stock_code="000001",
+            stock_name="平安银行",
+            price=11.5,
+            reason="死叉",
+            strategy="SmaCross",
+        )
+        body = captured["payload"]["card"]["elements"][0]["text"]["content"]
+        assert "止损/止盈" not in body
+
 
 class TestSendDailySummary:
     def test_summary_with_positive_pnl_uses_green(

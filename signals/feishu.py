@@ -191,6 +191,8 @@ def send_feishu_signal(
     price: float,
     reason: str,
     strategy: str = "",
+    stop_loss: float | None = None,
+    take_profit: float | None = None,
 ) -> bool:
     """发送单条交易信号到飞书群.
 
@@ -200,17 +202,38 @@ def send_feishu_signal(
     :param price: 当前价格。
     :param reason: 触发该信号的人类可读原因。
     :param strategy: 策略名称（可选），会显示在卡片底部。
+    :param stop_loss: 建议止损价（可选，BUY 信号时由 ATR 自动算出）。
+    :param take_profit: 建议止盈价（可选）。
     :returns: 推送是否成功。
     """
     sig = signal_type.upper()
     emoji, color = _SIGNAL_THEME.get(sig, ("⚪", "grey"))
 
     title = f"{emoji} {sig} 信号 - {stock_name}"
-    body = (
-        f"**股票**: {stock_name} ({stock_code})\n"
-        f"**价格**: {price:.2f}\n"
-        f"**原因**: {reason}"
-    )
+    lines = [
+        f"**股票**: {stock_name} ({stock_code})",
+        f"**价格**: {price:.2f}",
+    ]
+    if stop_loss is not None or take_profit is not None:
+        sl_txt = f"{float(stop_loss):.2f}" if stop_loss is not None else "—"
+        tp_txt = f"{float(take_profit):.2f}" if take_profit is not None else "—"
+        # 计算风险收益比（仅 BUY 方向有意义）
+        rr_txt = ""
+        if (
+            sig == "BUY"
+            and stop_loss is not None
+            and take_profit is not None
+            and price > 0
+            and float(stop_loss) < price < float(take_profit)
+        ):
+            risk = price - float(stop_loss)
+            reward = float(take_profit) - price
+            if risk > 0:
+                rr_txt = f" · R:R {reward / risk:.2f}"
+        lines.append(f"**止损/止盈**: {sl_txt} / {tp_txt}{rr_txt}")
+    lines.append(f"**原因**: {reason}")
+    body = "\n".join(lines)
+
     note_parts = [_now_str()]
     if strategy:
         note_parts.insert(0, f"策略: {strategy}")

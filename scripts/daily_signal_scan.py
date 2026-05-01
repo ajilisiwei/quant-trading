@@ -37,6 +37,7 @@ from broker import (
     open_paper_broker,
 )
 from risk import filter_signals, load_risk_rules
+from signals.atr import compute_atr, compute_atr_stops
 from signals.feishu import (
     ENV_FEISHU_WEBHOOK,
     get_webhook_url,
@@ -203,7 +204,7 @@ def _scan_one(
         return None
 
     sig = todays[-1]  # 同一根 bar 通常只会触发一种动作，取最后一条
-    return {
+    payload: dict[str, Any] = {
         "type": sig["side"],
         "code": code,
         "name": name,
@@ -212,6 +213,22 @@ def _scan_one(
         "strategy": spec.name,
         "reason": _build_reason(spec, sig["side"]),
     }
+
+    # BUY 信号自动附带 ATR 止损/止盈，方便实盘执行
+    if sig["side"] == "BUY":
+        try:
+            df = feed.params.dataname  # AStockData 的底层 DataFrame
+            atr = compute_atr(df)
+            if atr is not None:
+                stops = compute_atr_stops(last_close, atr)
+                if stops is not None:
+                    payload["atr"] = stops.atr
+                    payload["stop_loss"] = stops.stop_loss
+                    payload["take_profit"] = stops.take_profit
+        except Exception as exc:  # noqa: BLE001 — ATR 计算失败不影响主流程
+            logger.debug("计算 %s ATR 失败: %s", code, exc)
+
+    return payload
 
 
 def _build_reason(spec: StrategySpec, side: str) -> str:
@@ -360,6 +377,8 @@ def _push_signals(
             price=sig["price"],
             reason=sig["reason"],
             strategy=sig["strategy"],
+            stop_loss=sig.get("stop_loss"),
+            take_profit=sig.get("take_profit"),
         )
         logger.info("推送 %s %s(%s) -> %s", sig["type"], sig["name"], sig["code"], ok)
 

@@ -105,6 +105,36 @@ export function SignalCard({ sig, blocked = false, compact = false, className }:
           {sig.reason}
         </div>
       )}
+      {sig.type === "BUY" &&
+        (sig.stop_loss != null || sig.take_profit != null) &&
+        !blocked && (
+          <div
+            className={cn(
+              "mt-1 flex items-center gap-2 mono whitespace-nowrap",
+              compact ? "text-[10px]" : "text-[10.5px]",
+            )}
+          >
+            <span className="text-ink-tertiary">SL/TP</span>
+            <span className="text-down">
+              {sig.stop_loss != null ? sig.stop_loss.toFixed(2) : "—"}
+            </span>
+            <span className="text-ink-tertiary">/</span>
+            <span className="text-up">
+              {sig.take_profit != null ? sig.take_profit.toFixed(2) : "—"}
+            </span>
+            {sig.stop_loss != null &&
+              sig.take_profit != null &&
+              sig.price > sig.stop_loss && (
+                <span className="text-ink-tertiary">
+                  · R:R{" "}
+                  {(
+                    (sig.take_profit - sig.price) /
+                    (sig.price - sig.stop_loss)
+                  ).toFixed(2)}
+                </span>
+              )}
+          </div>
+        )}
       {blocked && sig.risk_reason && (
         <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
           <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-down/10 border border-down/30 text-down tracking-wider">

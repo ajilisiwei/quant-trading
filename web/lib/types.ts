@@ -367,6 +367,10 @@ export interface SignalItem {
   reason: string;
   risk_rule?: string | null;
   risk_reason?: string | null;
+  /** ATR 决策辅助（BUY 信号自动附带） */
+  atr?: number | null;
+  stop_loss?: number | null;
+  take_profit?: number | null;
 }
 
 export interface ScanResult {
@@ -396,6 +400,14 @@ export interface SignalHistoryRow {
   risk_rule?: string | null;
   risk_reason?: string | null;
   blocked: boolean;
+  /** ATR 决策辅助 */
+  stop_loss?: number | null;
+  take_profit?: number | null;
+  suggested_qty?: number | null;
+  /** 事后表现追踪 (cron 回填) */
+  forward_return_5d?: number | null;
+  forward_return_10d?: number | null;
+  forward_return_20d?: number | null;
 }
 
 export interface ScanRunSummary {
