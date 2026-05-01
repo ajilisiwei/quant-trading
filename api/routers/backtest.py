@@ -27,7 +27,7 @@ from backtest import (
     load_backtrader_data,
     run_portfolio_backtest,
 )
-from backtest.optimizer import grid_search
+from backtest.optimizer import grid_search, walk_forward
 from strategies.donchian import DonchianBreakout
 from strategies.macd import Macd
 from strategies.mean_reversion import MeanReversion
@@ -555,6 +555,94 @@ def optimize_status(task_id: str) -> Envelope:
     if task is None:
         return success({"status": "not_found"})
     return success(task.as_dict())
+
+
+# ---------------------------------------------------------------------- #
+# Walk-Forward 验证
+# ---------------------------------------------------------------------- #
+class WalkForwardRequest(BaseModel):
+    code: str = Field(..., min_length=1)
+    start_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    strategy_id: str = Field(..., min_length=1)
+    param_grid: dict[str, list[Any]]
+    train_days: int = Field(180, ge=20, le=720)
+    test_days: int = Field(60, ge=10, le=360)
+    step_days: int | None = Field(None, ge=10, le=360)
+    metric: str = Field("sharpe_ratio")
+    initial_cash: float = Field(100_000.0, gt=0)
+    commission: float = Field(0.00025, ge=0, le=1)
+    slippage_pct: float = Field(0.0, ge=0, le=0.05)
+
+
+@router.post(
+    "/walk_forward",
+    response_model=Envelope,
+    summary="Walk-Forward 验证：滚动训练期选参，OOS 测试期前向回测",
+)
+def walk_forward_endpoint(body: WalkForwardRequest) -> Envelope:
+    cls = _STRATEGY_REGISTRY.get(body.strategy_id)
+    if cls is None:
+        raise APIError(f"未知策略 {body.strategy_id}", code=Code.BAD_REQUEST)
+    if not body.param_grid:
+        raise APIError("参数网格为空", code=Code.BAD_REQUEST)
+    # 简单防爆：组合数 × 滑动窗口估算
+    combo_n = 1
+    for vs in body.param_grid.values():
+        combo_n *= max(1, len(vs))
+    if combo_n > 200:
+        raise APIError(
+            f"参数组合 {combo_n} 超过 200 上限（walk-forward 跑多次会很慢），"
+            "请缩小网格",
+            code=Code.BAD_REQUEST,
+        )
+
+    start = body.start_date.replace("-", "")
+    end = body.end_date.replace("-", "")
+
+    try:
+        result = walk_forward(
+            strategy_cls=cls,
+            stock_code=body.code,
+            start_date=start,
+            end_date=end,
+            param_grid=body.param_grid,
+            train_days=body.train_days,
+            test_days=body.test_days,
+            step_days=body.step_days,
+            metric=body.metric,
+            initial_cash=body.initial_cash,
+            commission=body.commission,
+            slippage_pct=body.slippage_pct,
+        )
+    except ValueError as exc:
+        raise APIError(str(exc), code=Code.BAD_REQUEST) from exc
+
+    return success(
+        {
+            "stock_code": result.stock_code,
+            "metric": result.metric,
+            "avg_test_metric": result.avg_test_metric,
+            "avg_test_return_pct": result.avg_test_return_pct,
+            "avg_test_max_drawdown_pct": result.avg_test_max_drawdown_pct,
+            "stable": result.stable,
+            "windows": [
+                {
+                    "train_start": w.train_start,
+                    "train_end": w.train_end,
+                    "test_start": w.test_start,
+                    "test_end": w.test_end,
+                    "best_params": w.best_params,
+                    "train_metric": w.train_metric,
+                    "test_metric": w.test_metric(result.metric),
+                    "test_return_pct": w.test_report.total_return_pct,
+                    "test_max_drawdown_pct": w.test_report.max_drawdown_pct,
+                    "test_total_trades": w.test_report.total_trades,
+                }
+                for w in result.windows
+            ],
+        }
+    )
 
 
 # ---------------------------------------------------------------------- #

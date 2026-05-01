@@ -243,6 +243,189 @@ def grid_search(
     )
 
 
+@dataclass(frozen=True)
+class WalkForwardWindow:
+    """单个 walk-forward 切片：训练期最优参数 + 测试期前向回测."""
+
+    train_start: str
+    train_end: str
+    test_start: str
+    test_end: str
+    best_params: dict[str, Any]
+    train_metric: float
+    test_report: PerformanceReport
+
+    def test_metric(self, name: str) -> float:
+        return float(getattr(self.test_report, name))
+
+
+@dataclass(frozen=True)
+class WalkForwardResult:
+    """完整 walk-forward 验证结果。"""
+
+    metric: str
+    stock_code: str
+    windows: tuple[WalkForwardWindow, ...]
+
+    @property
+    def avg_test_metric(self) -> float:
+        if not self.windows:
+            return 0.0
+        return sum(w.test_metric(self.metric) for w in self.windows) / len(
+            self.windows
+        )
+
+    @property
+    def avg_test_return_pct(self) -> float:
+        if not self.windows:
+            return 0.0
+        return sum(w.test_report.total_return_pct for w in self.windows) / len(
+            self.windows
+        )
+
+    @property
+    def avg_test_max_drawdown_pct(self) -> float:
+        if not self.windows:
+            return 0.0
+        return sum(w.test_report.max_drawdown_pct for w in self.windows) / len(
+            self.windows
+        )
+
+    @property
+    def stable(self) -> bool:
+        """简单稳定性判定：所有测试段都正回报。"""
+        return all(w.test_report.total_return_pct > 0 for w in self.windows)
+
+
+def _split_yyyymmdd(date_str: str) -> tuple[int, int, int]:
+    return int(date_str[:4]), int(date_str[4:6]), int(date_str[6:8])
+
+
+def _add_days(yyyymmdd: str, days: int) -> str:
+    from datetime import date, timedelta
+
+    y, m, d = _split_yyyymmdd(yyyymmdd)
+    return (date(y, m, d) + timedelta(days=days)).strftime("%Y%m%d")
+
+
+def _diff_days(start: str, end: str) -> int:
+    from datetime import date
+
+    sy, sm, sd = _split_yyyymmdd(start)
+    ey, em, ed = _split_yyyymmdd(end)
+    return (date(ey, em, ed) - date(sy, sm, sd)).days
+
+
+def walk_forward(
+    strategy_cls: type[bt.Strategy],
+    stock_code: str,
+    start_date: str,
+    end_date: str,
+    param_grid: dict[str, list[Any]],
+    train_days: int = 180,
+    test_days: int = 60,
+    step_days: int | None = None,
+    metric: str = "sharpe_ratio",
+    initial_cash: float = 100_000.0,
+    commission: float = 2.5e-4,
+    risk_free_rate: float = 0.02,
+    slippage_pct: float = 0.0,
+) -> WalkForwardResult:
+    """Walk-Forward 验证：训练期 grid_search 选最优 → 测试期前向回测。
+
+    切片方式（rolling, 默认 step_days=test_days 形成不重叠的 OOS 段）::
+
+        |--train--|--test--|
+                |--train--|--test--|
+                          |--train--|--test--|
+
+    :param train_days: 训练窗口长度（自然日）。
+    :param test_days:  测试窗口长度（自然日）。
+    :param step_days:  滑动步长；默认等于 test_days（OOS 段不重叠）。
+    :raises ValueError: 区间不足以容纳一个 train+test 窗口。
+    """
+    if metric not in SUPPORTED_METRICS:
+        raise ValueError(f"不支持的优化指标: {metric!r}")
+    if train_days <= 0 or test_days <= 0:
+        raise ValueError("train_days / test_days 必须为正")
+    step = step_days if step_days is not None else test_days
+    if step <= 0:
+        raise ValueError("step_days 必须为正")
+
+    total_days = _diff_days(start_date, end_date)
+    if total_days < train_days + test_days:
+        raise ValueError(
+            f"区间 {start_date}~{end_date} ({total_days} 天) 不足以容纳一个 "
+            f"train({train_days}) + test({test_days}) 窗口"
+        )
+
+    windows: list[WalkForwardWindow] = []
+    cursor = start_date
+    while True:
+        train_end = _add_days(cursor, train_days - 1)
+        test_start = _add_days(train_end, 1)
+        test_end = _add_days(test_start, test_days - 1)
+        if _diff_days(start_date, test_end) > total_days:
+            break
+
+        # 训练期 grid_search 选最优
+        train_result = grid_search(
+            strategy_cls=strategy_cls,
+            stock_code=stock_code,
+            start_date=cursor,
+            end_date=train_end,
+            param_grid=param_grid,
+            metric=metric,
+            initial_cash=initial_cash,
+            commission=commission,
+            risk_free_rate=risk_free_rate,
+            slippage_pct=slippage_pct,
+        )
+        # 测试期单次回测最优参数
+        test_feed = load_backtrader_data(
+            stock_code=stock_code,
+            start_date=test_start,
+            end_date=test_end,
+            name=stock_code,
+        )
+        test_report = _run_single(
+            strategy_cls=strategy_cls,
+            feed=test_feed,
+            params=dict(train_result.best.params),
+            initial_cash=initial_cash,
+            commission=commission,
+            risk_free_rate=risk_free_rate,
+            slippage_pct=slippage_pct,
+        )
+        windows.append(
+            WalkForwardWindow(
+                train_start=cursor,
+                train_end=train_end,
+                test_start=test_start,
+                test_end=test_end,
+                best_params=dict(train_result.best.params),
+                train_metric=train_result.best.metric(metric),
+                test_report=test_report,
+            )
+        )
+        logger.info(
+            "WF 窗口 %s~%s | train_best=%s | test %s=%.3f return=%.2f%%",
+            cursor,
+            test_end,
+            train_result.best.params,
+            metric,
+            float(getattr(test_report, metric)),
+            test_report.total_return_pct,
+        )
+        cursor = _add_days(cursor, step)
+
+    return WalkForwardResult(
+        metric=metric,
+        stock_code=stock_code,
+        windows=tuple(windows),
+    )
+
+
 def format_optimization_table(result: OptimizationResult, top_n: int = 10) -> str:
     """把网格搜索结果渲染成定宽表格字符串."""
     header = (
@@ -281,6 +464,9 @@ __all__ = [
     "SUPPORTED_METRICS",
     "TrialResult",
     "OptimizationResult",
+    "WalkForwardWindow",
+    "WalkForwardResult",
     "grid_search",
+    "walk_forward",
     "format_optimization_table",
 ]

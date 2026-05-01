@@ -226,3 +226,81 @@ class TestFormatOptimizationTable:
         assert "BEST" in text
         assert "X" in text
         assert "sharpe" in text.lower()
+
+
+# ---------------------------------------------------------------------- #
+# walk_forward
+# ---------------------------------------------------------------------- #
+class TestWalkForward:
+    def _setup_loader(self):
+        # 6 年的合成数据，覆盖任何 walk-forward 切片
+        long_closes = _trending_closes() * 20  # ~1900 个工作日
+        df = _df_from_closes(long_closes)
+
+        def fake_loader(stock_code, start_date, end_date, name=None, **_):
+            sliced = df[
+                (df.index >= pd.to_datetime(start_date, format="%Y%m%d"))
+                & (df.index <= pd.to_datetime(end_date, format="%Y%m%d"))
+            ]
+            if len(sliced) < 25:
+                raise RuntimeError("数据不足")
+            return AStockData(dataname=sliced, name=stock_code)
+
+        return fake_loader
+
+    def test_raises_when_range_too_short(self) -> None:
+        with pytest.raises(ValueError, match="不足以容纳"):
+            opt.walk_forward(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20250131",  # 30 天 < train(180)+test(60)
+                param_grid={"fast": [3, 5]},
+                train_days=180,
+                test_days=60,
+            )
+
+    def test_invalid_metric(self) -> None:
+        with pytest.raises(ValueError, match="不支持的优化指标"):
+            opt.walk_forward(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20251231",
+                param_grid={"fast": [3]},
+                metric="bogus",
+            )
+
+    def test_invalid_train_test_days(self) -> None:
+        with pytest.raises(ValueError, match="必须为正"):
+            opt.walk_forward(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20251231",
+                param_grid={"fast": [3]},
+                train_days=0,
+                test_days=60,
+            )
+
+    def test_runs_at_least_one_window(self) -> None:
+        loader = self._setup_loader()
+        with patch.object(opt, "load_backtrader_data", side_effect=loader):
+            result = opt.walk_forward(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20260601",  # 留够 train+test
+                param_grid={"fast": [5], "slow": [20]},
+                train_days=180,
+                test_days=60,
+                step_days=60,
+                metric="sharpe_ratio",
+            )
+        assert len(result.windows) >= 1
+        assert result.metric == "sharpe_ratio"
+        for w in result.windows:
+            assert w.train_end < w.test_start  # OOS 严格在训练期之后
+            # 训练期选出来的最优参数被记录
+            assert "fast" in w.best_params
+            assert "slow" in w.best_params
