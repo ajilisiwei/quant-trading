@@ -150,3 +150,60 @@ export async function api<T = unknown>(
 
   return inner.data as T;
 }
+
+// ─────────────────────────────────────────────────────────── //
+// SSE：浏览器原生 EventSource 不支持自定义 header，token 走 ?token= 查询参数
+// （后端 require_token 已支持该方式）
+// ─────────────────────────────────────────────────────────── //
+
+export interface ServerEvent {
+  type: string;
+  data: Record<string, unknown>;
+  ts: string;
+}
+
+interface SubscribeOptions {
+  /** 收到事件时调用 */
+  onEvent: (ev: ServerEvent) => void;
+  /** 流结束（done / error）时调用 */
+  onClose?: () => void;
+}
+
+/**
+ * 订阅一个 SSE 端点；token 自动注入到 ``?token=``.
+ *
+ * 返回一个清理函数，调用后断开订阅。
+ */
+export function subscribeSSE(
+  path: string,
+  { onEvent, onClose }: SubscribeOptions,
+): () => void {
+  const token = getApiToken();
+  const sep = path.includes("?") ? "&" : "?";
+  const url = token
+    ? `${path}${sep}token=${encodeURIComponent(token)}`
+    : path;
+  const es = new EventSource(url);
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    es.close();
+    onClose?.();
+  };
+  es.onmessage = (e) => {
+    try {
+      const parsed: ServerEvent = JSON.parse(e.data);
+      onEvent(parsed);
+      if (parsed.type === "done" || parsed.type === "error") {
+        close();
+      }
+    } catch {
+      // 单条解析错误不破坏流
+    }
+  };
+  es.onerror = () => {
+    close();
+  };
+  return close;
+}

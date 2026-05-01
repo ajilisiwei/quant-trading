@@ -1,11 +1,17 @@
 "use client";
 
-import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Play } from "lucide-react";
-import { api } from "@/lib/api";
-import { formatRelativeTime } from "@/lib/format";
-import type { ScanResult, SignalItem } from "@/lib/types";
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Play, X } from "lucide-react";
+import { api, subscribeSSE } from "@/lib/api";
+import { formatAmount, formatRelativeTime } from "@/lib/format";
+import { cn } from "@/lib/cn";
+import type {
+  ListResult,
+  ScanResult,
+  ScanRunSummary,
+  SignalHistoryRow,
+} from "@/lib/types";
 import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
 import { Tabs } from "@/components/domain/Tabs";
@@ -19,6 +25,14 @@ import {
 
 type TabId = "today" | "history";
 
+interface ScanProgressState {
+  current: number;
+  total: number;
+  phase: string;
+  current_code?: string;
+  current_name?: string;
+}
+
 export default function SignalsPage() {
   const [tab, setTab] = useState<TabId>("today");
   const queryClient = useQueryClient();
@@ -28,11 +42,53 @@ export default function SignalsPage() {
     queryFn: () => api<ScanResult>("/api/signals/today"),
   });
 
-  const scan = useMutation({
-    mutationFn: () =>
-      api<ScanResult>("/api/signals/scan", { method: "POST", body: {} }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["signals"] }),
-  });
+  // 异步扫描状态
+  const [progress, setProgress] = useState<ScanProgressState | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const closeRef = useRef<(() => void) | null>(null);
+
+  // 卸载时关闭 SSE，避免泄漏
+  useEffect(() => () => closeRef.current?.(), []);
+
+  const isScanning = progress !== null;
+
+  const startScan = async () => {
+    if (isScanning) return;
+    setScanError(null);
+    try {
+      const { task_id } = await api<{ task_id: string }>(
+        "/api/signals/scan/async",
+        { method: "POST", body: {} },
+      );
+      setProgress({ current: 0, total: 0, phase: "starting" });
+      closeRef.current?.();
+      closeRef.current = subscribeSSE(`/api/signals/scan/${task_id}/events`, {
+        onEvent: (ev) => {
+          if (ev.type === "progress") {
+            setProgress(ev.data as unknown as ScanProgressState);
+          } else if (ev.type === "done") {
+            setProgress(null);
+            queryClient.invalidateQueries({ queryKey: ["signals"] });
+          } else if (ev.type === "error") {
+            setProgress(null);
+            setScanError(String(ev.data?.error ?? "扫描失败"));
+          }
+        },
+        onClose: () => {
+          // 已被 done/error 事件清理过，这里兜底
+          closeRef.current = null;
+        },
+      });
+    } catch (e) {
+      setScanError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const cancelScan = () => {
+    closeRef.current?.();
+    closeRef.current = null;
+    setProgress(null);
+  };
 
   return (
     <div>
@@ -51,17 +107,38 @@ export default function SignalsPage() {
           </span>
         }
         actions={
-          <button
-            type="button"
-            onClick={() => scan.mutate()}
-            disabled={scan.isPending}
-            className="h-8 px-3.5 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium flex items-center gap-1.5 disabled:opacity-60"
-          >
-            <Play className="w-3.5 h-3.5" strokeWidth={2} fill="currentColor" />
-            {scan.isPending ? "扫描中…" : "立即扫描"}
-          </button>
+          <div className="flex items-center gap-2">
+            {isScanning && (
+              <button
+                type="button"
+                onClick={cancelScan}
+                className="h-8 px-2.5 border border-line-subtle hover:border-line text-[11.5px] text-ink-secondary flex items-center gap-1.5"
+                aria-label="断开 SSE"
+              >
+                <X className="w-3.5 h-3.5" strokeWidth={1.5} />
+                断开
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={startScan}
+              disabled={isScanning}
+              className="h-8 px-3.5 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium flex items-center gap-1.5 disabled:opacity-60"
+            >
+              <Play className="w-3.5 h-3.5" strokeWidth={2} fill="currentColor" />
+              {isScanning ? "扫描中…" : "立即扫描"}
+            </button>
+          </div>
         }
       />
+
+      {/* 进度条（异步扫描期间显示） */}
+      {progress && <ScanProgressBar progress={progress} />}
+      {scanError && (
+        <div className="mt-3 px-3 py-2 bg-down/5 border border-down/30 mono text-[11.5px] text-down">
+          ⚠ 扫描失败：{scanError}
+        </div>
+      )}
 
       {/* KPI Strip */}
       {today.data && (
@@ -162,25 +239,201 @@ export default function SignalsPage() {
   );
 }
 
-function HistoryTab() {
-  const list = useQuery({
-    queryKey: ["signals", "history"],
-    queryFn: () =>
-      api<{ items: SignalItem[]; total: number; note?: string }>(
-        "/api/signals/history",
-      ),
-  });
+function ScanProgressBar({ progress }: { progress: ScanProgressState }) {
+  const pct =
+    progress.total > 0
+      ? Math.min(100, Math.round((progress.current / progress.total) * 100))
+      : 0;
   return (
-    <Frame title="signal_history" meta="未持久化">
-      {list.isLoading && <SectionSkeleton height={120} />}
-      {list.error && <ErrorBanner error={list.error} />}
-      {list.data && (
-        <EmptyState
-          title="历史信号尚未持久化"
-          description={list.data.note ?? "Sprint 2 升级为 SQLite 落库"}
+    <div className="mt-3 border border-line-subtle bg-surface px-3 py-2.5">
+      <div className="flex items-center justify-between mono text-[11px] mb-1.5">
+        <span className="text-ink-secondary">
+          <span className="text-accent">●</span>{" "}
+          {progress.phase === "scanning"
+            ? `扫描中 · ${progress.current_code ?? ""}${progress.current_name ? ` ${progress.current_name}` : ""}`
+            : progress.phase === "filtering"
+              ? "风控过滤中…"
+              : progress.phase === "init"
+                ? "初始化…"
+                : progress.phase}
+        </span>
+        <span className="text-ink-tertiary">
+          {progress.current} / {progress.total} · {pct}%
+        </span>
+      </div>
+      <div className="h-1.5 bg-line-subtle">
+        <div
+          className="h-full bg-accent transition-all duration-200 ease-out"
+          style={{ width: `${pct}%` }}
         />
-      )}
-    </Frame>
+      </div>
+    </div>
+  );
+}
+
+type HistoryFilter = "all" | "passed" | "blocked";
+
+function HistoryTab() {
+  const [filter, setFilter] = useState<HistoryFilter>("all");
+  const blockedParam =
+    filter === "passed" ? false : filter === "blocked" ? true : undefined;
+
+  const list = useQuery({
+    queryKey: ["signals", "history", filter],
+    queryFn: () => {
+      const qs = new URLSearchParams({ limit: "200" });
+      if (blockedParam !== undefined) qs.set("blocked", String(blockedParam));
+      return api<ListResult<SignalHistoryRow>>(
+        `/api/signals/history?${qs.toString()}`,
+      );
+    },
+  });
+
+  const runs = useQuery({
+    queryKey: ["signals", "runs"],
+    queryFn: () => api<ListResult<ScanRunSummary>>("/api/signals/runs?limit=20"),
+  });
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div className="lg:col-span-8 min-w-0">
+        <Frame
+          title="signal_history"
+          meta={`${list.data?.total ?? 0} rows`}
+        >
+          <div className="px-3 pb-2 flex items-center gap-1.5 border-b border-line-subtle">
+            {(["all", "passed", "blocked"] as HistoryFilter[]).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setFilter(f)}
+                className={cn(
+                  "h-6 px-2 text-[11px] mono tracking-wider uppercase border",
+                  filter === f
+                    ? "border-accent text-accent bg-accent/[0.08]"
+                    : "border-line-subtle text-ink-tertiary hover:text-ink-secondary hover:border-line",
+                )}
+              >
+                {f}
+              </button>
+            ))}
+            <span className="ml-auto mono text-[10.5px] text-ink-tertiary">
+              SQLite · data/signals.db
+            </span>
+          </div>
+          {list.isLoading && <SectionSkeleton height={160} />}
+          {list.error && <ErrorBanner error={list.error} />}
+          {list.data && list.data.items.length === 0 && (
+            <EmptyState
+              title="无历史信号"
+              description="尚未运行过扫描；点 [立即扫描] 触发一次"
+            />
+          )}
+          {list.data && list.data.items.length > 0 && (
+            <HistoryTable rows={list.data.items} />
+          )}
+        </Frame>
+      </div>
+
+      <div className="lg:col-span-4 min-w-0">
+        <Frame title="recent_runs" meta={`${runs.data?.items.length ?? 0} runs`}>
+          {runs.isLoading && <SectionSkeleton height={120} />}
+          {runs.error && <ErrorBanner error={runs.error} />}
+          {runs.data && runs.data.items.length === 0 && (
+            <EmptyState title="尚无扫描历史" />
+          )}
+          {runs.data && runs.data.items.length > 0 && (
+            <ul className="px-3 pb-3 divide-y divide-line-subtle">
+              {runs.data.items.map((r) => (
+                <li
+                  key={r.run_id}
+                  className="py-2 flex items-center justify-between text-[11.5px]"
+                >
+                  <span className="mono text-ink-tertiary">
+                    {r.run_at.replace("T", " ")}
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="mono text-up">{r.passed}</span>
+                    <span className="text-ink-muted">/</span>
+                    <span className="mono text-down">{r.blocked}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Frame>
+      </div>
+    </div>
+  );
+}
+
+function HistoryTable({ rows }: { rows: SignalHistoryRow[] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-[11.5px] min-w-[760px]">
+        <thead>
+          <tr className="border-b border-line-subtle bg-base/40">
+            <th className="label-caps text-left py-2 pl-3 font-medium">
+              run_at
+            </th>
+            <th className="label-caps text-left py-2 font-medium">type</th>
+            <th className="label-caps text-left py-2 font-medium">code</th>
+            <th className="label-caps text-left py-2 font-medium">name</th>
+            <th className="label-caps text-right py-2 font-medium">price</th>
+            <th className="label-caps text-left py-2 font-medium">strategy</th>
+            <th className="label-caps text-left py-2 pr-3 font-medium">
+              reason
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr
+              key={r.id}
+              className={cn(
+                "h-7 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30",
+                r.blocked && "hatch",
+              )}
+            >
+              <td className="mono text-ink-tertiary pl-3">
+                {r.run_at.replace("T", " ")}
+              </td>
+              <td>
+                <span
+                  className={cn(
+                    "mono text-[10px] font-medium px-1.5 h-4 inline-flex items-center tracking-wider",
+                    r.blocked
+                      ? "border border-down/40 text-down bg-base"
+                      : r.type === "BUY"
+                        ? "bg-up/15 text-up"
+                        : r.type === "SELL"
+                          ? "bg-down/15 text-down"
+                          : "bg-elevated text-ink-secondary",
+                  )}
+                >
+                  {r.blocked ? `BLK·${r.type}` : r.type}
+                </span>
+              </td>
+              <td className="mono text-ink-secondary">{r.code}</td>
+              <td className="truncate max-w-[120px]">{r.name ?? "—"}</td>
+              <td className="mono text-right">
+                {r.price === null || r.price === undefined
+                  ? "—"
+                  : formatAmount(r.price, "RMB")}
+              </td>
+              <td className="mono text-ink-tertiary truncate max-w-[120px]">
+                {r.strategy ?? "—"}
+              </td>
+              <td className="text-ink-secondary truncate pr-3">
+                {r.blocked
+                  ? `${r.risk_rule ?? "RISK"} · ${r.risk_reason ?? ""}`
+                  : (r.reason ?? "—")}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 

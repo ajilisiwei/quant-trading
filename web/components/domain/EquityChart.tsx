@@ -1,5 +1,6 @@
 "use client";
 
+import { useMemo, useState } from "react";
 import {
   Area,
   AreaChart,
@@ -10,7 +11,8 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { formatAmount, formatTimestamp } from "@/lib/format";
+import { formatAmount, formatPercent, formatTimestamp } from "@/lib/format";
+import { cn } from "@/lib/cn";
 
 export interface EquityPoint {
   date: string;          // YYYY-MM-DD
@@ -20,6 +22,18 @@ export interface EquityPoint {
   positions_value?: number;
 }
 
+/** 区间预设；MAX = 全部数据 */
+type RangeKey = "7D" | "1M" | "3M" | "6M" | "1Y" | "MAX";
+const RANGE_DAYS: Record<RangeKey, number | null> = {
+  "7D": 7,
+  "1M": 30,
+  "3M": 90,
+  "6M": 180,
+  "1Y": 365,
+  MAX: null,
+};
+const RANGE_ORDER: RangeKey[] = ["7D", "1M", "3M", "6M", "1Y", "MAX"];
+
 interface Props {
   data: EquityPoint[];
   /** 计价币（用于 tooltip / Y 轴格式化），默认 RMB */
@@ -27,6 +41,10 @@ interface Props {
   /** 初始资金；展示为水平虚线基准 */
   baseline?: number;
   height?: number;
+  /** 显示顶部区间 chip + 指标 strip（默认开） */
+  showStats?: boolean;
+  /** 默认区间，默认 1M（不足则降级到 MAX） */
+  defaultRange?: RangeKey;
 }
 
 export function EquityChart({
@@ -34,7 +52,11 @@ export function EquityChart({
   currency = "RMB",
   baseline,
   height = 240,
+  showStats = true,
+  defaultRange = "1M",
 }: Props) {
+  const [range, setRange] = useState<RangeKey>(defaultRange);
+
   if (data.length === 0) {
     return (
       <div
@@ -49,17 +71,71 @@ export function EquityChart({
   }
 
   // 升序：日期早 → 晚
-  const sorted = [...data].sort((a, b) => a.date.localeCompare(b.date));
+  const sorted = useMemo(
+    () => [...data].sort((a, b) => a.date.localeCompare(b.date)),
+    [data],
+  );
 
-  const values = sorted.map((d) => d.portfolio_value);
+  // 区间过滤
+  const filtered = useMemo(() => {
+    const days = RANGE_DAYS[range];
+    if (days === null) return sorted;
+    return sorted.slice(-days);
+  }, [sorted, range]);
+
+  // 区间统计
+  const stats = useMemo(() => computeStats(filtered), [filtered]);
+
+  const values = filtered.map((d) => d.portfolio_value);
   const yMin = Math.min(...values, baseline ?? Infinity);
   const yMax = Math.max(...values, baseline ?? -Infinity);
   const padding = (yMax - yMin) * 0.1 || yMax * 0.001;
 
   return (
+    <div className="space-y-3">
+      {showStats && (
+        <div className="flex items-end justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-3 sm:gap-4 flex-wrap">
+            <StatCol
+              label="区间收益"
+              value={formatPercent(stats.totalReturn)}
+              tone={
+                stats.totalReturn > 0
+                  ? "up"
+                  : stats.totalReturn < 0
+                    ? "down"
+                    : undefined
+              }
+            />
+            <Divider />
+            <StatCol
+              label="最大回撤"
+              value={formatPercent(stats.maxDrawdown, { sign: false })}
+              tone="down"
+            />
+            <Divider />
+            <StatCol
+              label="夏普 (年化)"
+              value={
+                Number.isFinite(stats.sharpe) ? stats.sharpe.toFixed(2) : "—"
+              }
+            />
+            <Divider />
+            <StatCol
+              label="波动"
+              value={formatPercent(stats.volatility, { sign: false })}
+            />
+          </div>
+          <RangeChips active={range} onChange={setRange} disabledKeys={
+            // 数据不足时禁用过短区间
+            sorted.length < 7 ? ["7D"] : []
+          } />
+        </div>
+      )}
+
     <ResponsiveContainer width="100%" height={height}>
       <AreaChart
-        data={sorted}
+        data={filtered}
         margin={{ top: 10, right: 12, left: 12, bottom: 0 }}
       >
         <defs>
@@ -135,6 +211,126 @@ export function EquityChart({
         />
       </AreaChart>
     </ResponsiveContainer>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+// 区间统计
+// ─────────────────────────────────────────────────────────── //
+interface RangeStats {
+  totalReturn: number; // %
+  maxDrawdown: number; // %
+  sharpe: number;       // 年化
+  volatility: number;   // %（年化）
+}
+
+function computeStats(points: EquityPoint[]): RangeStats {
+  if (points.length < 2) {
+    return { totalReturn: 0, maxDrawdown: 0, sharpe: NaN, volatility: 0 };
+  }
+  const first = points[0].portfolio_value;
+  const last = points[points.length - 1].portfolio_value;
+  const totalReturn = first > 0 ? ((last - first) / first) * 100 : 0;
+
+  // 日收益序列
+  const rets: number[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const prev = points[i - 1].portfolio_value;
+    const cur = points[i].portfolio_value;
+    if (prev > 0) rets.push((cur - prev) / prev);
+  }
+  const mean = rets.reduce((a, b) => a + b, 0) / Math.max(rets.length, 1);
+  const variance =
+    rets.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(rets.length, 1);
+  const stdev = Math.sqrt(variance);
+  // 年化 (252 个交易日)
+  const annStdev = stdev * Math.sqrt(252);
+  const annMean = mean * 252;
+  // 简化夏普：rf=0
+  const sharpe = annStdev > 0 ? annMean / annStdev : NaN;
+
+  // 最大回撤
+  let peak = points[0].portfolio_value;
+  let maxDD = 0;
+  for (const p of points) {
+    if (p.portfolio_value > peak) peak = p.portfolio_value;
+    const dd = peak > 0 ? ((p.portfolio_value - peak) / peak) * 100 : 0;
+    if (dd < maxDD) maxDD = dd;
+  }
+
+  return {
+    totalReturn,
+    maxDrawdown: maxDD,
+    sharpe,
+    volatility: annStdev * 100,
+  };
+}
+
+function StatCol({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: string;
+  tone?: "up" | "down";
+}) {
+  return (
+    <div>
+      <div className="label-caps mb-1">{label}</div>
+      <div
+        className={cn(
+          "mono num-tight text-[16px] sm:text-[18px] leading-none",
+          tone === "up" && "text-up",
+          tone === "down" && "text-down",
+          !tone && "text-ink-secondary",
+        )}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function Divider() {
+  return <div className="h-7 w-px bg-line-subtle" />;
+}
+
+function RangeChips({
+  active,
+  onChange,
+  disabledKeys,
+}: {
+  active: RangeKey;
+  onChange: (k: RangeKey) => void;
+  disabledKeys?: RangeKey[];
+}) {
+  const disabled = new Set(disabledKeys ?? []);
+  return (
+    <div className="flex border border-line-subtle">
+      {RANGE_ORDER.map((k) => {
+        const isActive = k === active;
+        const isDisabled = disabled.has(k);
+        return (
+          <button
+            key={k}
+            type="button"
+            disabled={isDisabled}
+            onClick={() => onChange(k)}
+            className={cn(
+              "h-6 px-2 mono text-[10.5px] tracking-wider border-r border-line-subtle last:border-r-0",
+              isActive
+                ? "bg-accent/[0.10] text-accent"
+                : "text-ink-tertiary hover:text-ink-secondary hover:bg-elevated/40",
+              isDisabled && "opacity-40 cursor-not-allowed hover:text-ink-tertiary hover:bg-transparent",
+            )}
+          >
+            {k}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 

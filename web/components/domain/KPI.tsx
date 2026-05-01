@@ -10,6 +10,8 @@ interface Props {
   badge?: ReactNode;
   /** 字号尺寸：sm 用于副 KPI；lg 用于核心数字（如净值） */
   size?: "sm" | "md" | "lg";
+  /** 嵌入卡片右下区域的微图（Sparkline / MiniBar / MiniStackedBar 等） */
+  chart?: ReactNode;
   className?: string;
 }
 
@@ -25,6 +27,7 @@ export function KPI({
   hint,
   badge,
   size = "md",
+  chart,
   className,
 }: Props) {
   return (
@@ -53,6 +56,7 @@ export function KPI({
       {hint && (
         <div className="mono text-[11px] text-ink-tertiary">{hint}</div>
       )}
+      {chart && <div className="mt-1 -mb-0.5">{chart}</div>}
     </div>
   );
 }

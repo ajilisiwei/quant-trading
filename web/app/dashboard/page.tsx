@@ -10,6 +10,7 @@ import type {
   DashboardSummary,
   ListResult,
   PositionItem,
+  ScanResult,
   SnapshotItem,
 } from "@/lib/types";
 import { KPI, KPIStrip } from "@/components/domain/KPI";
@@ -17,6 +18,11 @@ import { MetricBadge } from "@/components/domain/MetricBadge";
 import { EquityChart } from "@/components/domain/EquityChart";
 import { StatusGrid } from "@/components/domain/StatusGrid";
 import { Frame } from "@/components/domain/Frame";
+import {
+  MiniBar,
+  MiniStackedBar,
+  Sparkline,
+} from "@/components/domain/Sparkline";
 
 export default function DashboardPage() {
   const summary = useQuery({
@@ -35,6 +41,15 @@ export default function DashboardPage() {
     queryKey: ["account", "positions"],
     queryFn: () => api<ListResult<PositionItem>>("/api/account/positions"),
   });
+
+  const todaySig = useQuery({
+    queryKey: ["signals", "today"],
+    queryFn: () => api<ScanResult>("/api/signals/today"),
+    refetchInterval: 60_000,
+  });
+  const todaySignalsForKpi = todaySig.data
+    ? { passed: todaySig.data.passed, blocked: todaySig.data.blocked }
+    : undefined;
 
   return (
     <div className="space-y-5">
@@ -71,7 +86,13 @@ export default function DashboardPage() {
       {/* KPI Strip */}
       {summary.isLoading && <KPISkeleton />}
       {summary.error && <ErrorBanner error={summary.error} />}
-      {summary.data && <DashboardKPIs data={summary.data} />}
+      {summary.data && (
+        <DashboardKPIs
+          data={summary.data}
+          snaps={snapshots.data?.items ?? []}
+          todaySignals={todaySignalsForKpi}
+        />
+      )}
 
       {/* Equity + Right column */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -181,8 +202,31 @@ export default function DashboardPage() {
 }
 
 // ─────────────────────────────────────────────────────────── //
-function DashboardKPIs({ data }: { data: DashboardSummary }) {
+function DashboardKPIs({
+  data,
+  snaps,
+  todaySignals,
+}: {
+  data: DashboardSummary;
+  snaps: SnapshotItem[];
+  todaySignals?: { passed: number; blocked: number };
+}) {
   const a = data.account;
+
+  // 取最近 30 个快照
+  const tail30 = snaps.slice(-30);
+  const portfolioSeries = tail30.map((s) => s.portfolio_value);
+  const cashSeries = tail30.map((s) => s.cash);
+  const positionsSeries = tail30.map((s) => s.positions_value);
+  // 日 P&L = 相邻快照差值
+  const pnlSeries: number[] = [];
+  for (let i = 1; i < tail30.length; i++) {
+    pnlSeries.push(tail30[i].portfolio_value - tail30[i - 1].portfolio_value);
+  }
+
+  const totalSig = (todaySignals?.passed ?? 0) + (todaySignals?.blocked ?? 0);
+  const upRatio = totalSig > 0 ? (todaySignals!.passed / totalSig) : 0.5;
+
   return (
     <KPIStrip cols={5}>
       <KPI
@@ -197,26 +241,79 @@ function DashboardKPIs({ data }: { data: DashboardSummary }) {
             <span>{formatAmount(a.daily_pnl, a.currency, { sign: true })}</span>
           </span>
         }
+        chart={
+          portfolioSeries.length >= 2 ? (
+            <Sparkline
+              values={portfolioSeries}
+              height={28}
+              baseline={a.initial_cash}
+            />
+          ) : undefined
+        }
+      />
+      <KPI
+        label="日 P&L"
+        value={
+          <span
+            className={
+              a.daily_pnl > 0
+                ? "text-up"
+                : a.daily_pnl < 0
+                  ? "text-down"
+                  : "text-ink-secondary"
+            }
+          >
+            {formatAmount(a.daily_pnl, a.currency, { sign: true })}
+          </span>
+        }
+        hint={`${pnlSeries.length} 日 · MTD`}
+        chart={
+          pnlSeries.length > 0 ? (
+            <MiniBar values={pnlSeries.slice(-12)} height={26} barWidth={6} />
+          ) : undefined
+        }
       />
       <KPI
         label="现金"
         value={<DimDecimal value={a.cash} currency={a.currency} />}
         hint={`占比 ${((a.cash / a.portfolio_value) * 100).toFixed(2)}%`}
+        chart={
+          cashSeries.length >= 2 ? (
+            <Sparkline values={cashSeries} height={24} tone="flat" />
+          ) : undefined
+        }
       />
       <KPI
         label="持仓市值"
         value={<DimDecimal value={a.positions_value} currency={a.currency} />}
         hint={`${a.positions_count} 个仓位`}
+        chart={
+          positionsSeries.length >= 2 ? (
+            <Sparkline values={positionsSeries} height={24} />
+          ) : undefined
+        }
       />
       <KPI
-        label="交易次数"
-        value={String(data.trades_count)}
-        hint={data.trades_count === 0 ? "无成交" : `已落库 ${data.trades_count}`}
-      />
-      <KPI
-        label="快照基线"
-        value={String(data.snapshots_count)}
-        hint={data.last_snapshot ?? "等明日快照"}
+        label="今日信号"
+        value={
+          totalSig > 0 ? (
+            <span className="flex items-baseline gap-1.5">
+              <span>{totalSig}</span>
+              <span className="text-up text-[12px]">+{todaySignals!.passed}</span>
+              <span className="text-down text-[12px]">-{todaySignals!.blocked}</span>
+            </span>
+          ) : (
+            <span className="text-ink-tertiary">—</span>
+          )
+        }
+        hint={
+          totalSig > 0
+            ? `放行 ${Math.round(upRatio * 100)}% · 拦截 ${Math.round((1 - upRatio) * 100)}%`
+            : "尚未扫描"
+        }
+        chart={
+          totalSig > 0 ? <MiniStackedBar upRatio={upRatio} /> : undefined
+        }
       />
     </KPIStrip>
   );

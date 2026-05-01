@@ -272,3 +272,28 @@ export interface ScanResult {
   note?: string;
   error?: string;
 }
+
+/** 历史信号一行（来自 /api/signals/history，对应 signals.db.signals 表） */
+export interface SignalHistoryRow {
+  id: number;
+  run_id: string;
+  run_at: string;
+  type: "BUY" | "SELL" | "HOLD";
+  code: string;
+  name?: string | null;
+  price?: number | null;
+  date?: string | null;
+  strategy?: string | null;
+  reason?: string | null;
+  risk_rule?: string | null;
+  risk_reason?: string | null;
+  blocked: boolean;
+}
+
+export interface ScanRunSummary {
+  run_id: string;
+  run_at: string;
+  total: number;
+  passed: number;
+  blocked: number;
+}

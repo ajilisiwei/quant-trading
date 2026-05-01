@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Play } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, subscribeSSE } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatAmount, formatPercent, changeColor, formatChangeArrow } from "@/lib/format";
 import type { ListResult, SingleBacktestResult, Strategy } from "@/lib/types";
@@ -380,13 +380,379 @@ function PortfolioTab() {
   );
 }
 
+// ─────────────────────────────────────────────────────────── //
+// Optimize Tab —— 网格搜索（异步 + SSE）
+// ─────────────────────────────────────────────────────────── //
+interface OptimizeTrial {
+  params: Record<string, unknown>;
+  report: {
+    sharpe_ratio: number;
+    total_return_pct: number;
+    annual_return_pct: number;
+    max_drawdown_pct: number;
+    total_trades: number;
+    win_rate: number;
+    avg_holding_days: number;
+    initial_cash: number;
+    final_value: number;
+  };
+}
+
+interface OptimizeProgress {
+  current: number;
+  total: number;
+  phase: string;
+  params?: Record<string, unknown>;
+  trial?: OptimizeTrial;
+}
+
+interface OptimizeResultPayload {
+  metric: string;
+  stock_code: string;
+  start_date: string;
+  end_date: string;
+  best: OptimizeTrial;
+  trials: OptimizeTrial[];
+}
+
 function OptimizeTab() {
+  const [code, setCode] = useState("000001");
+  const [start, setStart] = useState("2025-01-01");
+  const [end, setEnd] = useState("2025-12-31");
+  const [strategyId, setStrategyId] = useState("sma_cross");
+  // 网格输入：以 csv 字符串呈现给用户
+  const [fastList, setFastList] = useState("3,5,8");
+  const [slowList, setSlowList] = useState("15,20,30");
+  const [metric, setMetric] = useState("sharpe_ratio");
+
+  const [progress, setProgress] = useState<OptimizeProgress | null>(null);
+  const [trials, setTrials] = useState<OptimizeTrial[]>([]);
+  const [result, setResult] = useState<OptimizeResultPayload | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const closeRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => closeRef.current?.(), []);
+
+  const isRunning = progress !== null;
+
+  const start_run = async () => {
+    if (isRunning) return;
+    setError(null);
+    setTrials([]);
+    setResult(null);
+
+    const param_grid: Record<string, number[]> = {};
+    const fast = parseCsvNums(fastList);
+    const slow = parseCsvNums(slowList);
+    if (fast.length === 0 || slow.length === 0) {
+      setError("fast / slow 至少各填一个值");
+      return;
+    }
+    param_grid["fast"] = fast;
+    param_grid["slow"] = slow;
+
+    try {
+      const { task_id, total } = await api<{
+        task_id: string;
+        total: number;
+      }>("/api/backtest/optimize", {
+        method: "POST",
+        body: {
+          code,
+          start_date: start,
+          end_date: end,
+          strategy_id: strategyId,
+          param_grid,
+          metric,
+        },
+      });
+      setProgress({ current: 0, total, phase: "starting" });
+      closeRef.current?.();
+      closeRef.current = subscribeSSE(
+        `/api/backtest/optimize/${task_id}/events`,
+        {
+          onEvent: (ev) => {
+            if (ev.type === "progress") {
+              const p = ev.data as unknown as OptimizeProgress;
+              setProgress(p);
+              if (p.trial) {
+                setTrials((prev) => [...prev, p.trial!]);
+              }
+            } else if (ev.type === "done") {
+              setProgress(null);
+              setResult(ev.data?.result as OptimizeResultPayload);
+            } else if (ev.type === "error") {
+              setProgress(null);
+              setError(String(ev.data?.error ?? "网格搜索失败"));
+            }
+          },
+        },
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const cancel = () => {
+    closeRef.current?.();
+    closeRef.current = null;
+    setProgress(null);
+  };
+
   return (
-    <Frame title="grid_search" meta="异步任务 + SSE 进度">
-      <EmptyState
-        title="网格搜索（Sprint 2）"
-        description="后端 backtest.optimizer 已就绪；异步任务系统需要先落地"
-      />
-    </Frame>
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div className="lg:col-span-4 min-w-0">
+        <Frame title="grid_form" meta="param_grid + metric">
+          <div className="px-4 pb-4 space-y-3">
+            <Field label="标的代码">
+              <input
+                type="text"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                placeholder="000001"
+                className="w-full h-8 px-2.5 mono text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+              />
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="起始日期">
+                <input
+                  type="date"
+                  value={start}
+                  onChange={(e) => setStart(e.target.value)}
+                  className="w-full h-8 px-2.5 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+                />
+              </Field>
+              <Field label="结束日期">
+                <input
+                  type="date"
+                  value={end}
+                  onChange={(e) => setEnd(e.target.value)}
+                  className="w-full h-8 px-2.5 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+                />
+              </Field>
+            </div>
+            <Field label="策略">
+              <select
+                value={strategyId}
+                onChange={(e) => setStrategyId(e.target.value)}
+                className="w-full h-8 px-2.5 text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+              >
+                <option value="sma_cross">sma_cross</option>
+                <option value="mean_reversion">mean_reversion</option>
+              </select>
+            </Field>
+            <Field label="fast 列表（逗号分隔）">
+              <input
+                type="text"
+                value={fastList}
+                onChange={(e) => setFastList(e.target.value)}
+                placeholder="3,5,8"
+                className="w-full h-8 px-2.5 mono text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+              />
+            </Field>
+            <Field label="slow 列表（逗号分隔）">
+              <input
+                type="text"
+                value={slowList}
+                onChange={(e) => setSlowList(e.target.value)}
+                placeholder="15,20,30"
+                className="w-full h-8 px-2.5 mono text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+              />
+            </Field>
+            <Field label="排序指标">
+              <select
+                value={metric}
+                onChange={(e) => setMetric(e.target.value)}
+                className="w-full h-8 px-2.5 text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+              >
+                <option value="sharpe_ratio">sharpe_ratio</option>
+                <option value="total_return_pct">total_return_pct</option>
+                <option value="annual_return_pct">annual_return_pct</option>
+              </select>
+            </Field>
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={start_run}
+                disabled={isRunning}
+                className="flex-1 h-8 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium disabled:opacity-60 flex items-center justify-center gap-1.5"
+              >
+                <Play className="w-3.5 h-3.5" strokeWidth={2} fill="currentColor" />
+                {isRunning ? "运行中…" : "运行网格"}
+              </button>
+              {isRunning && (
+                <button
+                  type="button"
+                  onClick={cancel}
+                  className="h-8 px-3 border border-line-subtle hover:border-line text-[11.5px] text-ink-secondary"
+                >
+                  断开
+                </button>
+              )}
+            </div>
+            <p className="mono text-[10px] text-ink-tertiary">
+              组合数 = fast.length × slow.length（≤ 500）
+            </p>
+          </div>
+        </Frame>
+      </div>
+
+      <div className="lg:col-span-8 space-y-4 min-w-0">
+        {progress && <OptimizeProgressBar progress={progress} />}
+        {error && (
+          <div className="px-3 py-2 bg-down/5 border border-down/30 mono text-[11.5px] text-down">
+            ⚠ {error}
+          </div>
+        )}
+        {!progress && !result && trials.length === 0 && !error && (
+          <Frame title="grid_search" meta="左侧填好参数后运行">
+            <EmptyState
+              title="尚未运行"
+              description="组合数受限 ≤ 500；进度通过 SSE 实时推送"
+            />
+          </Frame>
+        )}
+        {(trials.length > 0 || result) && (
+          <Frame
+            title="trials"
+            meta={`${(result?.trials ?? trials).length} 组 · sorted by ${metric}`}
+          >
+            <TrialsTable
+              trials={result?.trials ?? trials}
+              metric={metric}
+              best={result?.best}
+            />
+          </Frame>
+        )}
+      </div>
+    </div>
   );
+}
+
+function OptimizeProgressBar({ progress }: { progress: OptimizeProgress }) {
+  const pct =
+    progress.total > 0
+      ? Math.min(100, Math.round((progress.current / progress.total) * 100))
+      : 0;
+  return (
+    <div className="border border-line-subtle bg-surface px-3 py-2.5">
+      <div className="flex items-center justify-between mono text-[11px] mb-1.5">
+        <span className="text-ink-secondary">
+          <span className="text-accent">●</span>{" "}
+          {progress.phase === "running"
+            ? `测试组合：${formatParams(progress.params)}`
+            : progress.phase === "init"
+              ? "初始化…"
+              : progress.phase}
+        </span>
+        <span className="text-ink-tertiary">
+          {progress.current} / {progress.total} · {pct}%
+        </span>
+      </div>
+      <div className="h-1.5 bg-line-subtle">
+        <div
+          className="h-full bg-accent transition-all duration-200 ease-out"
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function TrialsTable({
+  trials,
+  metric,
+  best,
+}: {
+  trials: OptimizeTrial[];
+  metric: string;
+  best?: OptimizeTrial;
+}) {
+  // 找出排序键的最值，用于颜色
+  const metricVals = trials.map(
+    (t) => (t.report as Record<string, number>)[metric] ?? 0,
+  );
+  const maxVal = Math.max(...metricVals);
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-[11.5px] min-w-[760px]">
+        <thead>
+          <tr className="border-b border-line-subtle bg-base/40">
+            <th className="label-caps text-left py-2 pl-3 font-medium">params</th>
+            <th className="label-caps text-right py-2 font-medium">{metric}</th>
+            <th className="label-caps text-right py-2 font-medium">return%</th>
+            <th className="label-caps text-right py-2 font-medium">dd%</th>
+            <th className="label-caps text-right py-2 font-medium">trades</th>
+            <th className="label-caps text-right py-2 pr-3 font-medium">win%</th>
+          </tr>
+        </thead>
+        <tbody>
+          {trials.map((t, i) => {
+            const m = (t.report as Record<string, number>)[metric] ?? 0;
+            const isBest =
+              best !== undefined && JSON.stringify(t.params) === JSON.stringify(best.params);
+            return (
+              <tr
+                key={i}
+                className={cn(
+                  "h-7 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30",
+                  isBest && "bg-accent/[0.06]",
+                )}
+              >
+                <td className="mono pl-3">
+                  {isBest && (
+                    <span className="mono text-[9.5px] px-1 mr-1.5 inline-flex items-center bg-accent/15 text-accent tracking-wider">
+                      BEST
+                    </span>
+                  )}
+                  {formatParams(t.params)}
+                </td>
+                <td
+                  className={cn(
+                    "mono text-right",
+                    m === maxVal ? "text-accent" : "text-ink-primary",
+                  )}
+                >
+                  {m.toFixed(3)}
+                </td>
+                <td
+                  className={cn(
+                    "mono text-right",
+                    t.report.total_return_pct > 0 && "text-up",
+                    t.report.total_return_pct < 0 && "text-down",
+                  )}
+                >
+                  {t.report.total_return_pct.toFixed(2)}
+                </td>
+                <td className="mono text-right text-down">
+                  {t.report.max_drawdown_pct.toFixed(2)}
+                </td>
+                <td className="mono text-right text-ink-secondary">
+                  {t.report.total_trades}
+                </td>
+                <td className="mono text-right pr-3 text-ink-secondary">
+                  {t.report.win_rate.toFixed(1)}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function parseCsvNums(s: string): number[] {
+  return s
+    .split(",")
+    .map((x) => x.trim())
+    .filter(Boolean)
+    .map((x) => Number(x))
+    .filter((x) => Number.isFinite(x));
+}
+
+function formatParams(p?: Record<string, unknown>): string {
+  if (!p) return "—";
+  return Object.entries(p)
+    .map(([k, v]) => `${k}=${v}`)
+    .join(" ");
 }
