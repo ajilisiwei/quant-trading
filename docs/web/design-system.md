@@ -221,28 +221,49 @@ calendar / date-picker / progress / skeleton
 
 #### 表格高度与滚动（强制）
 
-> **可能产生数据膨胀的表格 MUST 设置最大高度 + 内部滚动**，避免无限增长把页面撑出 viewport。
+按"是否分页"区分两条规则——**只能选一种高度边界**，避免双重压缩造成行间空白。
 
-约束：
+##### 1) 非分页表（一次性渲染，行数可能膨胀）
+
+容器 **必须** 设 `max-h` + 内部滚动，避免无限增长把页面撑出 viewport。
 
 - 容器 `max-h-[420px]`（默认）/ `max-h-[60vh]`（Detail / 主区表）/ `max-h-[300px]`（dashboard 侧栏 mini 表）
 - 容器 `overflow-y-auto`；横向数据多时同时 `overflow-x-auto + min-w-[N]px`
-- `<thead>` 必须 `sticky top-0 z-[1]` + 显式背景（`bg-surface` 或 `bg-elevated`）防止滚动时穿透
+- `<thead>` 必须 `sticky top-0 z-[1]` + 显式背景（`bg-surface` 或 `bg-elevated`）防止滚动穿透
 - 容器须有 1px `border-line-subtle` 让滚动区视觉闭合
-- 行数 ≤ 单屏（≈ 12 行）的表可不设 max-h；其他必设
-
-例：
 
 ```tsx
 <div className="overflow-x-auto overflow-y-auto max-h-[420px] border border-line-subtle">
   <table className="w-full text-[11px] min-w-[640px]">
-    <thead className="sticky top-0 z-[1] bg-surface">
-      ...
-    </thead>
-    <tbody>...</tbody>
+    <thead className="sticky top-0 z-[1] bg-surface">…</thead>
+    <tbody>…</tbody>
   </table>
 </div>
 ```
+
+##### 2) 分页表（pagination 已限定每页行数）
+
+**不要再叠 `max-h` / `overflow-y` / `sticky thead`**——pagination 已经是唯一高度边界。
+叠加会出现"20 行 × 28px = 560px 被压到 max-h=420px 内部滚动"的尴尬效果，
+下方看起来留白过多，并破坏 pagination 的语义。页面级别滚动负责整体溢出。
+
+- 容器 仅 `overflow-x-auto`（窄屏横向数据多时）+ 1px `border-line-subtle`
+- 不设 `max-h`、`overflow-y`、`sticky thead`
+- 高度由 `pageSize × 行高` 决定；pageSize 选项（20 / 50 / 100）隐含视觉规模
+
+```tsx
+<div className="overflow-x-auto border border-line-subtle">
+  <table className="w-full text-[11px] min-w-[640px]">
+    <thead>…</thead>
+    <tbody>…</tbody>
+  </table>
+</div>
+<Pagination ... />
+```
+
+##### 3) 行数 ≤ 单屏（≈ 12 行）的小表
+
+两种规则都不必。直接渲染，让自然高度收尾。
 
 ### 受控控件 — 严禁裸用 `<select>`
 
