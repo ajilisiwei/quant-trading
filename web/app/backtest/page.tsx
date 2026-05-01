@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Play, Plus, Trash2 } from "lucide-react";
 import { api, subscribeSSE } from "@/lib/api";
@@ -12,6 +12,7 @@ import type {
   PortfolioBacktestResult,
   SingleBacktestResult,
   Strategy,
+  SweepResult,
   WatchlistItem,
 } from "@/lib/types";
 import { PageHeader } from "@/components/domain/PageHeader";
@@ -28,7 +29,7 @@ import {
 } from "@/components/domain/States";
 import { EquityChart } from "@/components/domain/EquityChart";
 
-type TabId = "single" | "portfolio" | "optimize";
+type TabId = "single" | "portfolio" | "optimize" | "sweep";
 
 export default function BacktestPage() {
   const [tab, setTab] = useState<TabId>("single");
@@ -57,6 +58,7 @@ export default function BacktestPage() {
             { id: "single", label: "单股" },
             { id: "portfolio", label: "组合" },
             { id: "optimize", label: "网格搜索" },
+            { id: "sweep", label: "Watchlist Sweep" },
           ]}
         />
       </div>
@@ -64,6 +66,7 @@ export default function BacktestPage() {
       {tab === "single" && <SingleTab />}
       {tab === "portfolio" && <PortfolioTab />}
       {tab === "optimize" && <OptimizeTab />}
+      {tab === "sweep" && <SweepTab />}
     </div>
   );
 }
@@ -1541,4 +1544,260 @@ function formatParams(p?: Record<string, unknown>): string {
   return Object.entries(p)
     .map(([k, v]) => `${k}=${v}`)
     .join(" ");
+}
+
+// ─────────────────────────────────────────────────────────── //
+// Watchlist Sweep Tab — watchlist × 单策略一键 + 排序对比
+// ─────────────────────────────────────────────────────────── //
+type SortKey = "alpha" | "return" | "sharpe" | "dd";
+
+function SweepTab() {
+  const strategies = useQuery({
+    queryKey: ["strategies"],
+    queryFn: () => api<ListResult<Strategy>>("/api/strategies"),
+  });
+  const [strategyId, setStrategyId] = useState("sma_cross");
+  const [params, setParams] = useState<Record<string, number>>({});
+  const [start, setStart] = useState("2024-01-01");
+  const [end, setEnd] = useState("2025-12-31");
+  const [initialCash, setInitialCash] = useState(100_000);
+  const [sortBy, setSortBy] = useState<SortKey>("alpha");
+
+  const currentStrat = strategies.data?.items.find((s) => s.id === strategyId);
+  useEffect(() => {
+    if (!currentStrat) return;
+    setParams((prev) => {
+      const next = { ...prev };
+      for (const p of currentStrat.params) {
+        if (next[p.name] === undefined) next[p.name] = Number(p.default);
+      }
+      return next;
+    });
+  }, [strategyId, currentStrat?.id]);
+
+  const run = useMutation({
+    mutationFn: (body: object) =>
+      api<SweepResult>("/api/backtest/sweep", { method: "POST", body }),
+  });
+
+  const submit = () =>
+    run.mutate({
+      start_date: start,
+      end_date: end,
+      strategy_id: strategyId,
+      params,
+      initial_cash: initialCash,
+      commission: 0.00025,
+    });
+
+  const sortedItems = useMemo(() => {
+    if (!run.data?.items) return [];
+    const items = [...run.data.items];
+    items.sort((a, b) => {
+      if (!a.ok && !b.ok) return 0;
+      if (!a.ok) return 1;
+      if (!b.ok) return -1;
+      const va =
+        sortBy === "alpha" ? (a.alpha_pct ?? 0)
+        : sortBy === "return" ? (a.report?.total_return_pct ?? 0)
+        : sortBy === "sharpe" ? (a.report?.sharpe_ratio ?? 0)
+        : -(a.report?.max_drawdown_pct ?? 0);  // dd 正值 → 倒序（低回撤排前）
+      const vb =
+        sortBy === "alpha" ? (b.alpha_pct ?? 0)
+        : sortBy === "return" ? (b.report?.total_return_pct ?? 0)
+        : sortBy === "sharpe" ? (b.report?.sharpe_ratio ?? 0)
+        : -(b.report?.max_drawdown_pct ?? 0);
+      return vb - va;
+    });
+    return items;
+  }, [run.data, sortBy]);
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div className="lg:col-span-4 min-w-0">
+        <Frame title="sweep_form" meta="watchlist × 单策略">
+          <div className="px-4 pb-4 space-y-3">
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="起始日期">
+                <input
+                  type="date"
+                  value={start}
+                  onChange={(e) => setStart(e.target.value)}
+                  className="w-full h-8 px-2.5 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+                />
+              </Field>
+              <Field label="结束日期">
+                <input
+                  type="date"
+                  value={end}
+                  onChange={(e) => setEnd(e.target.value)}
+                  className="w-full h-8 px-2.5 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+                />
+              </Field>
+            </div>
+            <Field label="策略">
+              {strategies.data && (
+                <Select
+                  value={strategyId}
+                  onChange={setStrategyId}
+                  wrapperClassName="w-full"
+                  aria-label="策略"
+                >
+                  {strategies.data.items.map((s) => (
+                    <option key={s.id} value={s.id}>{s.name}</option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            {currentStrat && currentStrat.params.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-line-subtle">
+                <div className="label-caps">参数</div>
+                {currentStrat.params.map((p) => (
+                  <div key={p.name} className="flex items-center justify-between gap-2">
+                    <span className="mono text-[11px] text-ink-secondary flex-1">
+                      {p.label ?? p.name}
+                    </span>
+                    <input
+                      type="number"
+                      value={params[p.name] ?? p.default}
+                      onChange={(e) =>
+                        setParams({ ...params, [p.name]: parseFloat(e.target.value) })
+                      }
+                      step={p.step ?? 1}
+                      className="h-7 w-24 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+            <Field label="每只初始资金">
+              <input
+                type="number"
+                value={initialCash}
+                onChange={(e) => setInitialCash(parseFloat(e.target.value) || 0)}
+                step={10000}
+                className="w-full h-8 px-2.5 mono text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+              />
+            </Field>
+            <button
+              type="button"
+              onClick={submit}
+              disabled={run.isPending}
+              className="w-full h-8 mt-2 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium disabled:opacity-60 flex items-center justify-center gap-1.5"
+            >
+              <Play className="w-3.5 h-3.5" strokeWidth={2} fill="currentColor" />
+              {run.isPending ? "运行中…" : "Sweep watchlist"}
+            </button>
+            {run.error && <ErrorBanner error={run.error} />}
+            <p className="mono text-[10px] text-ink-tertiary">
+              对当前 watchlist 全量逐只跑同一策略，对比筛选最适合的标的。
+            </p>
+          </div>
+        </Frame>
+      </div>
+
+      <div className="lg:col-span-8 space-y-4 min-w-0">
+        {!run.data && !run.isPending && !run.error && (
+          <Frame title="watchlist_sweep" meta="">
+            <EmptyState
+              title="尚未运行"
+              description="左侧选策略 + 区间，一键 watchlist sweep"
+            />
+          </Frame>
+        )}
+        {run.isPending && (
+          <Frame title="watchlist_sweep" meta="计算中…">
+            <SectionSkeleton height={260} />
+          </Frame>
+        )}
+        {run.data && (
+          <Frame
+            title="watchlist_sweep"
+            meta={`${run.data.items.length} 只 · 按 ${sortBy} 排序`}
+          >
+            <div className="px-3 pb-3">
+              <div className="mb-2 flex items-center gap-2 mono text-[11px] text-ink-tertiary">
+                排序：
+                {(["alpha", "return", "sharpe", "dd"] as SortKey[]).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setSortBy(k)}
+                    className={cn(
+                      "h-6 px-2 border tracking-wider uppercase",
+                      sortBy === k
+                        ? "border-accent text-accent bg-accent/[0.08]"
+                        : "border-line-subtle text-ink-tertiary hover:text-ink-secondary",
+                    )}
+                  >
+                    {k}
+                  </button>
+                ))}
+              </div>
+              <div className="overflow-x-auto overflow-y-auto border border-line-subtle max-h-[calc(100vh-540px)] min-h-[300px]">
+                <table className="w-full text-[11.5px] min-w-[760px]">
+                  <thead className="sticky top-0 z-[1] bg-surface">
+                    <tr className="border-b border-line-subtle bg-base/40">
+                      <th className="label-caps text-left py-2 pl-3 font-medium">code</th>
+                      <th className="label-caps text-left py-2 font-medium">名称</th>
+                      <th className="label-caps text-right py-2 font-medium">return%</th>
+                      <th className="label-caps text-right py-2 font-medium">B&H%</th>
+                      <th className="label-caps text-right py-2 font-medium">α%</th>
+                      <th className="label-caps text-right py-2 font-medium">sharpe</th>
+                      <th className="label-caps text-right py-2 font-medium">dd%</th>
+                      <th className="label-caps text-right py-2 pr-3 font-medium">trades</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sortedItems.map((it) => (
+                      <tr
+                        key={it.code}
+                        className={cn(
+                          "h-7 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30",
+                          !it.ok && "opacity-50",
+                        )}
+                      >
+                        <td className="mono text-ink-primary pl-3">{it.code}</td>
+                        <td className="truncate max-w-[120px]">{it.name || "—"}</td>
+                        {it.ok && it.report ? (
+                          <>
+                            <td className={cn("mono text-right", changeColor(it.report.total_return_pct))}>
+                              {formatPercent(it.report.total_return_pct, { sign: false })}
+                            </td>
+                            <td className="mono text-right text-ink-tertiary">
+                              {it.baseline_return_pct !== undefined
+                                ? formatPercent(it.baseline_return_pct, { sign: false })
+                                : "—"}
+                            </td>
+                            <td className={cn("mono text-right", changeColor(it.alpha_pct ?? 0))}>
+                              {it.alpha_pct !== undefined
+                                ? formatPercent(it.alpha_pct)
+                                : "—"}
+                            </td>
+                            <td className="mono text-right">
+                              {it.report.sharpe_ratio.toFixed(2)}
+                            </td>
+                            <td className="mono text-right text-down">
+                              {formatPercent(it.report.max_drawdown_pct, { sign: false })}
+                            </td>
+                            <td className="mono text-right pr-3 text-ink-secondary">
+                              {it.report.total_trades}
+                            </td>
+                          </>
+                        ) : (
+                          <td colSpan={6} className="text-ink-tertiary text-[10.5px] pr-3">
+                            {it.error ?? "—"}
+                          </td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </Frame>
+        )}
+      </div>
+    </div>
+  );
 }

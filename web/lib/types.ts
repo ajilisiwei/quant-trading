@@ -335,6 +335,25 @@ export interface PortfolioBacktestRequest {
   commission: number;
 }
 
+export interface SweepItem {
+  code: string;
+  name: string;
+  ok: boolean;
+  error?: string;
+  report?: PerfReport;
+  baseline_return_pct?: number;
+  alpha_pct?: number;
+}
+
+export interface SweepResult {
+  items: SweepItem[];
+  total: number;
+  strategy_id: string;
+  start_date: string;
+  end_date: string;
+  note?: string;
+}
+
 // ─────────────────────────────────────────────────────────── //
 // Signals
 // ─────────────────────────────────────────────────────────── //

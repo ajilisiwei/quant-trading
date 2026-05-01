@@ -471,3 +471,90 @@ def optimize_status(task_id: str) -> Envelope:
     if task is None:
         return success({"status": "not_found"})
     return success(task.as_dict())
+
+
+# ---------------------------------------------------------------------- #
+# Watchlist Sweep — watchlist × 单策略一次跑完
+# ---------------------------------------------------------------------- #
+class SweepRequest(BaseModel):
+    """Watchlist sweep 请求体."""
+
+    start_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    end_date: str = Field(..., pattern=r"^\d{4}-\d{2}-\d{2}$")
+    strategy_id: str = Field(..., min_length=1)
+    params: dict[str, Any] = Field(default_factory=dict)
+    initial_cash: float = Field(100_000.0, gt=0)
+    commission: float = Field(0.00025, ge=0, le=1)
+
+
+@router.post(
+    "/sweep",
+    response_model=Envelope,
+    summary="Watchlist × 单策略 sweep — 每只股票各跑一次单股回测，统一返回排序表",
+)
+def watchlist_sweep(body: SweepRequest) -> Envelope:
+    """对当前 watchlist 全量逐只跑单股回测，返回每只的关键指标 + buy-and-hold 基准.
+
+    交易员典型用法：周末选股 — 一键看 watchlist 里哪些股票跟当前策略匹配。
+    """
+    from api.routers.market import _read_watchlist
+    cls = _STRATEGY_REGISTRY.get(body.strategy_id)
+    if cls is None:
+        raise APIError(f"未知策略 {body.strategy_id}", code=Code.BAD_REQUEST)
+    watchlist = _read_watchlist()
+    if not watchlist:
+        return success({"items": [], "total": 0, "note": "watchlist 为空"})
+
+    start = body.start_date.replace("-", "")
+    end = body.end_date.replace("-", "")
+    safe_params = {**body.params, "log_enabled": False}
+
+    items: list[dict[str, Any]] = []
+    for w in watchlist:
+        code = w["code"]
+        name = w.get("name", "")
+        try:
+            cerebro = bt.Cerebro()
+            cerebro.broker.setcash(body.initial_cash)
+            cerebro.broker.setcommission(commission=body.commission)
+            feed = load_backtrader_data(
+                stock_code=code, start_date=start, end_date=end, name=code
+            )
+            cerebro.adddata(feed, name=code)
+            cerebro.addstrategy(cls, **safe_params)
+            attach_analyzers(cerebro)
+            results = cerebro.run()
+            final_value = cerebro.broker.getvalue()
+            report = analyze_performance(
+                strategy=results[0],
+                initial_cash=body.initial_cash,
+                final_value=final_value,
+            )
+            # buy-and-hold 基准
+            _, baseline_ret = _build_buy_and_hold_baseline(
+                code, start, end, body.initial_cash, commission=body.commission
+            )
+            items.append({
+                "code": code,
+                "name": name,
+                "report": report.as_dict(),
+                "baseline_return_pct": baseline_ret,
+                "alpha_pct": report.total_return_pct - baseline_ret,
+                "ok": True,
+            })
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("sweep %s 失败: %s", code, exc)
+            items.append({
+                "code": code,
+                "name": name,
+                "ok": False,
+                "error": str(exc),
+            })
+
+    return success({
+        "items": items,
+        "total": len(items),
+        "strategy_id": body.strategy_id,
+        "start_date": body.start_date,
+        "end_date": body.end_date,
+    })
