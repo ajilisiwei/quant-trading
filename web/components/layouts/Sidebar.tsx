@@ -11,6 +11,7 @@ import {
   Wallet,
   Shield,
   Settings,
+  Microscope,
   ChevronsUpDown,
   X,
 } from "lucide-react";
@@ -27,6 +28,7 @@ interface NavItem {
 const NAV: NavItem[] = [
   { label: "控制台", href: "/dashboard", icon: LayoutDashboard },
   { label: "行情", href: "/market", icon: TrendingUp },
+  { label: "研究", href: "/research", icon: Microscope },
   { label: "回测", href: "/backtest", icon: Activity },
   { label: "信号", href: "/signals", icon: Radio },
   { label: "账户", href: "/account", icon: Wallet },

@@ -40,6 +40,7 @@ from api.routers import (
     data as data_router,
     health,
     market,
+    research,
     risk,
     settings as settings_router,
     signals,
@@ -167,6 +168,7 @@ def create_app() -> FastAPI:
     app.include_router(signals.router)
     app.include_router(backtest.router)
     app.include_router(data_router.router)
+    app.include_router(research.router)
 
     return app
 

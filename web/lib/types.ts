@@ -434,3 +434,106 @@ export interface ScanRunSummary {
   passed: number;
   blocked: number;
 }
+
+// ─────────────────────────────────────────────────────────── //
+// Research / 选股
+// ─────────────────────────────────────────────────────────── //
+export type ResearchSignal =
+  | "STRONG_BUY"
+  | "BUY"
+  | "HOLD"
+  | "WAIT"
+  | "SELL"
+  | "STRONG_SELL";
+
+export type MaAlignmentLabel =
+  | "STRONG_BULL"
+  | "BULL"
+  | "WEAK_BULL"
+  | "CONSOLIDATION"
+  | "WEAK_BEAR"
+  | "BEAR"
+  | "STRONG_BEAR";
+
+export interface ResearchIndicators {
+  ma: {
+    label: MaAlignmentLabel;
+    ma5: number;
+    ma10: number;
+    ma20: number;
+    ma60: number | null;
+    strength: number;
+  };
+  bias: {
+    bias_ma5_pct: number;
+    bias_ma10_pct: number;
+    bias_ma20_pct: number;
+    label: "EXTREME_HIGH" | "HIGH" | "NEUTRAL" | "LOW" | "EXTREME_LOW";
+    chasing: boolean;
+  };
+  volume: {
+    last: number;
+    avg_5d: number;
+    ratio: number;
+    label: "HEAVY_VOLUME" | "NORMAL" | "SHRINK" | "EXTREME_SHRINK";
+  };
+  macd: {
+    dif: number;
+    dea: number;
+    bar: number;
+    cross: "GOLDEN_CROSS" | "DEATH_CROSS" | "NONE";
+    above_zero: boolean;
+  };
+  rsi: {
+    rsi6: number;
+    rsi14: number;
+    label: "OVERSOLD" | "WEAK" | "NEUTRAL" | "STRONG" | "OVERBOUGHT";
+  };
+  support_resistance: {
+    support: number;
+    resistance: number;
+    distance_to_support_pct: number;
+    distance_to_resistance_pct: number;
+  };
+}
+
+export interface ResearchScore {
+  code: string;
+  name: string;
+  last_date: string;
+  last_close: number;
+  score: number;
+  signal: ResearchSignal;
+  sub_scores: Record<string, number>;
+  reasons: string[];
+  risks: string[];
+  indicators: ResearchIndicators;
+}
+
+export interface ResearchScanRow extends Partial<ResearchScore> {
+  code: string;
+  name: string;
+  ok: boolean;
+  error?: string | null;
+}
+
+export interface ResearchScanResult {
+  items: ResearchScanRow[];
+  total: number;
+  ok: number;
+  failed: number;
+  lookback_days?: number;
+  note?: string;
+}
+
+export interface Playbook {
+  id: string;
+  name: string;
+  regime: string;
+  summary: string;
+  entry_signals: string[];
+  exit_signals: string[];
+  position_sizing: string;
+  risks: string[];
+  backtest_id: string;
+}
