@@ -28,3 +28,5 @@ portfolio:
       name: "平安银行"
     - code: "600519"
       name: "贵州茅台"
+    - code: "600506"
+      name: "统一股份"
