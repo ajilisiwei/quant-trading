@@ -5,7 +5,10 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
 
 from api.auth import require_token
 from api.deps import get_broker
@@ -109,3 +112,95 @@ def list_snapshots(
         for s in snapshots
     ]
     return success({"items": items, "total": len(items)})
+
+
+# ---------------------------------------------------------------------- #
+# POST /api/account/manual_order
+# ---------------------------------------------------------------------- #
+class ManualOrderRequest(BaseModel):
+    """手动模拟下单请求体."""
+
+    code: str = Field(..., min_length=1, max_length=32, description="股票代码 / 加密交易对")
+    name: str = Field("", max_length=64, description="标的名称（仅展示）")
+    side: Literal["BUY", "SELL"]
+    price: float = Field(..., gt=0, description="成交价")
+    qty: float = Field(..., gt=0, description="数量；A 股整股 / 加密浮点")
+    note: str = Field("", max_length=128, description="备注")
+    market: str = Field("ASHARE", min_length=1, max_length=32)
+    currency: str = Field("RMB", min_length=1, max_length=8)
+
+
+@router.post(
+    "/manual_order",
+    response_model=Envelope,
+    summary="手动模拟下单",
+    description=(
+        "在 PaperBroker 上立即按 ``price`` 成交。"
+        "现金不足 / 持仓不足 / 参数非法时返回 422 + 错误码。"
+    ),
+)
+def manual_order(
+    body: ManualOrderRequest,
+    broker: PaperBroker = Depends(get_broker),
+) -> Envelope:
+    trade = broker.submit_order(
+        code=body.code,
+        name=body.name,
+        side=body.side,
+        price=body.price,
+        qty=body.qty,
+        note=body.note,
+        market=body.market.upper(),
+        currency=body.currency.upper(),
+    )
+    return success(
+        {
+            "id": trade.id,
+            "code": trade.code,
+            "name": trade.name,
+            "side": trade.side,
+            "price": trade.price,
+            "qty": trade.qty,
+            "commission": trade.commission,
+            "cash_delta": trade.cash_delta,
+            "note": trade.note,
+            "submitted_at": trade.submitted_at.isoformat(),
+            "market": trade.market,
+            "currency": trade.currency,
+        }
+    )
+
+
+# ---------------------------------------------------------------------- #
+# POST /api/account/snapshot
+# ---------------------------------------------------------------------- #
+class TakeSnapshotRequest(BaseModel):
+    """主动写入一份快照."""
+
+    date: str | None = Field(None, description="YYYY-MM-DD；缺省则用今天")
+    prices: dict[str, float] = Field(
+        default_factory=dict,
+        description="{code: last_close}；缺失时持仓估值用成本兜底",
+    )
+
+
+@router.post(
+    "/snapshot",
+    response_model=Envelope,
+    summary="立即写入净值快照",
+)
+def take_snapshot(
+    body: TakeSnapshotRequest | None = None,
+    broker: PaperBroker = Depends(get_broker),
+) -> Envelope:
+    payload = body or TakeSnapshotRequest()
+    snap = broker.take_snapshot(prices=payload.prices, date=payload.date)
+    return success(
+        {
+            "date": snap.date,
+            "portfolio_value": snap.portfolio_value,
+            "cash": snap.cash,
+            "positions_value": snap.positions_value,
+            "currency": snap.currency,
+        }
+    )

@@ -28,10 +28,17 @@ from api.auth import get_or_create_token
 from api.errors import (
     APIError,
     api_error_handler,
+    broker_error_handler,
     unhandled_error_handler,
     validation_error_handler,
 )
-from api.routers import account, health
+from api.routers import account, dashboard, health
+from broker.paper import (
+    BrokerError,
+    InsufficientCash,
+    InsufficientPosition,
+    InvalidOrder,
+)
 
 
 # ---------------------------------------------------------------------- #
@@ -99,11 +106,19 @@ def create_app() -> FastAPI:
     # ---- 异常处理器 ---------------------------------------------------- #
     app.add_exception_handler(APIError, api_error_handler)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
+    # broker 业务异常 → 422 + 具体错误码
+    app.add_exception_handler(BrokerError, broker_error_handler)
+    app.add_exception_handler(InsufficientCash, broker_error_handler)
+    app.add_exception_handler(InsufficientPosition, broker_error_handler)
+    app.add_exception_handler(InvalidOrder, broker_error_handler)
+    app.add_exception_handler(ValueError, broker_error_handler)
+    # 兜底（生产环境捕获所有未处理异常）
     app.add_exception_handler(Exception, unhandled_error_handler)
 
     # ---- 路由 --------------------------------------------------------- #
     app.include_router(health.router)
     app.include_router(account.router)
+    app.include_router(dashboard.router)
 
     return app
 

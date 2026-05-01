@@ -167,3 +167,137 @@ class TestEnvelope:
         assert body["ok"] is False
         assert body["error"]["code"] == "BAD_REQUEST"
         assert "errors" in body["error"]["details"]
+
+
+# ---------------------------------------------------------------------- #
+# POST /api/account/manual_order
+# ---------------------------------------------------------------------- #
+class TestManualOrder:
+    def test_buy_succeeds_and_persists(
+        self, client: TestClient, auth_headers: dict, broker: PaperBroker
+    ) -> None:
+        body = {
+            "code": "600519",
+            "name": "贵州茅台",
+            "side": "BUY",
+            "price": 1700.0,
+            "qty": 10,
+            "note": "manual",
+        }
+        response = client.post(
+            "/api/account/manual_order", json=body, headers=auth_headers
+        )
+        assert response.status_code == 200
+        trade = response.json()["data"]
+        assert trade["side"] == "BUY"
+        assert trade["qty"] == 10
+        assert trade["cash_delta"] < 0
+
+        # broker 状态确实改变
+        assert "600519" in broker.get_positions({})
+
+    def test_insufficient_cash_returns_422(
+        self, client: TestClient, auth_headers: dict
+    ) -> None:
+        body = {
+            "code": "600519",
+            "name": "X",
+            "side": "BUY",
+            "price": 100000.0,
+            "qty": 100,
+        }
+        response = client.post(
+            "/api/account/manual_order", json=body, headers=auth_headers
+        )
+        assert response.status_code == 422
+        envelope = response.json()
+        assert envelope["ok"] is False
+        assert envelope["error"]["code"] == "INSUFFICIENT_CASH"
+
+    def test_insufficient_position_returns_422(
+        self, client: TestClient, auth_headers: dict
+    ) -> None:
+        body = {
+            "code": "999999",
+            "name": "X",
+            "side": "SELL",
+            "price": 10.0,
+            "qty": 100,
+        }
+        response = client.post(
+            "/api/account/manual_order", json=body, headers=auth_headers
+        )
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "INSUFFICIENT_POSITION"
+
+    def test_invalid_side_returns_400(
+        self, client: TestClient, auth_headers: dict
+    ) -> None:
+        body = {"code": "X", "side": "HOLD", "price": 10.0, "qty": 1}
+        response = client.post(
+            "/api/account/manual_order", json=body, headers=auth_headers
+        )
+        assert response.status_code == 400
+        assert response.json()["error"]["code"] == "BAD_REQUEST"
+
+    def test_zero_qty_returns_400(
+        self, client: TestClient, auth_headers: dict
+    ) -> None:
+        body = {"code": "X", "side": "BUY", "price": 10.0, "qty": 0}
+        response = client.post(
+            "/api/account/manual_order", json=body, headers=auth_headers
+        )
+        assert response.status_code == 400
+
+    def test_crypto_fractional_qty(
+        self, client: TestClient, auth_headers: dict, broker: PaperBroker
+    ) -> None:
+        body = {
+            "code": "BTC/USDT",
+            "name": "Bitcoin",
+            "side": "BUY",
+            "price": 50000.0,
+            "qty": 0.001,
+            "market": "BINANCE",
+            "currency": "USDT",
+        }
+        response = client.post(
+            "/api/account/manual_order", json=body, headers=auth_headers
+        )
+        assert response.status_code == 200
+        trade = response.json()["data"]
+        assert trade["qty"] == pytest.approx(0.001)
+        assert trade["market"] == "BINANCE"
+        assert trade["currency"] == "USDT"
+
+
+# ---------------------------------------------------------------------- #
+# POST /api/account/snapshot
+# ---------------------------------------------------------------------- #
+class TestTakeSnapshot:
+    def test_default_today(
+        self, client: TestClient, auth_headers: dict
+    ) -> None:
+        response = client.post(
+            "/api/account/snapshot", headers=auth_headers
+        )
+        assert response.status_code == 200
+        snap = response.json()["data"]
+        assert "date" in snap
+        assert snap["portfolio_value"] == 1_000_000.0
+
+    def test_explicit_date_and_prices(
+        self,
+        client: TestClient,
+        auth_headers: dict,
+        broker: PaperBroker,
+    ) -> None:
+        broker.submit_order("000001", "平安", "BUY", 10.0, 100)
+        body = {"date": "2026-04-30", "prices": {"000001": 12.0}}
+        response = client.post(
+            "/api/account/snapshot", json=body, headers=auth_headers
+        )
+        snap = response.json()["data"]
+        assert snap["date"] == "2026-04-30"
+        # cash 98999.75 + market_value 1200 = 100199.75
+        assert snap["portfolio_value"] == pytest.approx(1_000_199.75)

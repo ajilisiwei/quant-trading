@@ -137,6 +137,15 @@ async def validation_error_handler(
     )
 
 
+async def broker_error_handler(_request: Request, exc: Exception) -> JSONResponse:
+    """处理 broker / risk / 业务层抛出的可恢复异常."""
+    code, message = map_broker_error(exc)
+    return JSONResponse(
+        status_code=http_status_for(code),
+        content=failure(code, message).model_dump(mode="json"),
+    )
+
+
 async def unhandled_error_handler(_request: Request, exc: Exception) -> JSONResponse:
     """兜底：所有未明确处理的异常都翻译为统一信封 + 记日志."""
     code, message = map_broker_error(exc)
@@ -157,6 +166,7 @@ __all__ = [
     "http_status_for",
     "map_broker_error",
     "api_error_handler",
+    "broker_error_handler",
     "validation_error_handler",
     "unhandled_error_handler",
 ]

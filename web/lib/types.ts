@@ -60,3 +60,28 @@ export interface HealthData {
   version: string;
   ts: string;
 }
+
+export interface DashboardSummary {
+  account: AccountSummary;
+  trades_count: number;
+  snapshots_count: number;
+  last_snapshot: string | null;
+  system_health: {
+    data: { status: string; last_update: string | null };
+    broker: { status: string; db_size_kb: number; trades_count: number };
+    feishu: { status: string; configured: boolean };
+    tasks: { status: string; last_run: string | null };
+  };
+  ts: string;
+}
+
+export interface ManualOrderRequest {
+  code: string;
+  name: string;
+  side: "BUY" | "SELL";
+  price: number;
+  qty: number;
+  note?: string;
+  market?: string;
+  currency?: string;
+}

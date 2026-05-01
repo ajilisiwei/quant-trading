@@ -1,24 +1,38 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Camera, Plus } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import {
   formatAmount,
   formatPercent,
-  formatChangeArrow,
-  changeColor,
   formatQuantity,
   formatTimestamp,
+  formatChangeArrow,
+  changeColor,
 } from "@/lib/format";
-import { cn } from "@/lib/cn";
 import type {
   AccountSummary,
   ListResult,
   PositionItem,
+  SnapshotItem,
   TradeItem,
 } from "@/lib/types";
+import { Frame } from "@/components/domain/Frame";
+import { Tabs } from "@/components/domain/Tabs";
+import { AllocationBar } from "@/components/domain/AllocationBar";
+import { EquityChart } from "@/components/domain/EquityChart";
+import { ManualOrderDialog } from "@/components/domain/ManualOrderDialog";
+
+type TabId = "positions" | "trades" | "equity";
 
 export default function AccountPage() {
+  const [tab, setTab] = useState<TabId>("positions");
+  const [orderOpen, setOrderOpen] = useState(false);
+  const queryClient = useQueryClient();
+
   const account = useQuery({
     queryKey: ["account"],
     queryFn: () => api<AccountSummary>("/api/account"),
@@ -32,107 +46,454 @@ export default function AccountPage() {
   const trades = useQuery({
     queryKey: ["account", "trades"],
     queryFn: () =>
-      api<ListResult<TradeItem>>("/api/account/trades?limit=20"),
+      api<ListResult<TradeItem>>("/api/account/trades?limit=50"),
   });
 
+  const snapshots = useQuery({
+    queryKey: ["account", "snapshots", 60],
+    queryFn: () =>
+      api<ListResult<SnapshotItem>>("/api/account/snapshots?limit=60"),
+    enabled: tab === "equity",
+  });
+
+  const takeSnapshot = useMutation({
+    mutationFn: () =>
+      api("/api/account/snapshot", { method: "POST", body: {} }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["account"] });
+      queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    },
+  });
+
+  const a = account.data;
+
   return (
-    <div>
+    <div className="space-y-5">
       {/* PageHeader */}
-      <header className="border-b border-line-subtle pb-3 mb-5">
-        <div className="flex items-center gap-2 mb-1">
-          <h1 className="text-[18px] font-medium tracking-tight">PAPER 账户</h1>
-          <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
-            SQLite
-          </span>
+      <header className="flex items-end justify-between border-b border-line-subtle pb-3">
+        <div>
+          <div className="flex items-center gap-2.5 mb-1">
+            <h1 className="text-[18px] font-medium tracking-tight">PAPER 账户</h1>
+            <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
+              SQLite
+            </span>
+            {(account.isFetching || takeSnapshot.isPending) && (
+              <span className="mono text-[10px] text-accent pulse-soft">
+                syncing…
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2 mono text-[10.5px] text-ink-tertiary">
+            <span>data/paper_account.db</span>
+            {a && (
+              <>
+                <span className="w-1 h-1 rounded-full bg-ink-muted" />
+                <span>{a.currency}</span>
+                <span className="w-1 h-1 rounded-full bg-ink-muted" />
+                <span>初始 {formatAmount(a.initial_cash, a.currency)}</span>
+              </>
+            )}
+          </div>
         </div>
-        <p className="text-[11.5px] mono text-ink-tertiary">
-          GET /api/account · /positions · /trades · 端到端验证页
-        </p>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => takeSnapshot.mutate()}
+            disabled={takeSnapshot.isPending}
+            className="h-8 px-3 border border-line-subtle hover:border-line bg-surface text-[12px] text-ink-secondary flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Camera className="w-3.5 h-3.5" strokeWidth={1.5} />
+            {takeSnapshot.isPending ? "写入中…" : "立即快照"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setOrderOpen(true)}
+            className="h-8 px-3 bg-accent hover:bg-accent-hover text-base text-[12px] font-medium flex items-center gap-1.5"
+          >
+            <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+            手动模拟买入
+          </button>
+        </div>
       </header>
 
-      {/* Account Summary */}
-      <section className="mb-5">
-        <SectionHeader title="账户综合" loading={account.isFetching} />
-        {account.isLoading && <SkeletonRow height={120} />}
-        {account.error && <ErrorBanner error={account.error} />}
-        {account.data && <AccountSummaryCard data={account.data} />}
-      </section>
+      {/* Hero NAV */}
+      {a && <NavHero account={a} />}
 
-      {/* Positions */}
-      <section className="mb-5">
-        <SectionHeader
-          title="持仓"
-          count={positions.data?.total}
-          loading={positions.isFetching}
-        />
-        {positions.isLoading && <SkeletonRow height={80} />}
-        {positions.error && <ErrorBanner error={positions.error} />}
-        {positions.data && (
-          <PositionsTable items={positions.data.items} />
-        )}
-      </section>
+      {/* Allocation */}
+      {a && positions.data && (
+        <Frame title="composition" meta={`${positions.data.total} positions + cash`}>
+          <div className="px-4 pb-4">
+            <AllocationBar
+              segments={[
+                { label: "现金", value: a.cash, color: "#3A3F47" },
+                ...positions.data.items.map((p, i) => ({
+                  label: `${p.name} (${p.code})`,
+                  value: p.market_value,
+                  color: ["#10B981", "#3B82F6", "#F59E0B", "#A855F7"][i % 4],
+                })),
+              ]}
+              total={a.portfolio_value}
+              currency={a.currency}
+            />
+          </div>
+        </Frame>
+      )}
 
-      {/* Recent Trades */}
-      <section className="mb-5">
-        <SectionHeader
-          title="近期成交"
-          count={trades.data?.total}
-          loading={trades.isFetching}
-        />
-        {trades.isLoading && <SkeletonRow height={80} />}
-        {trades.error && <ErrorBanner error={trades.error} />}
-        {trades.data && <TradesTable items={trades.data.items} />}
-      </section>
+      {/* Tabs */}
+      <Tabs
+        active={tab}
+        onChange={(id) => setTab(id as TabId)}
+        tabs={[
+          { id: "positions", label: "Positions", badge: positions.data?.total ?? 0 },
+          { id: "trades", label: "Trades", badge: trades.data?.total ?? 0 },
+          { id: "equity", label: "Equity" },
+        ]}
+      />
+
+      {/* Tab content */}
+      {tab === "positions" && (
+        <Frame title="open_positions" meta="paper">
+          {positions.isLoading && <SkeletonRow />}
+          {positions.error && <ErrorBanner error={positions.error} />}
+          {positions.data && positions.data.items.length === 0 && (
+            <EmptyState
+              title="PAPER 账户当前空仓"
+              description={
+                a
+                  ? `现金 ${formatAmount(a.cash, a.currency)} · 等下次扫描触发买入`
+                  : "等下次扫描触发买入"
+              }
+              ctaLabel="手动模拟买入"
+              onCta={() => setOrderOpen(true)}
+            />
+          )}
+          {positions.data && positions.data.items.length > 0 && a && (
+            <PositionsTable items={positions.data.items} totalValue={a.portfolio_value} />
+          )}
+        </Frame>
+      )}
+
+      {tab === "trades" && (
+        <Frame title="trade_ledger" meta={`${trades.data?.total ?? 0} fills`}>
+          {trades.isLoading && <SkeletonRow />}
+          {trades.error && <ErrorBanner error={trades.error} />}
+          {trades.data && trades.data.items.length === 0 && (
+            <EmptyState
+              title="无成交记录"
+              description="点 [手动模拟买入] 或等扫描信号自动成交"
+              ctaLabel="手动模拟买入"
+              onCta={() => setOrderOpen(true)}
+            />
+          )}
+          {trades.data && trades.data.items.length > 0 && (
+            <TradesTable items={trades.data.items} />
+          )}
+        </Frame>
+      )}
+
+      {tab === "equity" && (
+        <Frame title="equity_curve" meta="60d snapshots">
+          <div className="px-3 pb-4">
+            {snapshots.isLoading && (
+              <div className="h-[280px] bg-elevated/30 animate-pulse" />
+            )}
+            {snapshots.error && <ErrorBanner error={snapshots.error} />}
+            {snapshots.data && (
+              <EquityChart
+                data={snapshots.data.items}
+                currency={a?.currency ?? "RMB"}
+                baseline={a?.initial_cash}
+                height={280}
+              />
+            )}
+          </div>
+        </Frame>
+      )}
+
+      <ManualOrderDialog
+        open={orderOpen}
+        onClose={() => setOrderOpen(false)}
+        defaultCurrency={a?.currency ?? "RMB"}
+        cash={a?.cash}
+      />
     </div>
   );
 }
 
 // ─────────────────────────────────────────────────────────── //
-// Components
-// ─────────────────────────────────────────────────────────── //
-function SectionHeader({
-  title,
-  count,
-  loading,
+function NavHero({ account: a }: { account: AccountSummary }) {
+  const pnlColor = changeColor(a.daily_pnl_pct);
+  const arrow = formatChangeArrow(a.daily_pnl_pct);
+  return (
+    <div className="grid grid-cols-12 bg-surface border border-line-subtle">
+      <div className="col-span-4 px-6 py-5 border-r border-line-subtle">
+        <div className="label-caps mb-2">net asset value</div>
+        <div className="mono num-tight text-[42px] leading-none">
+          <DimDecimal value={a.portfolio_value} currency={a.currency} bigDec />
+        </div>
+        <div className={cn("mt-3 mono text-[12.5px] flex items-center gap-2", pnlColor)}>
+          <span>{arrow}</span>
+          <span>{formatPercent(a.daily_pnl_pct, { sign: false })}</span>
+          <span className="text-ink-muted">·</span>
+          <span>{formatAmount(a.daily_pnl, a.currency, { sign: true })}</span>
+        </div>
+      </div>
+      <Cell label="现金" value={formatAmount(a.cash, a.currency)} sub={`${((a.cash / a.portfolio_value) * 100).toFixed(2)}% 占比`} />
+      <Cell label="持仓市值" value={formatAmount(a.positions_value, a.currency)} sub={`${a.positions_count} 个仓位`} />
+      <Cell label="持仓数" value={String(a.positions_count)} sub="watchlist" />
+      <Cell label="账户类型" value={a.type.toUpperCase()} sub={`${a.currency} · 单用户`} last />
+    </div>
+  );
+}
+
+function Cell({
+  label,
+  value,
+  sub,
+  last,
 }: {
-  title: string;
-  count?: number;
-  loading?: boolean;
+  label: string;
+  value: React.ReactNode;
+  sub?: string;
+  last?: boolean;
 }) {
   return (
-    <div className="flex items-center gap-2 mb-2">
-      <span className="label-caps">{title}</span>
-      {count !== undefined && (
-        <span className="mono text-[10px] text-ink-tertiary">
-          {count} rows
-        </span>
-      )}
-      {loading && (
-        <span className="mono text-[10px] text-accent pulse-soft">
-          syncing…
-        </span>
+    <div
+      className={cn("col-span-2 px-5 py-5", !last && "border-r border-line-subtle")}
+    >
+      <div className="label-caps mb-2">{label}</div>
+      <div className="mono num-tight text-[18px] leading-none whitespace-nowrap">
+        {value}
+      </div>
+      {sub && (
+        <div className="mt-2 mono text-[10.5px] text-ink-tertiary">{sub}</div>
       )}
     </div>
   );
 }
 
-function SkeletonRow({ height }: { height: number }) {
+function DimDecimal({
+  value,
+  currency,
+  bigDec = false,
+}: {
+  value: number;
+  currency: string;
+  bigDec?: boolean;
+}) {
+  const formatted = formatAmount(value, currency);
+  const dotIdx = formatted.lastIndexOf(".");
+  if (dotIdx < 0) return <span>{formatted}</span>;
   return (
-    <div
-      className="bg-surface border border-line-subtle animate-pulse"
-      style={{ height }}
-    />
+    <span>
+      {formatted.slice(0, dotIdx)}
+      <span className={cn("text-ink-tertiary", bigDec ? "text-[26px]" : "")}>
+        {formatted.slice(dotIdx)}
+      </span>
+    </span>
   );
+}
+
+function PositionsTable({
+  items,
+  totalValue,
+}: {
+  items: PositionItem[];
+  totalValue: number;
+}) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-[12px]">
+        <thead>
+          <tr className="border-b border-line-subtle bg-base/40">
+            <Th>code</Th>
+            <Th>name</Th>
+            <Th right>qty</Th>
+            <Th right>cost</Th>
+            <Th right>last</Th>
+            <Th right>mkt val</Th>
+            <Th right>pnl</Th>
+            <Th right>pnl%</Th>
+            <Th>weight</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((p) => {
+            const pnl = p.market_value - p.qty * p.cost;
+            const pnlPct = p.cost > 0 ? (pnl / (p.qty * p.cost)) * 100 : 0;
+            const weight = totalValue > 0 ? (p.market_value / totalValue) * 100 : 0;
+            return (
+              <tr
+                key={`${p.market}:${p.code}`}
+                className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
+              >
+                <td className="mono text-ink-primary pl-4">{p.code}</td>
+                <td>
+                  <span>{p.name}</span>
+                  <span className="ml-1.5 mono text-[10px] text-ink-muted">
+                    {p.market}
+                  </span>
+                </td>
+                <td className="mono text-right">
+                  {formatQuantity(p.qty, p.market)}
+                </td>
+                <td className="mono text-right text-ink-secondary">
+                  {p.cost.toFixed(2)}
+                </td>
+                <td className="mono text-right">
+                  {(p.market_value / Math.max(p.qty, 1)).toFixed(2)}
+                </td>
+                <td className="mono text-right">
+                  {formatAmount(p.market_value, p.currency)}
+                </td>
+                <td
+                  className={cn(
+                    "mono text-right",
+                    pnl > 0 && "text-up",
+                    pnl < 0 && "text-down",
+                    pnl === 0 && "text-ink-tertiary",
+                  )}
+                >
+                  {formatAmount(pnl, p.currency, { sign: true })}
+                </td>
+                <td
+                  className={cn(
+                    "mono text-right",
+                    pnlPct > 0 && "text-up",
+                    pnlPct < 0 && "text-down",
+                    pnlPct === 0 && "text-ink-tertiary",
+                  )}
+                >
+                  {formatPercent(pnlPct)}
+                </td>
+                <td className="pl-4 pr-4">
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 h-1.5 bg-line-subtle max-w-[120px] overflow-hidden">
+                      <div
+                        className="h-full bg-accent"
+                        style={{
+                          width: `${Math.max(weight, 0.5)}%`,
+                          minWidth: 2,
+                        }}
+                      />
+                    </div>
+                    <span className="mono text-[10.5px] text-ink-secondary w-12 text-right">
+                      {weight.toFixed(2)}%
+                    </span>
+                  </div>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function TradesTable({ items }: { items: TradeItem[] }) {
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-[12px]">
+        <thead>
+          <tr className="border-b border-line-subtle bg-base/40">
+            <Th>#</Th>
+            <Th>时间</Th>
+            <Th>side</Th>
+            <Th>code</Th>
+            <Th right>price</Th>
+            <Th right>qty</Th>
+            <Th right>commission</Th>
+            <Th right>cash Δ</Th>
+            <Th>note</Th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((t) => (
+            <tr
+              key={t.id}
+              className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
+            >
+              <td className="mono pl-4 text-ink-tertiary">{t.id}</td>
+              <td className="mono text-ink-secondary">
+                {formatTimestamp(t.submitted_at)}
+              </td>
+              <td>
+                <span
+                  className={cn(
+                    "mono text-[10px] font-medium px-1.5 h-4 inline-flex items-center tracking-wider",
+                    t.side === "BUY"
+                      ? "bg-up/15 text-up"
+                      : "bg-down/15 text-down",
+                  )}
+                >
+                  {t.side}
+                </span>
+              </td>
+              <td className="mono">
+                <span className="text-ink-tertiary">{t.code}</span>
+                <span className="ml-1.5">{t.name}</span>
+              </td>
+              <td className="mono text-right">{t.price.toFixed(2)}</td>
+              <td className="mono text-right">
+                {formatQuantity(t.qty, t.market)}
+              </td>
+              <td className="mono text-right text-ink-tertiary">
+                {formatAmount(t.commission, t.currency, { precision: 4 })}
+              </td>
+              <td
+                className={cn(
+                  "mono text-right",
+                  t.cash_delta >= 0 ? "text-up" : "text-down",
+                )}
+              >
+                {formatAmount(t.cash_delta, t.currency, { sign: true })}
+              </td>
+              <td className="mono text-[10px] text-ink-tertiary pr-4 truncate max-w-[200px]">
+                {t.note || "—"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function Th({
+  children,
+  right,
+}: {
+  children: React.ReactNode;
+  right?: boolean;
+}) {
+  return (
+    <th
+      className={cn(
+        "label-caps py-2 font-medium",
+        right ? "text-right pr-3" : "text-left pl-4",
+      )}
+    >
+      {children}
+    </th>
+  );
+}
+
+function SkeletonRow() {
+  return <div className="h-20 bg-elevated/30 animate-pulse mx-3 my-3" />;
 }
 
 function ErrorBanner({ error }: { error: unknown }) {
   const e = error as ApiError;
   return (
-    <div className="bg-down/5 border border-down/30 px-4 py-3">
+    <div className="bg-down/5 border border-down/30 mx-3 my-3 px-4 py-3">
       <div className="text-[12px] mono text-down mb-1">
         ⚠ {e.code ?? "ERROR"}
       </div>
-      <div className="text-[12px] text-ink-secondary">{e.message ?? String(error)}</div>
+      <div className="text-[12px] text-ink-secondary">
+        {e.message ?? String(error)}
+      </div>
       {e.requestId && (
         <div className="mono text-[10px] text-ink-tertiary mt-1.5">
           request_id={e.requestId}
@@ -142,186 +503,30 @@ function ErrorBanner({ error }: { error: unknown }) {
   );
 }
 
-function AccountSummaryCard({ data }: { data: AccountSummary }) {
-  const pnlColor = changeColor(data.daily_pnl_pct);
-  const pnlArrow = formatChangeArrow(data.daily_pnl_pct);
-  return (
-    <div className="bg-surface border border-line-subtle">
-      <div className="grid grid-cols-4">
-        <Cell label="净值">
-          <div className="mono num-tight text-[28px] leading-none">
-            {formatAmount(data.portfolio_value, data.currency)}
-          </div>
-          <div className={cn("mt-2 text-[11.5px] mono", pnlColor)}>
-            {pnlArrow}{" "}
-            {formatPercent(data.daily_pnl_pct, { sign: false })} ·{" "}
-            {formatAmount(data.daily_pnl, data.currency, { sign: true })}
-          </div>
-        </Cell>
-        <Cell label="现金" border>
-          <div className="mono num-tight text-[20px] leading-none">
-            {formatAmount(data.cash, data.currency)}
-          </div>
-          <div className="mt-2 text-[10.5px] mono text-ink-tertiary">
-            占比{" "}
-            {((data.cash / data.portfolio_value) * 100).toFixed(2)}%
-          </div>
-        </Cell>
-        <Cell label="持仓市值" border>
-          <div className="mono num-tight text-[20px] leading-none">
-            {formatAmount(data.positions_value, data.currency)}
-          </div>
-          <div className="mt-2 text-[10.5px] mono text-ink-tertiary">
-            {data.positions_count} 个仓位
-          </div>
-        </Cell>
-        <Cell label="初始资金" border>
-          <div className="mono num-tight text-[20px] leading-none">
-            {formatAmount(data.initial_cash, data.currency)}
-          </div>
-          <div className="mt-2 text-[10.5px] mono text-ink-tertiary">
-            {data.type.toUpperCase()} · {data.currency}
-          </div>
-        </Cell>
-      </div>
-    </div>
-  );
-}
-
-function Cell({
-  label,
-  children,
-  border,
+function EmptyState({
+  title,
+  description,
+  ctaLabel,
+  onCta,
 }: {
-  label: string;
-  children: React.ReactNode;
-  border?: boolean;
+  title: string;
+  description: string;
+  ctaLabel?: string;
+  onCta?: () => void;
 }) {
   return (
-    <div
-      className={cn("px-5 py-4", border && "border-l border-line-subtle")}
-    >
-      <div className="label-caps mb-2">{label}</div>
-      {children}
+    <div className="px-4 py-10 text-center">
+      <div className="text-[13px] text-ink-secondary mb-1">{title}</div>
+      <div className="text-[11.5px] text-ink-tertiary mb-3">{description}</div>
+      {ctaLabel && onCta && (
+        <button
+          type="button"
+          onClick={onCta}
+          className="h-7 px-3 mono text-[11.5px] border border-accent/60 text-accent hover:bg-accent/10"
+        >
+          {ctaLabel}
+        </button>
+      )}
     </div>
-  );
-}
-
-function PositionsTable({ items }: { items: PositionItem[] }) {
-  if (items.length === 0) {
-    return (
-      <div className="bg-surface border border-line-subtle p-8 text-center">
-        <div className="text-[12px] text-ink-tertiary">PAPER 账户当前空仓</div>
-      </div>
-    );
-  }
-  return (
-    <table className="w-full text-[12px] bg-surface border border-line-subtle">
-      <thead>
-        <tr className="border-b border-line-subtle bg-base/40">
-          <th className="label-caps text-left py-2 pl-4 font-medium">code</th>
-          <th className="label-caps text-left py-2 font-medium">name</th>
-          <th className="label-caps text-right py-2 font-medium">qty</th>
-          <th className="label-caps text-right py-2 font-medium">cost</th>
-          <th className="label-caps text-right py-2 font-medium">mkt val</th>
-          <th className="label-caps text-left py-2 font-medium">market</th>
-          <th className="label-caps text-left py-2 pr-4 font-medium">ccy</th>
-        </tr>
-      </thead>
-      <tbody>
-        {items.map((p) => (
-          <tr
-            key={`${p.market}:${p.code}`}
-            className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
-          >
-            <td className="mono text-ink-secondary pl-4">{p.code}</td>
-            <td>{p.name}</td>
-            <td className="mono text-right">
-              {formatQuantity(p.qty, p.market)}
-            </td>
-            <td className="mono text-right text-ink-secondary">
-              {p.cost.toFixed(2)}
-            </td>
-            <td className="mono text-right">
-              {formatAmount(p.market_value, p.currency)}
-            </td>
-            <td className="mono text-[10px] text-ink-tertiary">{p.market}</td>
-            <td className="mono text-[10px] text-ink-tertiary pr-4">
-              {p.currency}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
-function TradesTable({ items }: { items: TradeItem[] }) {
-  if (items.length === 0) {
-    return (
-      <div className="bg-surface border border-line-subtle p-8 text-center">
-        <div className="text-[12px] text-ink-tertiary">无成交记录</div>
-      </div>
-    );
-  }
-  return (
-    <table className="w-full text-[12px] bg-surface border border-line-subtle">
-      <thead>
-        <tr className="border-b border-line-subtle bg-base/40">
-          <th className="label-caps text-left py-2 pl-4 font-medium">#</th>
-          <th className="label-caps text-left py-2 font-medium">时间</th>
-          <th className="label-caps text-left py-2 font-medium">side</th>
-          <th className="label-caps text-left py-2 font-medium">code</th>
-          <th className="label-caps text-right py-2 font-medium">price</th>
-          <th className="label-caps text-right py-2 font-medium">qty</th>
-          <th className="label-caps text-right py-2 font-medium">cash Δ</th>
-          <th className="label-caps text-left py-2 pr-4 font-medium">note</th>
-        </tr>
-      </thead>
-      <tbody>
-        {items.map((t) => (
-          <tr
-            key={t.id}
-            className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
-          >
-            <td className="mono pl-4 text-ink-tertiary">{t.id}</td>
-            <td className="mono text-ink-secondary">
-              {formatTimestamp(t.submitted_at)}
-            </td>
-            <td>
-              <span
-                className={cn(
-                  "mono text-[10px] font-medium px-1.5 h-4 inline-flex items-center tracking-wider",
-                  t.side === "BUY"
-                    ? "bg-up/15 text-up"
-                    : "bg-down/15 text-down",
-                )}
-              >
-                {t.side}
-              </span>
-            </td>
-            <td className="mono">
-              <span className="text-ink-tertiary">{t.code}</span>
-              <span className="ml-1.5">{t.name}</span>
-            </td>
-            <td className="mono text-right">{t.price.toFixed(2)}</td>
-            <td className="mono text-right">
-              {formatQuantity(t.qty, t.market)}
-            </td>
-            <td
-              className={cn(
-                "mono text-right",
-                t.cash_delta >= 0 ? "text-up" : "text-down",
-              )}
-            >
-              {formatAmount(t.cash_delta, t.currency, { sign: true })}
-            </td>
-            <td className="mono text-[10px] text-ink-tertiary pr-4 truncate max-w-[180px]">
-              {t.note || "—"}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }
