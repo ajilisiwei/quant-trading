@@ -219,8 +219,8 @@ class TestScanAll:
         with patch.object(dss, "_scan_one", side_effect=fake_scan_one):
             hits, prices = dss._scan_all(watchlist)
 
-        # 2 只股票 × 2 策略 = 4 次扫描，仅 600519 命中（每个策略各一次）
-        assert len(hits) == 2
+        # 2 只股票 × N 策略，仅 600519 在每个策略上各命中一次 → hits 数 = 策略数
+        assert len(hits) == len(dss.REGISTERED_STRATEGIES)
         assert {h["code"] for h in hits} == {"600519"}
         # 命中的股票收盘价被收集到 prices
         assert prices == {"600519": 1700.0}

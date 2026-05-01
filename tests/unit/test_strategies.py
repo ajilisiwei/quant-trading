@@ -18,6 +18,8 @@ from backtest.metrics import (
     analyze_performance,
     attach_analyzers,
 )
+from strategies.donchian import DonchianBreakout
+from strategies.macd import Macd
 from strategies.mean_reversion import MeanReversion
 from strategies.sma_cross import SmaCross
 
@@ -127,6 +129,80 @@ class TestMeanReversion:
             log_enabled=False,
         )
         trade_stats = strat.analyzers.trades.get_analysis()
+        assert int(trade_stats.get("total", {}).get("total", 0)) >= 1
+
+
+# ---------------------------------------------------------------------- #
+# Macd
+# ---------------------------------------------------------------------- #
+class TestMacd:
+    def test_runs_without_error_on_flat_data(self) -> None:
+        strat, final_value = _run_strategy(
+            Macd,
+            [10.0] * 60,
+            fast=12,
+            slow=26,
+            signal=9,
+            stake=100,
+            log_enabled=False,
+        )
+        # 平稳序列不应触发交易（MACD 长期 ≈ 0）
+        trade_stats = strat.analyzers.trades.get_analysis()
+        assert int(trade_stats.get("total", {}).get("total", 0)) == 0
+        assert final_value == pytest.approx(100_000.0, rel=1e-9)
+
+    def test_triggers_at_least_one_trade_on_recovery_pattern(self) -> None:
+        # 先长期下跌（MACD 转负） → 反弹（MACD 上穿 signal）
+        downtrend = [20.0 - 0.1 * i for i in range(50)]
+        rebound = [15.0 + 0.3 * i for i in range(40)]
+        closes = downtrend + rebound
+        strat, _ = _run_strategy(
+            Macd,
+            closes,
+            fast=12,
+            slow=26,
+            signal=9,
+            stake=100,
+            log_enabled=False,
+        )
+        trade_stats = strat.analyzers.trades.get_analysis()
+        assert int(trade_stats.get("total", {}).get("total", 0)) >= 1
+
+
+# ---------------------------------------------------------------------- #
+# Donchian
+# ---------------------------------------------------------------------- #
+class TestDonchian:
+    def test_no_trades_on_range_bound(self) -> None:
+        # 严格震荡：始终在 [9.95, 10.05] 内 → 永远不会突破 20 日新高
+        closes = [10.0 + (0.05 if i % 2 == 0 else -0.05) for i in range(60)]
+        strat, _ = _run_strategy(
+            DonchianBreakout,
+            closes,
+            entry_period=20,
+            exit_period=10,
+            stake=100,
+            log_enabled=False,
+        )
+        trade_stats = strat.analyzers.trades.get_analysis()
+        assert int(trade_stats.get("total", {}).get("total", 0)) == 0
+
+    def test_triggers_on_breakout(self) -> None:
+        # 横盘 → 显著突破上方
+        flat = [10.0] * 30
+        breakout = [10.0 + 0.3 * i for i in range(1, 21)]
+        pullback = [16.0 - 0.4 * i for i in range(1, 25)]  # 跌破触发出场
+        closes = flat + breakout + pullback
+        strat, _ = _run_strategy(
+            DonchianBreakout,
+            closes,
+            entry_period=20,
+            exit_period=10,
+            stake=100,
+            log_enabled=False,
+        )
+        trade_stats = strat.analyzers.trades.get_analysis()
+        # 至少一次完整开平
         assert int(trade_stats.get("total", {}).get("total", 0)) >= 1
 
 

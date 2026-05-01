@@ -28,6 +28,8 @@ from backtest import (
     run_portfolio_backtest,
 )
 from backtest.optimizer import grid_search
+from strategies.donchian import DonchianBreakout
+from strategies.macd import Macd
 from strategies.mean_reversion import MeanReversion
 from strategies.rsi import RsiReversal
 from strategies.sma_cross import SmaCross
@@ -45,6 +47,8 @@ _STRATEGY_REGISTRY: dict[str, type[bt.Strategy]] = {
     "sma_cross": SmaCross,
     "mean_reversion": MeanReversion,
     "rsi_reversal": RsiReversal,
+    "macd": Macd,
+    "donchian": DonchianBreakout,
 }
 
 

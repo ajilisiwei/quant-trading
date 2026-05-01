@@ -44,6 +44,8 @@ from signals.feishu import (
     send_daily_summary,
     send_feishu_signal,
 )
+from strategies.donchian import DonchianBreakout
+from strategies.macd import Macd
 from strategies.mean_reversion import MeanReversion
 from strategies.sma_cross import SmaCross
 
@@ -74,6 +76,8 @@ class StrategySpec:
 REGISTERED_STRATEGIES: tuple[StrategySpec, ...] = (
     StrategySpec(cls=SmaCross, name="SmaCross 双均线"),
     StrategySpec(cls=MeanReversion, name="MeanReversion 布林带"),
+    StrategySpec(cls=Macd, name="Macd 双线"),
+    StrategySpec(cls=DonchianBreakout, name="Donchian 通道突破"),
 )
 
 
@@ -237,6 +241,10 @@ def _build_reason(spec: StrategySpec, side: str) -> str:
         return "金叉信号: 快线上穿慢线" if side == "BUY" else "死叉信号: 快线下穿慢线"
     if spec.cls is MeanReversion:
         return "触及布林带下轨" if side == "BUY" else "回到布林带中/上轨"
+    if spec.cls is Macd:
+        return "MACD 金叉零轴下方" if side == "BUY" else "MACD 死叉"
+    if spec.cls is DonchianBreakout:
+        return "突破 N 日新高" if side == "BUY" else "跌破 M 日新低"
     return f"{spec.name} 触发 {side}"
 
 

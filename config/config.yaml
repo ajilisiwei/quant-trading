@@ -84,6 +84,9 @@ portfolio:
       name: 隆基绿能
       market: ASHARE
       sector: 电力设备
+    - code: '002594'
+      name: 比亚迪
+      market: ASHARE
 broker:
   paper:
     # 数据库路径，相对项目根；data/ 目录已被 .gitignore，不会进版本库
