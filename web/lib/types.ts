@@ -336,6 +336,8 @@ export interface PortfolioBacktestRequest {
   stocks: PortfolioStockInput[];
   initial_cash: number;
   commission: number;
+  /** 滑点百分比（0.001 = 10bps）。0/未传 = 关闭。 */
+  slippage_pct?: number;
 }
 
 export interface SweepItem {

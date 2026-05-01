@@ -59,6 +59,7 @@ class SingleBacktestRequest(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     initial_cash: float = Field(100_000.0, gt=0)
     commission: float = Field(0.00025, ge=0, le=1)
+    slippage_pct: float = Field(0.0, ge=0, le=0.05)
 
 
 class _TradeRecorder(bt.Analyzer):
@@ -99,6 +100,8 @@ def backtest_single(body: SingleBacktestRequest) -> Envelope:
     cerebro = bt.Cerebro()
     cerebro.broker.setcash(body.initial_cash)
     cerebro.broker.setcommission(commission=body.commission)
+    if body.slippage_pct > 0:
+        cerebro.broker.set_slippage_perc(perc=body.slippage_pct)
     feed = load_backtrader_data(
         stock_code=body.code, start_date=start, end_date=end, name=body.code
     )
@@ -271,6 +274,7 @@ class PortfolioRequest(BaseModel):
     stocks: list[PortfolioStock]
     initial_cash: float = Field(300_000.0, gt=0)
     commission: float = Field(0.00025, ge=0, le=1)
+    slippage_pct: float = Field(0.0, ge=0, le=0.05)
 
 
 @router.post(
@@ -301,6 +305,7 @@ def backtest_portfolio(body: PortfolioRequest) -> Envelope:
         initial_cash=body.initial_cash,
         commission=body.commission,
         strategy_params=safe_params,
+        slippage_pct=body.slippage_pct,
     )
     # 组合 buy-and-hold 基准：每只股票分配资金各自 buy-and-hold，再合并
     baseline_equity, baseline_return = _build_portfolio_baseline(
@@ -365,6 +370,7 @@ class OptimizeRequest(BaseModel):
     metric: str = Field("sharpe_ratio")
     initial_cash: float = Field(100_000.0, gt=0)
     commission: float = Field(0.00025, ge=0, le=1)
+    slippage_pct: float = Field(0.0, ge=0, le=0.05)
 
 
 @router.post(
@@ -424,6 +430,7 @@ def optimize_async(body: OptimizeRequest) -> Envelope:
             initial_cash=body.initial_cash,
             commission=body.commission,
             progress_cb=progress_cb,
+            slippage_pct=body.slippage_pct,
         )
         # 序列化输出
         return {
@@ -485,6 +492,7 @@ class SweepRequest(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     initial_cash: float = Field(100_000.0, gt=0)
     commission: float = Field(0.00025, ge=0, le=1)
+    slippage_pct: float = Field(0.0, ge=0, le=0.05)
 
 
 @router.post(
@@ -517,6 +525,8 @@ def watchlist_sweep(body: SweepRequest) -> Envelope:
             cerebro = bt.Cerebro()
             cerebro.broker.setcash(body.initial_cash)
             cerebro.broker.setcommission(commission=body.commission)
+            if body.slippage_pct > 0:
+                cerebro.broker.set_slippage_perc(perc=body.slippage_pct)
             feed = load_backtrader_data(
                 stock_code=code, start_date=start, end_date=end, name=code
             )

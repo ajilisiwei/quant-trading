@@ -161,11 +161,15 @@ def _run_single_stock(
     commission: float,
     risk_free_rate: float,
     strategy_params: dict[str, Any] | None,
+    slippage_pct: float = 0.0,
 ) -> StockResult:
     """独立跑一只股票的回测；返回带 equity 序列的 StockResult."""
     cerebro = bt.Cerebro()
     cerebro.broker.setcash(cash)
     cerebro.broker.setcommission(commission=commission)
+    if slippage_pct > 0:
+        # 滑点 = 成交价相对参考价的偏差比例（A 股流动性较好的大盘股约 5–10bps）
+        cerebro.broker.set_slippage_perc(perc=slippage_pct)
     feed = load_backtrader_data(
         stock_code=spec.code,
         start_date=spec.start_date,
@@ -263,6 +267,7 @@ def run_portfolio_backtest(
     risk_free_rate: float = 0.02,
     strategy_params: dict[str, Any] | None = None,
     skip_below_min_lot: bool = True,
+    slippage_pct: float = 0.0,
 ) -> PortfolioReport:
     """组合回测：把 ``initial_cash`` 按权重分配给多只股票，独立跑回测后汇总.
 
@@ -323,6 +328,7 @@ def run_portfolio_backtest(
                 commission=commission,
                 risk_free_rate=risk_free_rate,
                 strategy_params=strategy_params,
+                slippage_pct=slippage_pct,
             )
         except Exception as exc:  # noqa: BLE001
             logger.warning(

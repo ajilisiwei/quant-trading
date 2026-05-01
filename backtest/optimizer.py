@@ -112,11 +112,14 @@ def _run_single(
     initial_cash: float,
     commission: float,
     risk_free_rate: float,
+    slippage_pct: float = 0.0,
 ) -> PerformanceReport:
     """跑一次回测并返回绩效报表."""
     cerebro = bt.Cerebro()
     cerebro.broker.setcash(initial_cash)
     cerebro.broker.setcommission(commission=commission)
+    if slippage_pct > 0:
+        cerebro.broker.set_slippage_perc(perc=slippage_pct)
     # PandasData feed 不能在多次 cerebro.run 中重用，需要重新 clone
     cerebro.adddata(feed)
     cerebro.addstrategy(strategy_cls, log_enabled=False, **params)
@@ -144,6 +147,7 @@ def grid_search(
     commission: float = 2.5e-4,
     risk_free_rate: float = 0.02,
     progress_cb: "Callable[[int, int, dict[str, Any], TrialResult | None], None] | None" = None,
+    slippage_pct: float = 0.0,
 ) -> OptimizationResult:
     """穷举 ``param_grid`` 中的所有参数组合，按 ``metric`` 排序.
 
@@ -195,6 +199,7 @@ def grid_search(
                 initial_cash=initial_cash,
                 commission=commission,
                 risk_free_rate=risk_free_rate,
+                slippage_pct=slippage_pct,
             )
         except Exception as exc:  # noqa: BLE001 — 单个组合失败不阻塞整体
             logger.warning("参数 %s 回测失败，跳过: %s", params, exc)

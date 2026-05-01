@@ -174,6 +174,38 @@ class TestRunPortfolioBacktest:
         assert report.stocks[0].allocated_cash == pytest.approx(100_000.0)
         assert report.stocks[1].allocated_cash == pytest.approx(300_000.0)
 
+    def test_slippage_pct_reduces_returns_on_trending_data(self) -> None:
+        """滑点开启后，触发交易的策略应至少不优于无滑点版本（通常更差）。
+
+        用一个会触发买卖的趋势序列对比"无滑点"与"100bps 滑点"两次回测，
+        断言带滑点版本的 final_value <= 无滑点版本（带等号容忍数值噪声）。
+        """
+        df = _df_from_closes(_trending_closes())
+
+        def fake_loader(stock_code, start_date, end_date, name=None, **_):
+            return AStockData(dataname=df, name=stock_code)
+
+        specs = [_spec("A")]
+        with patch.object(pf, "load_backtrader_data", side_effect=fake_loader):
+            r_no_slip = pf.run_portfolio_backtest(
+                strategy_cls=SmaCross,
+                stocks=specs,
+                initial_cash=100_000.0,
+                strategy_params={"fast": 5, "slow": 20},
+                slippage_pct=0.0,
+            )
+            r_slip = pf.run_portfolio_backtest(
+                strategy_cls=SmaCross,
+                stocks=specs,
+                initial_cash=100_000.0,
+                strategy_params={"fast": 5, "slow": 20},
+                slippage_pct=0.01,  # 故意放大到 1% 让差异显著
+            )
+        # 滑点版本应不优于无滑点版本（通常更差，等号兜住数值噪声）
+        assert r_slip.final_value <= r_no_slip.final_value + 1e-3
+        # 至少有一笔交易，否则该测试无意义
+        assert r_no_slip.total_trades > 0
+
     def test_failure_isolated_to_single_stock(self) -> None:
         df = _df_from_closes(_flat_closes(60))
         calls = {"n": 0}

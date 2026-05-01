@@ -114,6 +114,7 @@ function SingleTab() {
       params,
       initial_cash: initialCash,
       commission: 0.00025,
+      slippage_pct: 0.001,
     });
   };
 
@@ -492,6 +493,7 @@ function PortfolioTab() {
       stocks: cleaned,
       initial_cash: initialCash,
       commission: 0.00025,
+      slippage_pct: 0.001,
     });
   };
 
@@ -1033,6 +1035,7 @@ function OptimizeTab() {
           strategy_id: strategyId,
           param_grid,
           metric,
+          slippage_pct: 0.001,
         },
       });
       setProgress({ current: 0, total, phase: "starting" });
@@ -1588,6 +1591,7 @@ function SweepTab() {
       params,
       initial_cash: initialCash,
       commission: 0.00025,
+      slippage_pct: 0.001,
     });
 
   const sortedItems = useMemo(() => {

@@ -19,6 +19,8 @@ backtest:
   commission: 0.00025
   stake: 100
   risk_free_rate: 0.02
+  # 默认滑点（百分比，0.001 = 10bps）。0 = 关闭。A 股大盘股 5–10bps 比较接近实盘
+  slippage_pct: 0.001
 
 # 已启用的市场（按 markets/types.py 中的标识）
 markets:
