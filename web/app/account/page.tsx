@@ -70,10 +70,10 @@ export default function AccountPage() {
   return (
     <div className="space-y-5">
       {/* PageHeader */}
-      <header className="flex items-end justify-between border-b border-line-subtle pb-3">
-        <div>
+      <header className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 border-b border-line-subtle pb-3">
+        <div className="min-w-0">
           <div className="flex items-center gap-2.5 mb-1">
-            <h1 className="text-[18px] font-medium tracking-tight">PAPER 账户</h1>
+            <h1 className="text-[18px] font-medium tracking-tight whitespace-nowrap">PAPER 账户</h1>
             <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
               SQLite
             </span>
@@ -96,12 +96,12 @@ export default function AccountPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-shrink-0">
           <button
             type="button"
             onClick={() => takeSnapshot.mutate()}
             disabled={takeSnapshot.isPending}
-            className="h-8 px-3 border border-line-subtle hover:border-line bg-surface text-[12px] text-ink-secondary flex items-center gap-1.5 disabled:opacity-50"
+            className="h-8 px-3 border border-line-subtle hover:border-line bg-surface text-[12px] text-ink-secondary flex items-center gap-1.5 disabled:opacity-50 whitespace-nowrap"
           >
             <Camera className="w-3.5 h-3.5" strokeWidth={1.5} />
             {takeSnapshot.isPending ? "写入中…" : "立即快照"}
@@ -109,7 +109,7 @@ export default function AccountPage() {
           <button
             type="button"
             onClick={() => setOrderOpen(true)}
-            className="h-8 px-3 bg-accent hover:bg-accent-hover text-base text-[12px] font-medium flex items-center gap-1.5"
+            className="h-8 px-3 bg-accent hover:bg-accent-hover text-base text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap"
           >
             <Plus className="w-3.5 h-3.5" strokeWidth={2} />
             手动模拟买入
@@ -226,10 +226,10 @@ function NavHero({ account: a }: { account: AccountSummary }) {
   const pnlColor = changeColor(a.daily_pnl_pct);
   const arrow = formatChangeArrow(a.daily_pnl_pct);
   return (
-    <div className="grid grid-cols-12 bg-surface border border-line-subtle">
-      <div className="col-span-4 px-6 py-5 border-r border-line-subtle">
+    <div className="grid grid-cols-2 md:grid-cols-12 bg-surface border border-line-subtle">
+      <div className="col-span-2 md:col-span-12 lg:col-span-4 px-4 sm:px-6 py-4 sm:py-5 border-b md:border-b-0 lg:border-r border-line-subtle">
         <div className="label-caps mb-2">net asset value</div>
-        <div className="mono num-tight text-[42px] leading-none">
+        <div className="mono num-tight text-[28px] sm:text-[36px] lg:text-[42px] leading-none">
           <DimDecimal value={a.portfolio_value} currency={a.currency} bigDec />
         </div>
         <div className={cn("mt-3 mono text-[12.5px] flex items-center gap-2", pnlColor)}>
@@ -260,7 +260,14 @@ function Cell({
 }) {
   return (
     <div
-      className={cn("col-span-2 px-5 py-5", !last && "border-r border-line-subtle")}
+      className={cn(
+        "col-span-1 md:col-span-3 lg:col-span-2 px-4 sm:px-5 py-4 sm:py-5 border-line-subtle",
+        // mobile 每行底部分隔；md 起靠右边线分隔
+        "border-t md:border-t-0",
+        // mobile 第 1/3 个 Cell（nth-child 2/4，左列）画右分隔线
+        "[&:nth-child(even)]:border-r md:[&:nth-child(even)]:border-r-0",
+        !last && "md:border-r",
+      )}
     >
       <div className="label-caps mb-2">{label}</div>
       <div className="mono num-tight text-[18px] leading-none whitespace-nowrap">
@@ -304,7 +311,7 @@ function PositionsTable({
 }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-[12px]">
+      <table className="w-full text-[12px] min-w-[760px]">
         <thead>
           <tr className="border-b border-line-subtle bg-base/40">
             <Th>code</Th>
@@ -395,7 +402,7 @@ function PositionsTable({
 function TradesTable({ items }: { items: TradeItem[] }) {
   return (
     <div className="overflow-x-auto">
-      <table className="w-full text-[12px]">
+      <table className="w-full text-[12px] min-w-[760px]">
         <thead>
           <tr className="border-b border-line-subtle bg-base/40">
             <Th>#</Th>

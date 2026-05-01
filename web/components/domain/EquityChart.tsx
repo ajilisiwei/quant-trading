@@ -15,8 +15,9 @@ import { formatAmount, formatTimestamp } from "@/lib/format";
 export interface EquityPoint {
   date: string;          // YYYY-MM-DD
   portfolio_value: number;
-  cash: number;
-  positions_value: number;
+  /** 可选：账户快照场景才有；回测复用时缺省 */
+  cash?: number;
+  positions_value?: number;
 }
 
 interface Props {
@@ -159,11 +160,17 @@ function CustomTooltip({
           {formatAmount(point.portfolio_value, currency)}
         </span>
       </div>
-      <div className="text-ink-tertiary mt-1">
-        cash {formatAmount(point.cash, currency, { precision: 0 })}
-        {" · "}
-        pos {formatAmount(point.positions_value, currency, { precision: 0 })}
-      </div>
+      {(point.cash !== undefined || point.positions_value !== undefined) && (
+        <div className="text-ink-tertiary mt-1">
+          {point.cash !== undefined && (
+            <>cash {formatAmount(point.cash, currency, { precision: 0 })}</>
+          )}
+          {point.cash !== undefined && point.positions_value !== undefined && " · "}
+          {point.positions_value !== undefined && (
+            <>pos {formatAmount(point.positions_value, currency, { precision: 0 })}</>
+          )}
+        </div>
+      )}
       <div className="text-ink-muted text-[9.5px] mt-0.5">
         {formatTimestamp(`${point.date}T15:00:00`).slice(0, 10)}
       </div>

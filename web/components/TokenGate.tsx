@@ -30,7 +30,7 @@ export function TokenGate({ children }: { children: ReactNode }) {
             setApiToken(trimmed);
             setHasToken(true);
           }}
-          className="w-[420px] bg-surface border border-line-subtle p-6"
+          className="w-[420px] max-w-[calc(100vw-32px)] bg-surface border border-line-subtle p-5 sm:p-6"
         >
           <div className="mb-4">
             <div className="text-[11px] mono tracking-wider text-ink-tertiary mb-1">

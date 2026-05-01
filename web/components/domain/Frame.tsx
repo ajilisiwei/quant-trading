@@ -11,7 +11,14 @@ interface Props {
   children: ReactNode;
 }
 
-/** "Frame" 容器 — 配套顶角小标签的卡片，prototype 标志性元素 */
+/**
+ * "Frame" — terminal-style 切角卡片，与 design-system / prototype 一致。
+ *
+ * 视觉特征：
+ * - 1px subtle 边线 + frame::before 在四角切出 8px 装饰缺口
+ * - ftitle / fmeta 绝对定位悬浮在边线上（用 base 色挖空一段边线）
+ * - 不带圆角，不带阴影
+ */
 export function Frame({
   title,
   meta,
@@ -20,10 +27,10 @@ export function Frame({
   children,
 }: Props) {
   return (
-    <section className={cn("relative border border-line-subtle bg-surface", className)}>
+    <section className={cn("frame", className)}>
       {title && (
         <span
-          className="absolute -top-[7px] left-3 px-2 mono text-[10px] tracking-[0.14em] uppercase text-ink-tertiary"
+          className="absolute -top-[7px] left-3 px-2 mono text-[10px] tracking-[0.14em] uppercase text-ink-tertiary z-[1]"
           style={{ background: "#08090A" }}
         >
           [ {title} ]
@@ -31,13 +38,13 @@ export function Frame({
       )}
       {meta && (
         <span
-          className="absolute -top-[7px] right-3 px-2 mono text-[10px] text-ink-muted"
+          className="absolute -top-[7px] right-3 px-2 mono text-[10px] text-ink-muted z-[1]"
           style={{ background: "#08090A" }}
         >
           {meta}
         </span>
       )}
-      <div className={cn("pt-6", contentClassName)}>{children}</div>
+      <div className={cn("relative pt-6", contentClassName)}>{children}</div>
     </section>
   );
 }

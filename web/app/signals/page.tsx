@@ -4,13 +4,13 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { api } from "@/lib/api";
-import { cn } from "@/lib/cn";
-import { formatAmount, formatRelativeTime } from "@/lib/format";
+import { formatRelativeTime } from "@/lib/format";
 import type { ScanResult, SignalItem } from "@/lib/types";
 import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
 import { Tabs } from "@/components/domain/Tabs";
 import { KPI, KPIStrip } from "@/components/domain/KPI";
+import { SignalGrid } from "@/components/domain/SignalCard";
 import {
   EmptyState,
   ErrorBanner,
@@ -184,83 +184,3 @@ function HistoryTab() {
   );
 }
 
-function SignalGrid({
-  items,
-  blocked = false,
-}: {
-  items: SignalItem[];
-  blocked?: boolean;
-}) {
-  return (
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-px bg-line-subtle border-t border-line-subtle">
-      {items.map((sig, i) => (
-        <SignalCard key={`${sig.code}-${i}`} sig={sig} blocked={blocked} />
-      ))}
-    </div>
-  );
-}
-
-function SignalCard({
-  sig,
-  blocked,
-}: {
-  sig: SignalItem;
-  blocked: boolean;
-}) {
-  const sideTone =
-    sig.type === "BUY"
-      ? "bg-up/15 text-up"
-      : sig.type === "SELL"
-        ? "bg-down/15 text-down"
-        : "bg-elevated text-ink-secondary";
-  const accentColor =
-    sig.type === "BUY" ? "bg-up" : sig.type === "SELL" ? "bg-down" : "bg-line";
-
-  return (
-    <div className="relative bg-base px-4 py-3">
-      <span
-        className={cn(
-          "absolute left-0 top-0 bottom-0 w-0.5",
-          blocked ? "bg-down" : accentColor,
-        )}
-      />
-      <div className="flex items-start justify-between gap-2 mb-1">
-        <div className="flex items-center gap-2 min-w-0">
-          <span
-            className={cn(
-              "mono text-[10px] font-medium px-1.5 h-4 inline-flex items-center tracking-wider",
-              blocked
-                ? "border border-down/40 text-down"
-                : sideTone,
-            )}
-          >
-            {blocked ? `BLK·${sig.type}` : sig.type}
-          </span>
-          <span className="text-[12.5px] truncate">{sig.name}</span>
-          <span className="mono text-[10.5px] text-ink-tertiary">
-            {sig.code}
-          </span>
-        </div>
-        <span className="mono text-[10px] text-ink-tertiary">
-          {sig.date}
-        </span>
-      </div>
-      <div className="flex items-baseline gap-2 mb-1">
-        <span className="mono text-[15px] num-tight">
-          {formatAmount(sig.price, "RMB")}
-        </span>
-        <span className="mono text-[10.5px] text-ink-tertiary">
-          {sig.strategy}
-        </span>
-      </div>
-      <div className="text-[11px] text-ink-secondary truncate">
-        {sig.reason}
-      </div>
-      {blocked && sig.risk_reason && (
-        <div className="mt-1.5 mono text-[10.5px] text-down">
-          ⚠ {sig.risk_rule} · {sig.risk_reason}
-        </div>
-      )}
-    </div>
-  );
-}

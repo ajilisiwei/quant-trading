@@ -39,7 +39,7 @@ export default function DashboardPage() {
   return (
     <div className="space-y-5">
       {/* PageHeader */}
-      <header className="flex items-end justify-between border-b border-line-subtle pb-3">
+      <header className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2 border-b border-line-subtle pb-3">
         <div>
           <div className="flex items-center gap-2.5 mb-1">
             <h1 className="text-[18px] font-medium tracking-tight">控制台</h1>
@@ -74,8 +74,8 @@ export default function DashboardPage() {
       {summary.data && <DashboardKPIs data={summary.data} />}
 
       {/* Equity + Right column */}
-      <div className="grid grid-cols-12 gap-4">
-        <div className="col-span-8">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-8 min-w-0">
           <Frame title="equity_curve" meta="snapshots · 60d">
             <div className="px-3 pb-4">
               {snapshots.isLoading && (
@@ -93,7 +93,7 @@ export default function DashboardPage() {
           </Frame>
         </div>
 
-        <div className="col-span-4 space-y-4">
+        <div className="lg:col-span-4 space-y-4 min-w-0">
           <Frame title="system_health" meta="poll 30s">
             <div className="pb-0">
               {summary.data && (
@@ -237,7 +237,7 @@ function DimDecimal({ value, currency }: { value: number; currency: string }) {
 
 function KPISkeleton() {
   return (
-    <div className="grid grid-cols-5 gap-px bg-line-subtle border border-line-subtle">
+    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-px bg-line-subtle border border-line-subtle">
       {Array.from({ length: 5 }).map((_, i) => (
         <div key={i} className="bg-base h-[110px] animate-pulse" />
       ))}
@@ -275,7 +275,8 @@ function ErrorBanner({ error }: { error: unknown }) {
 
 function PositionsMiniTable({ items }: { items: PositionItem[] }) {
   return (
-    <table className="w-full text-[12px]">
+    <div className="overflow-x-auto">
+    <table className="w-full text-[12px] min-w-[640px]">
       <thead>
         <tr className="border-b border-line-subtle bg-base/40">
           <th className="label-caps text-left py-2 pl-4 font-medium">code</th>
@@ -312,5 +313,6 @@ function PositionsMiniTable({ items }: { items: PositionItem[] }) {
         ))}
       </tbody>
     </table>
+    </div>
   );
 }

@@ -16,6 +16,7 @@ import {
   SectionSkeleton,
   EmptyState,
 } from "@/components/domain/States";
+import { EquityChart } from "@/components/domain/EquityChart";
 
 type TabId = "single" | "portfolio" | "optimize";
 
@@ -104,9 +105,9 @@ function SingleTab() {
   };
 
   return (
-    <div className="grid grid-cols-12 gap-4">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
       {/* 表单 */}
-      <div className="col-span-4">
+      <div className="lg:col-span-4 min-w-0">
         <Frame title="single_form" meta="参数 + 区间">
           <div className="px-4 pb-4 space-y-3">
             <Field label="标的代码">
@@ -216,7 +217,7 @@ function SingleTab() {
       </div>
 
       {/* 结果 */}
-      <div className="col-span-8 space-y-4">
+      <div className="lg:col-span-8 space-y-4 min-w-0">
         {!run.data && !run.isPending && !run.error && (
           <Frame title="result" meta="">
             <EmptyState
@@ -293,6 +294,21 @@ function BacktestResultView({ data }: { data: SingleBacktestResult }) {
           </KPIStrip>
         </div>
       </Frame>
+
+      {data.equity && data.equity.length > 0 && (
+        <Frame title="equity_curve" meta={`${data.equity.length} bars`}>
+          <div className="px-3 pb-4">
+            <EquityChart
+              data={data.equity.map((p) => ({
+                date: p.date,
+                portfolio_value: p.value,
+              }))}
+              baseline={r.initial_cash}
+              height={260}
+            />
+          </div>
+        </Frame>
+      )}
 
       <Frame
         title="trades"

@@ -20,6 +20,7 @@ import {
   SectionSkeleton,
   EmptyState,
 } from "@/components/domain/States";
+import { CandleChart } from "@/components/domain/CandleChart";
 
 type TabId = "watchlist" | "cached" | "detail";
 
@@ -295,7 +296,7 @@ function DetailContent({ code }: { code: string }) {
       {data.error && <ErrorBanner error={data.error} />}
       {data.data && (
         <div className="px-3 pb-4">
-          <div className="grid grid-cols-4 gap-px bg-line-subtle border border-line-subtle mb-4">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-line-subtle border border-line-subtle mb-4">
             <Stat label="区间" value={`${data.data.meta.first_date} ~ ${data.data.meta.last_date}`} />
             <Stat label="样本数" value={String(data.data.meta.row_count)} />
             <Stat
@@ -308,7 +309,13 @@ function DetailContent({ code }: { code: string }) {
             />
           </div>
 
-          <table className="w-full text-[11px]">
+          {/* SVG K 线 */}
+          <div className="border border-line-subtle bg-base mb-4">
+            <CandleChart rows={data.data.rows} tail={90} height={320} />
+          </div>
+
+          <div className="overflow-x-auto">
+          <table className="w-full text-[11px] min-w-[640px]">
             <thead>
               <tr className="border-b border-line-subtle bg-base/40">
                 <th className="label-caps text-left py-2 pl-3 font-medium">date</th>
@@ -348,6 +355,7 @@ function DetailContent({ code }: { code: string }) {
               ))}
             </tbody>
           </table>
+          </div>
         </div>
       )}
     </Frame>

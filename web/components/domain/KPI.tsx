@@ -14,9 +14,9 @@ interface Props {
 }
 
 const VALUE_SIZE: Record<NonNullable<Props["size"]>, string> = {
-  sm: "text-[18px]",
-  md: "text-[26px]",
-  lg: "text-[40px]",
+  sm: "text-[16px] sm:text-[18px]",
+  md: "text-[20px] sm:text-[24px] lg:text-[26px]",
+  lg: "text-[24px] sm:text-[32px] lg:text-[40px]",
 };
 
 export function KPI({
@@ -30,7 +30,7 @@ export function KPI({
   return (
     <div
       className={cn(
-        "px-5 py-4 bg-base flex flex-col gap-2 min-w-0",
+        "px-3 sm:px-4 lg:px-5 py-3 sm:py-4 bg-base flex flex-col gap-1.5 sm:gap-2 min-w-0 overflow-hidden",
         className,
       )}
     >
@@ -63,14 +63,29 @@ export function KPIStrip({
   cols = 5,
 }: {
   children: ReactNode;
+  /** 桌面端列数（lg 断点起生效）。移动端固定 2 列、平板 3 列。 */
   cols?: number;
 }) {
+  // 响应式：mobile 2 列 → md 3 列 → lg 起按 cols 展开
+  const lgClass = LG_COLS[Math.min(Math.max(cols, 1), 6)] ?? "lg:grid-cols-5";
   return (
     <div
-      className="grid gap-px bg-line-subtle border border-line-subtle"
-      style={{ gridTemplateColumns: `repeat(${cols}, minmax(0,1fr))` }}
+      className={cn(
+        "grid gap-px bg-line-subtle border border-line-subtle",
+        "grid-cols-2 md:grid-cols-3",
+        lgClass,
+      )}
     >
       {children}
     </div>
   );
 }
+
+const LG_COLS: Record<number, string> = {
+  1: "lg:grid-cols-1",
+  2: "lg:grid-cols-2",
+  3: "lg:grid-cols-3",
+  4: "lg:grid-cols-4",
+  5: "lg:grid-cols-5",
+  6: "lg:grid-cols-6",
+};

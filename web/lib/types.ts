@@ -156,6 +156,15 @@ export interface WatchlistItem {
   market: string;
 }
 
+export interface TickerItem {
+  code: string;
+  name: string;
+  market: string;
+  last_close: number | null;
+  change_pct: number | null;
+  last_date: string;
+}
+
 export interface CachedStock {
   code: string;
   rows: number;
@@ -221,6 +230,11 @@ export interface BacktestTrade {
   commission: number;
 }
 
+export interface BacktestEquityPoint {
+  date: string;
+  value: number;
+}
+
 export interface SingleBacktestResult {
   code: string;
   strategy_id: string;
@@ -228,6 +242,8 @@ export interface SingleBacktestResult {
   report: PerfReport;
   trades: BacktestTrade[];
   trades_count: number;
+  /** 逐日资金曲线，可能为空（缺数据时） */
+  equity?: BacktestEquityPoint[];
 }
 
 // ─────────────────────────────────────────────────────────── //

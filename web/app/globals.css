@@ -83,3 +83,71 @@
 .pulse-soft {
   animation: pulse-soft 2.4s ease-in-out infinite;
 }
+
+/* ─────── Terminal frame: 切角效果（与原型一致） ─────── */
+.frame {
+  border: 1px solid #1a1d21;
+  background: #0b0c0e;
+  position: relative;
+}
+.frame::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, #08090a 0, #08090a 8px, transparent 8px, transparent 100%),
+    linear-gradient(to bottom, #08090a 0, #08090a 8px, transparent 8px, transparent 100%);
+  background-size: 100% 1px, 1px 100%;
+  background-repeat: no-repeat;
+  background-position: 0 0, 0 0;
+}
+
+/* ─────── Ticker tape ─────── */
+@keyframes tape {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-50%); }
+}
+.tape-track {
+  display: flex;
+  width: max-content;
+  animation: tape 80s linear infinite;
+}
+.tape-track:hover { animation-play-state: paused; }
+
+/* ─────── Sparkline / animated equity ─────── */
+@keyframes draw-line {
+  from { stroke-dashoffset: 2400; }
+  to { stroke-dashoffset: 0; }
+}
+.eqline {
+  stroke-dasharray: 2400;
+  animation: draw-line 1800ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* ─────── Hatch（拦截原因） ─────── */
+.hatch {
+  background-image: repeating-linear-gradient(
+    135deg,
+    rgba(239, 68, 68, 0.10) 0 4px,
+    transparent 4px 9px
+  );
+}
+
+/* ─────── kbd 键盘按键徽章 ─────── */
+kbd {
+  font-family: "Geist Mono", "JetBrains Mono", monospace;
+  font-size: 10px;
+  padding: 1px 5px;
+  border: 1px solid #26292f;
+  background: #16181c;
+  border-radius: 3px;
+  color: #9ca3af;
+}
+
+/* 减弱动效偏好 */
+@media (prefers-reduced-motion: reduce) {
+  .tape-track, .eqline, .pulse-soft {
+    animation: none !important;
+  }
+}

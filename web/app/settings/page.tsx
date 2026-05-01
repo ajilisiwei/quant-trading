@@ -70,8 +70,8 @@ function GeneralTab() {
   });
 
   return (
-    <div className="grid grid-cols-12 gap-4">
-      <div className="col-span-8">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div className="lg:col-span-8 min-w-0">
         <Frame
           title="config_yaml"
           meta={cfg.data?.path?.split("/").slice(-2).join("/") ?? ""}
@@ -86,7 +86,7 @@ function GeneralTab() {
         </Frame>
       </div>
 
-      <div className="col-span-4">
+      <div className="lg:col-span-4 min-w-0">
         <Frame title="qt_environment" meta={`${env.data?.total ?? 0} vars`}>
           {env.isLoading && <SectionSkeleton height={120} />}
           {env.error && <ErrorBanner error={env.error} />}
