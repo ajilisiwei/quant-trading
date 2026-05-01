@@ -49,10 +49,17 @@ def get_account(broker: PaperBroker = Depends(get_broker)) -> Envelope:
 
 
 @router.get("/positions", response_model=Envelope, summary="持仓列表")
-def list_positions(broker: PaperBroker = Depends(get_broker)) -> Envelope:
-    """返回当前所有持仓（按 cost 估值，prices 暂不接入行情）."""
+def list_positions(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    broker: PaperBroker = Depends(get_broker),
+) -> Envelope:
+    """返回当前所有持仓（按 cost 估值，prices 暂不接入行情）.
+
+    持仓本身已是稳定集合，``items`` 总数等于全量持仓；分页对前端展示有用。
+    """
     positions = broker.get_positions({})
-    items = [
+    all_items = [
         {
             "code": p.code,
             "name": p.name,
@@ -64,16 +71,19 @@ def list_positions(broker: PaperBroker = Depends(get_broker)) -> Envelope:
         }
         for p in positions.values()
     ]
-    return success({"items": items, "total": len(items)})
+    total = len(all_items)
+    page = all_items[offset : offset + limit]
+    return success({"items": page, "total": total, "limit": limit, "offset": offset})
 
 
 @router.get("/trades", response_model=Envelope, summary="成交流水")
 def list_trades(
     limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     broker: PaperBroker = Depends(get_broker),
 ) -> Envelope:
-    """返回最近 ``limit`` 条成交，按 id 倒序."""
-    trades = broker.list_trades(limit=limit)
+    """成交流水分页（按 id 倒序）。``total`` 来自全表 count."""
+    trades = broker.list_trades(limit=limit, offset=offset)
     items = [
         {
             "id": t.id,
@@ -91,7 +101,8 @@ def list_trades(
         }
         for t in trades
     ]
-    return success({"items": items, "total": len(items)})
+    total = broker.count_trades()
+    return success({"items": items, "total": total, "limit": limit, "offset": offset})
 
 
 @router.get("/snapshots", response_model=Envelope, summary="净值快照")

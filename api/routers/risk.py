@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from api.auth import require_token
@@ -72,10 +72,15 @@ class BlacklistItem(BaseModel):
 
 
 @router.get("/blacklist", response_model=Envelope, summary="黑名单列表")
-def list_blacklist() -> Envelope:
+def list_blacklist(
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> Envelope:
     rules = load_risk_rules()
-    items = [{"code": e.code, "reason": e.reason} for e in rules.blacklist]
-    return success({"items": items, "total": len(items)})
+    all_items = [{"code": e.code, "reason": e.reason} for e in rules.blacklist]
+    total = len(all_items)
+    page = all_items[offset : offset + limit]
+    return success({"items": page, "total": total, "limit": limit, "offset": offset})
 
 
 @router.post("/blacklist", response_model=Envelope, summary="添加黑名单条目")
@@ -95,7 +100,10 @@ def add_blacklist(body: BlacklistItem) -> Envelope:
         )
     bl.append({"code": body.code, "reason": body.reason})
     _write_yaml(raw)
-    return list_blacklist()
+    # 写后刷新：直接构造完整响应（不复用 list_blacklist 以避开 Query 默认值）
+    rules = load_risk_rules()
+    all_items = [{"code": e.code, "reason": e.reason} for e in rules.blacklist]
+    return success({"items": all_items, "total": len(all_items), "limit": 100, "offset": 0})
 
 
 @router.delete(
@@ -116,7 +124,10 @@ def remove_blacklist(code: str) -> Envelope:
         raise APIError(f"代码 {code} 不在黑名单", code=Code.NOT_FOUND)
     risk_cfg["blacklist"] = new_bl
     _write_yaml(raw)
-    return list_blacklist()
+    # 写后刷新：直接构造完整响应（不复用 list_blacklist 以避开 Query 默认值）
+    rules = load_risk_rules()
+    all_items = [{"code": e.code, "reason": e.reason} for e in rules.blacklist]
+    return success({"items": all_items, "total": len(all_items), "limit": 100, "offset": 0})
 
 
 # ---------------------------------------------------------------------- #

@@ -325,9 +325,18 @@ def get_ticker() -> Envelope:
 @router.get(
     "/stocks/cached", response_model=Envelope, summary="本地已缓存股票列表"
 )
-def list_cached_stocks() -> Envelope:
+def list_cached_stocks(
+    limit: int = Query(100, ge=1, le=2000),
+    offset: int = Query(0, ge=0),
+) -> Envelope:
+    """分页返回 ``data/daily/*.parquet`` 的元信息.
+
+    每文件需读 parquet 头取 last_close/last_date，5500+ 全量扫描代价较大；
+    本端点对**当前 limit/offset 切片** 内的文件才解析，避免无谓 IO。
+    ``total`` 来自目录内 .parquet 文件总数。
+    """
     if not DAILY_DIR.exists():
-        return success({"items": [], "total": 0})
+        return success({"items": [], "total": 0, "limit": limit, "offset": offset})
 
     # 名称解析：先 AKShare 全 A 股名册（24h 缓存，失败容忍）；再 watchlist；
     # 都没有就空字符串 — 前端用代码兜底显示。
@@ -339,8 +348,12 @@ def list_cached_stocks() -> Envelope:
         for it in _read_watchlist()
     }
 
+    all_files = sorted(DAILY_DIR.glob("*.parquet"))
+    total = len(all_files)
+    page_files = all_files[offset : offset + limit]
+
     items: list[dict[str, Any]] = []
-    for f in sorted(DAILY_DIR.glob("*.parquet")):
+    for f in page_files:
         code = f.stem
         try:
             df = pd.read_parquet(f, columns=["date", "close"])
@@ -366,7 +379,9 @@ def list_cached_stocks() -> Envelope:
                 "size_bytes": f.stat().st_size,
             }
         )
-    return success({"items": items, "total": len(items)})
+    return success(
+        {"items": items, "total": total, "limit": limit, "offset": offset}
+    )
 
 
 # ---------------------------------------------------------------------- #

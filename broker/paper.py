@@ -278,13 +278,13 @@ class PaperBroker:
             positions=self.get_positions(prices),
         )
 
-    def list_trades(self, limit: int = 50) -> list[Trade]:
+    def list_trades(self, limit: int = 50, offset: int = 0) -> list[Trade]:
         with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT id, code, name, side, price, qty, commission, "
                 "cash_delta, note, submitted_at, market, currency FROM trades "
-                "ORDER BY id DESC LIMIT ?",
-                (max(0, limit),),
+                "ORDER BY id DESC LIMIT ? OFFSET ?",
+                (max(0, limit), max(0, offset)),
             ).fetchall()
         return [
             Trade(
@@ -303,6 +303,12 @@ class PaperBroker:
             )
             for r in rows
         ]
+
+    def count_trades(self) -> int:
+        """全表 trades 行数（用于分页 total）."""
+        with closing(self._connect()) as conn:
+            row = conn.execute("SELECT COUNT(*) AS n FROM trades").fetchone()
+            return int(row["n"]) if row else 0
 
     # ------------------------------------------------------------------ #
     # 写操作
