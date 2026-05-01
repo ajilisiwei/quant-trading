@@ -37,6 +37,7 @@ from api.routers import (
     account,
     backtest,
     dashboard,
+    data as data_router,
     health,
     market,
     risk,
@@ -165,6 +166,7 @@ def create_app() -> FastAPI:
     app.include_router(strategies.router)
     app.include_router(signals.router)
     app.include_router(backtest.router)
+    app.include_router(data_router.router)
 
     return app
 

@@ -48,6 +48,7 @@ type TabId = "watchlist" | "cached" | "detail";
 export default function MarketPage() {
   const [tab, setTab] = useState<TabId>("watchlist");
   const [activeCode, setActiveCode] = useState<string | null>(null);
+  const queryClient = useQueryClient();
 
   const watchlist = useQuery({
     queryKey: ["market", "watchlist"],
@@ -59,19 +60,71 @@ export default function MarketPage() {
     queryFn: () => api<ListResult<CachedStock>>("/api/market/stocks/cached"),
   });
 
+  const dataHealth = useQuery({
+    queryKey: ["data", "health"],
+    queryFn: () =>
+      api<{
+        items: Array<{ code: string; stale: boolean; days_behind: number | null }>;
+        total: number;
+        missing: number;
+        stale: number;
+        fresh: number;
+        adjust: string;
+      }>("/api/data/health"),
+    staleTime: 60_000,
+  });
+
+  const refresh = useMutation({
+    mutationFn: () =>
+      api<{
+        refreshed: unknown[];
+        skipped: unknown[];
+        failed: unknown[];
+      }>("/api/data/refresh", {
+        method: "POST",
+        body: { only_if_stale: true, lookback_days: 365 },
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["data", "health"] });
+      queryClient.invalidateQueries({ queryKey: ["market"] });
+    },
+  });
+
+  const stale = dataHealth.data?.stale ?? 0;
+  const missing = dataHealth.data?.missing ?? 0;
+  const needsRefresh = stale + missing > 0;
+
   return (
     <div>
       <PageHeader
         title="行情"
         badges={
-          <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
-            CACHE
-          </span>
+          <>
+            <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
+              CACHE · {dataHealth.data?.adjust?.toUpperCase() ?? "QFQ"}
+            </span>
+            {needsRefresh && (
+              <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-down/10 border border-down/40 text-down tracking-wider ml-1">
+                需要补全 {stale + missing}
+              </span>
+            )}
+          </>
         }
         meta={
           <span>
-            watchlist {watchlist.data?.total ?? 0} 只 · 已缓存 {cached.data?.total ?? 0} 只
+            watchlist {watchlist.data?.total ?? 0} 只 · 已缓存{" "}
+            {cached.data?.total ?? 0} 只
           </span>
+        }
+        actions={
+          <button
+            type="button"
+            onClick={() => refresh.mutate()}
+            disabled={refresh.isPending}
+            className="h-7 px-3 mono text-[11.5px] bg-elevated hover:bg-elevated/70 border border-line-subtle text-ink-secondary disabled:opacity-50"
+          >
+            {refresh.isPending ? "刷新中…" : "数据补全"}
+          </button>
         }
       />
 
