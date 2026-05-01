@@ -20,16 +20,44 @@ backtest:
   stake: 100
   risk_free_rate: 0.02
 
-# 持仓监控（用于 scripts/daily_report.py）
+# 已启用的市场（按 markets/types.py 中的标识）
+markets:
+  ashare:
+    enabled: true
+    quote: "RMB"            # 计价币
+    calendar: "ASHARE"      # 对应 markets.calendar 注册的日历
+  # 加密货币（未启用占位，将来打开 enabled 即可接入）
+  binance:
+    enabled: false
+    quote: "USDT"
+    calendar: "ALWAYS_OPEN"
+  okx:
+    enabled: false
+    quote: "USDT"
+    calendar: "ALWAYS_OPEN"
+
+# 持仓监控（用于 scripts/daily_report.py / daily_signal_scan.py）
 portfolio:
-  # 关注的股票列表
+  # Watchlist 列表项支持以下两种写法：
+  #   - 旧形式（仍兼容）：仅 code + name，默认 market=ASHARE
+  #   - 新形式（推荐）：显式 market，可混合多市场
   watchlist:
     - code: "000001"
       name: "平安银行"
+      market: "ASHARE"
     - code: "600519"
       name: "贵州茅台"
+      market: "ASHARE"
     - code: "600506"
       name: "统一股份"
+      market: "ASHARE"
+    # 加密示例（启用 binance 后取消注释）：
+    # - code: "BTC/USDT"
+    #   name: "Bitcoin"
+    #   market: "BINANCE"
+    # - code: "ETH/USDT"
+    #   name: "Ethereum"
+    #   market: "BINANCE"
 
 # 模拟券商账户（broker/paper.py，SQLite 持久化）
 broker:

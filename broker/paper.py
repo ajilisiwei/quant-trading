@@ -59,6 +59,8 @@ DEFAULT_COMMISSION = 2.5e-4
 VALID_SIDES = frozenset({"BUY", "SELL"})
 
 # 表结构（SQL 语句保持简短，便于 grep）
+# 注意：qty 类型为 REAL —— A 股仍存整数，加密货币存浮点（如 0.0001 BTC）。
+# market / currency 字段为多市场扩展预留；旧 db 通过 _migrate() 自动补齐。
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS account (
     key TEXT PRIMARY KEY,
@@ -68,8 +70,10 @@ CREATE TABLE IF NOT EXISTS account (
 CREATE TABLE IF NOT EXISTS positions (
     code TEXT PRIMARY KEY,
     name TEXT NOT NULL DEFAULT '',
-    qty INTEGER NOT NULL,
+    qty REAL NOT NULL,
     avg_cost REAL NOT NULL,
+    market TEXT NOT NULL DEFAULT 'ASHARE',
+    currency TEXT NOT NULL DEFAULT 'RMB',
     updated_at TEXT NOT NULL
 );
 
@@ -79,11 +83,13 @@ CREATE TABLE IF NOT EXISTS trades (
     name TEXT NOT NULL DEFAULT '',
     side TEXT NOT NULL,
     price REAL NOT NULL,
-    qty INTEGER NOT NULL,
+    qty REAL NOT NULL,
     commission REAL NOT NULL,
     cash_delta REAL NOT NULL,
     note TEXT NOT NULL DEFAULT '',
-    submitted_at TEXT NOT NULL
+    submitted_at TEXT NOT NULL,
+    market TEXT NOT NULL DEFAULT 'ASHARE',
+    currency TEXT NOT NULL DEFAULT 'RMB'
 );
 
 CREATE INDEX IF NOT EXISTS idx_trades_submitted_at ON trades(submitted_at);
@@ -93,9 +99,48 @@ CREATE TABLE IF NOT EXISTS daily_snapshots (
     portfolio_value REAL NOT NULL,
     cash REAL NOT NULL,
     positions_value REAL NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    currency TEXT NOT NULL DEFAULT 'RMB'
 );
 """
+
+
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {
+        row["name"]
+        for row in conn.execute(f"PRAGMA table_info({table})").fetchall()
+    }
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """对已有 v1 数据库做最小幅度结构升级（幂等）.
+
+    历史变化：
+        v1 → v2: positions / trades / daily_snapshots 三张表加 market/currency 列
+    """
+    # positions
+    cols = _table_columns(conn, "positions")
+    if cols and "market" not in cols:
+        conn.execute("ALTER TABLE positions ADD COLUMN market TEXT NOT NULL DEFAULT 'ASHARE'")
+    if cols and "currency" not in cols:
+        conn.execute("ALTER TABLE positions ADD COLUMN currency TEXT NOT NULL DEFAULT 'RMB'")
+
+    # trades
+    cols = _table_columns(conn, "trades")
+    if cols and "market" not in cols:
+        conn.execute("ALTER TABLE trades ADD COLUMN market TEXT NOT NULL DEFAULT 'ASHARE'")
+    if cols and "currency" not in cols:
+        conn.execute("ALTER TABLE trades ADD COLUMN currency TEXT NOT NULL DEFAULT 'RMB'")
+
+    # daily_snapshots
+    cols = _table_columns(conn, "daily_snapshots")
+    if cols and "currency" not in cols:
+        conn.execute("ALTER TABLE daily_snapshots ADD COLUMN currency TEXT NOT NULL DEFAULT 'RMB'")
+
+    # 在所有列就位后再建依赖新列的索引
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_trades_market_code ON trades(market, code)"
+    )
 
 
 # ---------------------------------------------------------------------- #
@@ -109,6 +154,7 @@ class PaperBroker:
         db_path: Path | str,
         initial_cash: float = DEFAULT_INITIAL_CASH,
         commission: float = DEFAULT_COMMISSION,
+        currency: str = "RMB",
     ) -> None:
         if initial_cash < 0:
             raise ValueError(f"initial_cash 不能为负: {initial_cash}")
@@ -117,11 +163,13 @@ class PaperBroker:
 
         self.db_path = Path(db_path)
         self.commission = commission
+        self.currency = currency
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # 初始化表 + 首次写入初始资金
+        # 初始化表 + 首次写入初始资金；旧 db 同时跑一次结构升级
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+            _migrate(conn)
             cur = conn.execute("SELECT value FROM account WHERE key='cash'")
             row = cur.fetchone()
             if row is None:
@@ -130,7 +178,8 @@ class PaperBroker:
                     ("cash", initial_cash, "initial_cash", initial_cash),
                 )
                 logger.info(
-                    "初始化模拟账户 db=%s 初始资金=%.2f", self.db_path, initial_cash
+                    "初始化模拟账户 db=%s 初始资金=%.2f currency=%s",
+                    self.db_path, initial_cash, currency,
                 )
 
     # ------------------------------------------------------------------ #
@@ -173,23 +222,30 @@ class PaperBroker:
     def get_positions(self, prices: dict[str, float]) -> dict[str, Position]:
         """读取当前所有持仓，按 ``prices`` 中提供的收盘价计算市值.
 
-        :param prices: ``{code: last_close}``。缺失代码默认市值为 0（无法计算时
-            退化为成本价 × 数量，便于在没有实时行情时仍能给出近似净值）。
+        :param prices: ``{code: last_close}``（也支持 ``MARKET:code`` 完全限定形式）。
+            缺失代码默认用成本价兜底估值。
         """
         prices = prices or {}
         out: dict[str, Position] = {}
         with closing(self._connect()) as conn:
             for row in conn.execute(
-                "SELECT code, name, qty, avg_cost FROM positions WHERE qty != 0"
+                "SELECT code, name, qty, avg_cost, market, currency "
+                "FROM positions WHERE qty != 0"
             ):
                 code = row["code"]
-                last_price = prices.get(code, row["avg_cost"])
+                market = (row["market"] if "market" in row.keys() else None) or "ASHARE"
+                currency = (row["currency"] if "currency" in row.keys() else None) or "RMB"
+                fq = f"{market}:{code}"
+                last_price = prices.get(code, prices.get(fq, row["avg_cost"]))
+                qty = float(row["qty"])
                 out[code] = Position(
                     code=code,
                     name=row["name"],
-                    qty=int(row["qty"]),
+                    qty=qty,
                     cost=float(row["avg_cost"]),
-                    market_value=float(last_price) * int(row["qty"]),
+                    market_value=float(last_price) * qty,
+                    market=market,
+                    currency=currency,
                 )
         return out
 
@@ -226,7 +282,7 @@ class PaperBroker:
         with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT id, code, name, side, price, qty, commission, "
-                "cash_delta, note, submitted_at FROM trades "
+                "cash_delta, note, submitted_at, market, currency FROM trades "
                 "ORDER BY id DESC LIMIT ?",
                 (max(0, limit),),
             ).fetchall()
@@ -237,11 +293,13 @@ class PaperBroker:
                 name=r["name"],
                 side=r["side"],
                 price=float(r["price"]),
-                qty=int(r["qty"]),
+                qty=float(r["qty"]),
                 commission=float(r["commission"]),
                 cash_delta=float(r["cash_delta"]),
                 note=r["note"],
                 submitted_at=datetime.fromisoformat(r["submitted_at"]),
+                market=(r["market"] if "market" in r.keys() else None) or "ASHARE",
+                currency=(r["currency"] if "currency" in r.keys() else None) or "RMB",
             )
             for r in rows
         ]
@@ -255,18 +313,22 @@ class PaperBroker:
         name: str,
         side: str,
         price: float,
-        qty: int,
+        qty: float,
         note: str = "",
+        *,
+        market: str = "ASHARE",
+        currency: str = "RMB",
     ) -> Trade:
         side_norm = side.upper().strip()
         if side_norm not in VALID_SIDES:
             raise InvalidOrder(f"未知的 side: {side!r}")
-        if qty <= 0:
+        qty_f = float(qty)
+        if qty_f <= 0:
             raise InvalidOrder(f"qty 必须为正: {qty}")
         if price <= 0:
             raise InvalidOrder(f"price 必须为正: {price}")
 
-        gross = price * qty
+        gross = price * qty_f
         commission = gross * self.commission
         cash_delta = -(gross + commission) if side_norm == "BUY" else (gross - commission)
         submitted_at = self._now_iso()
@@ -281,17 +343,17 @@ class PaperBroker:
                     raise InsufficientCash(
                         f"BUY 需要 {gross + commission:.2f} 现金，账户仅有 {cash_now:.2f}"
                     )
-                self._apply_buy(conn, code, name, qty, price)
+                self._apply_buy(conn, code, name, qty_f, price, market, currency)
             else:  # SELL
                 pos = conn.execute(
-                    "SELECT qty, avg_cost FROM positions WHERE code = ?", (code,)
+                    "SELECT qty FROM positions WHERE code = ?", (code,)
                 ).fetchone()
-                if pos is None or int(pos["qty"]) < qty:
-                    held = int(pos["qty"]) if pos else 0
+                held = float(pos["qty"]) if pos else 0.0
+                if held < qty_f - 1e-9:
                     raise InsufficientPosition(
-                        f"SELL 需要 {qty} 股 {code}，账户仅持有 {held} 股"
+                        f"SELL 需要 {qty_f} {code}，账户仅持有 {held}"
                     )
-                self._apply_sell(conn, code, qty)
+                self._apply_sell(conn, code, qty_f)
 
             # 更新现金
             conn.execute(
@@ -301,31 +363,35 @@ class PaperBroker:
             # 写流水
             cur = conn.execute(
                 "INSERT INTO trades (code, name, side, price, qty, commission, "
-                "cash_delta, note, submitted_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "cash_delta, note, submitted_at, market, currency) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     code,
                     name,
                     side_norm,
                     price,
-                    qty,
+                    qty_f,
                     commission,
                     cash_delta,
                     note,
                     submitted_at,
+                    market,
+                    currency,
                 ),
             )
             trade_id = int(cur.lastrowid or 0)
 
         logger.info(
-            "成交 %s %s(%s) %d @ %.2f comm=%.2f cash_delta=%+.2f",
+            "成交 %s %s(%s) %s @ %.4f comm=%.4f cash_delta=%+.2f [%s/%s]",
             side_norm,
             name,
             code,
-            qty,
+            qty_f,
             price,
             commission,
             cash_delta,
+            market,
+            currency,
         )
         return Trade(
             id=trade_id,
@@ -333,11 +399,13 @@ class PaperBroker:
             name=name,
             side=side_norm,
             price=price,
-            qty=qty,
+            qty=qty_f,
             commission=commission,
             cash_delta=cash_delta,
             note=note,
             submitted_at=datetime.fromisoformat(submitted_at),
+            market=market,
+            currency=currency,
         )
 
     def _apply_buy(
@@ -345,38 +413,42 @@ class PaperBroker:
         conn: sqlite3.Connection,
         code: str,
         name: str,
-        qty: int,
+        qty: float,
         price: float,
+        market: str,
+        currency: str,
     ) -> None:
         existing = conn.execute(
             "SELECT qty, avg_cost FROM positions WHERE code = ?", (code,)
         ).fetchone()
         if existing is None:
             conn.execute(
-                "INSERT INTO positions (code, name, qty, avg_cost, updated_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (code, name, qty, price, self._now_iso()),
+                "INSERT INTO positions "
+                "(code, name, qty, avg_cost, updated_at, market, currency) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (code, name, qty, price, self._now_iso(), market, currency),
             )
             return
-        old_qty = int(existing["qty"])
+        old_qty = float(existing["qty"])
         old_cost = float(existing["avg_cost"])
         new_qty = old_qty + qty
         new_cost = (
             (old_qty * old_cost + qty * price) / new_qty if new_qty != 0 else 0.0
         )
         conn.execute(
-            "UPDATE positions SET name = ?, qty = ?, avg_cost = ?, updated_at = ? "
-            "WHERE code = ?",
-            (name, new_qty, new_cost, self._now_iso(), code),
+            "UPDATE positions SET name = ?, qty = ?, avg_cost = ?, "
+            "updated_at = ?, market = ?, currency = ? WHERE code = ?",
+            (name, new_qty, new_cost, self._now_iso(), market, currency, code),
         )
 
-    def _apply_sell(self, conn: sqlite3.Connection, code: str, qty: int) -> None:
+    def _apply_sell(self, conn: sqlite3.Connection, code: str, qty: float) -> None:
         row = conn.execute(
             "SELECT qty FROM positions WHERE code = ?", (code,)
         ).fetchone()
         # 已经在 submit_order 内做过持仓检查，这里只是做更新
-        new_qty = int(row["qty"]) - qty
-        if new_qty == 0:
+        new_qty = float(row["qty"]) - qty
+        # 浮点容差：归零阈值
+        if abs(new_qty) < 1e-9:
             conn.execute("DELETE FROM positions WHERE code = ?", (code,))
         else:
             conn.execute(
@@ -396,18 +468,20 @@ class PaperBroker:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO daily_snapshots (date, portfolio_value, cash, "
-                "positions_value, created_at) VALUES (?, ?, ?, ?, ?) "
+                "positions_value, created_at, currency) VALUES (?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(date) DO UPDATE SET "
                 "portfolio_value = excluded.portfolio_value, "
                 "cash = excluded.cash, "
                 "positions_value = excluded.positions_value, "
-                "created_at = excluded.created_at",
+                "created_at = excluded.created_at, "
+                "currency = excluded.currency",
                 (
                     snap_date,
                     portfolio_value,
                     cash,
                     positions_value,
                     self._now_iso(),
+                    self.currency,
                 ),
             )
         return AccountSnapshot(
@@ -415,12 +489,13 @@ class PaperBroker:
             portfolio_value=portfolio_value,
             cash=cash,
             positions_value=positions_value,
+            currency=self.currency,
         )
 
     def list_snapshots(self, limit: int = 30) -> list[AccountSnapshot]:
         with closing(self._connect()) as conn:
             rows = conn.execute(
-                "SELECT date, portfolio_value, cash, positions_value "
+                "SELECT date, portfolio_value, cash, positions_value, currency "
                 "FROM daily_snapshots ORDER BY date DESC LIMIT ?",
                 (max(0, limit),),
             ).fetchall()
@@ -430,6 +505,7 @@ class PaperBroker:
                 portfolio_value=float(r["portfolio_value"]),
                 cash=float(r["cash"]),
                 positions_value=float(r["positions_value"]),
+                currency=(r["currency"] if "currency" in r.keys() else None) or "RMB",
             )
             for r in rows
         ]

@@ -285,3 +285,101 @@ class TestAtomicity:
 def test_default_constants() -> None:
     assert DEFAULT_INITIAL_CASH == 1_000_000.0
     assert DEFAULT_COMMISSION == 2.5e-4
+
+
+# ---------------------------------------------------------------------- #
+# 多市场 / 加密货币（浮点 qty）
+# ---------------------------------------------------------------------- #
+class TestMultiMarket:
+    def test_default_market_currency(self, broker: PaperBroker) -> None:
+        trade = broker.submit_order("000001", "平安", "BUY", 10.0, 100)
+        assert trade.market == "ASHARE"
+        assert trade.currency == "RMB"
+
+    def test_explicit_crypto_market(self, broker: PaperBroker) -> None:
+        # 加密下单：浮点 qty + USDT 计价
+        trade = broker.submit_order(
+            "BTC/USDT", "Bitcoin", "BUY", 50000.0, 0.001,
+            market="BINANCE", currency="USDT",
+        )
+        assert trade.market == "BINANCE"
+        assert trade.currency == "USDT"
+        assert trade.qty == pytest.approx(0.001)
+        # 成本 = 50, 加 commission ≈ 0.0125
+        assert trade.cash_delta == pytest.approx(-50.0125)
+
+    def test_fractional_quantity_persists(self, broker: PaperBroker) -> None:
+        broker.submit_order(
+            "BTC/USDT", "Bitcoin", "BUY", 50000.0, 0.0005,
+            market="BINANCE", currency="USDT",
+        )
+        broker.submit_order(
+            "BTC/USDT", "Bitcoin", "BUY", 50000.0, 0.00025,
+            market="BINANCE", currency="USDT",
+        )
+        positions = broker.get_positions({})
+        assert positions["BTC/USDT"].qty == pytest.approx(0.00075)
+        assert positions["BTC/USDT"].market == "BINANCE"
+        assert positions["BTC/USDT"].currency == "USDT"
+
+    def test_partial_sell_fractional(self, broker: PaperBroker) -> None:
+        broker.submit_order(
+            "ETH/USDT", "Ether", "BUY", 3000.0, 0.5,
+            market="BINANCE", currency="USDT",
+        )
+        broker.submit_order(
+            "ETH/USDT", "Ether", "SELL", 3100.0, 0.3,
+            market="BINANCE", currency="USDT",
+        )
+        positions = broker.get_positions({})
+        assert positions["ETH/USDT"].qty == pytest.approx(0.2)
+
+    def test_full_sell_removes_fractional_position(self, broker: PaperBroker) -> None:
+        broker.submit_order(
+            "ETH/USDT", "Ether", "BUY", 3000.0, 0.5,
+            market="BINANCE", currency="USDT",
+        )
+        broker.submit_order(
+            "ETH/USDT", "Ether", "SELL", 3100.0, 0.5,
+            market="BINANCE", currency="USDT",
+        )
+        positions = broker.get_positions({})
+        assert "ETH/USDT" not in positions
+
+    def test_insufficient_position_fractional(self, broker: PaperBroker) -> None:
+        broker.submit_order(
+            "ETH/USDT", "Ether", "BUY", 3000.0, 0.5,
+            market="BINANCE", currency="USDT",
+        )
+        with pytest.raises(InsufficientPosition):
+            broker.submit_order(
+                "ETH/USDT", "Ether", "SELL", 3100.0, 1.0,
+                market="BINANCE", currency="USDT",
+            )
+
+    def test_trade_log_preserves_market(self, broker: PaperBroker) -> None:
+        broker.submit_order(
+            "BTC/USDT", "Bitcoin", "BUY", 50000.0, 0.001,
+            market="BINANCE", currency="USDT",
+        )
+        trades = broker.list_trades()
+        assert trades[0].market == "BINANCE"
+        assert trades[0].currency == "USDT"
+
+
+# ---------------------------------------------------------------------- #
+# Snapshot currency
+# ---------------------------------------------------------------------- #
+class TestSnapshotCurrency:
+    def test_default_currency(self, broker: PaperBroker) -> None:
+        snap = broker.take_snapshot({})
+        assert snap.currency == "RMB"
+
+    def test_custom_currency(self, tmp_path) -> None:
+        from broker.paper import PaperBroker
+
+        b = PaperBroker(
+            db_path=tmp_path / "p.db", initial_cash=10_000.0, currency="USDT"
+        )
+        snap = b.take_snapshot({})
+        assert snap.currency == "USDT"

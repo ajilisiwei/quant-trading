@@ -30,18 +30,25 @@ from risk.types import Position, RiskContext
 # ---------------------------------------------------------------------- #
 @dataclass(frozen=True)
 class Trade:
-    """单条成交记录."""
+    """单条成交记录.
+
+    :param qty: 数量。A 股为整数（如 100 股），加密货币为浮点（如 0.0001 BTC）。
+        类型 ``float`` 兼容两者；调用方应根据 :attr:`market` / :attr:`currency`
+        决定显示精度。
+    """
 
     id: int
     code: str
     name: str
-    side: str            # "BUY" / "SELL"
+    side: str               # "BUY" / "SELL"
     price: float
-    qty: int
+    qty: float              # A 股 100, 加密 0.0001 都用 float
     commission: float
-    cash_delta: float    # 对现金的影响（BUY 为负、SELL 为正）
+    cash_delta: float       # 对现金的影响（BUY 为负、SELL 为正）
     note: str
     submitted_at: datetime
+    market: str = "ASHARE"  # 默认 A 股，向后兼容
+    currency: str = "RMB"   # 计价币
 
 
 @dataclass(frozen=True)
@@ -52,6 +59,7 @@ class AccountSnapshot:
     portfolio_value: float
     cash: float
     positions_value: float
+    currency: str = "RMB"   # 该快照的计价币
 
 
 # ---------------------------------------------------------------------- #
@@ -85,8 +93,11 @@ class BrokerProtocol(Protocol):
         name: str,
         side: str,
         price: float,
-        qty: int,
+        qty: float,
         note: str = "",
+        *,
+        market: str = "ASHARE",
+        currency: str = "RMB",
     ) -> Trade: ...
 
     def take_snapshot(
