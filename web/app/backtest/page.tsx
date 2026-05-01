@@ -2,11 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Play } from "lucide-react";
+import { Play, Plus, Trash2 } from "lucide-react";
 import { api, subscribeSSE } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { formatAmount, formatPercent, changeColor, formatChangeArrow } from "@/lib/format";
-import type { ListResult, SingleBacktestResult, Strategy } from "@/lib/types";
+import type {
+  ListResult,
+  PortfolioBacktestRequest,
+  PortfolioBacktestResult,
+  SingleBacktestResult,
+  Strategy,
+  WatchlistItem,
+} from "@/lib/types";
 import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
 import { Tabs } from "@/components/domain/Tabs";
@@ -37,7 +44,7 @@ export default function BacktestPage() {
         }
         meta={
           <span>
-            单股 / 组合 同步运行；网格搜索（异步）Sprint 2 落地
+            单股 / 组合 同步运行；网格搜索 异步 + SSE
           </span>
         }
       />
@@ -387,14 +394,458 @@ function BacktestResultView({ data }: { data: SingleBacktestResult }) {
 }
 
 // ─────────────────────────────────────────────────────────── //
+// ─────────────────────────────────────────────────────────── //
+// Portfolio Tab — 多只标的同策略组合回测
+// ─────────────────────────────────────────────────────────── //
+interface StockRow {
+  /** 仅前端使用，添加 / 删除时定位 */
+  uid: string;
+  code: string;
+  name: string;
+  start_date: string;
+  end_date: string;
+  weight: number;
+}
+
+let _rowSeq = 0;
+const newRow = (init: Partial<StockRow> = {}): StockRow => ({
+  uid: `row-${++_rowSeq}`,
+  code: "",
+  name: "",
+  start_date: "2025-01-01",
+  end_date: "2025-12-31",
+  weight: 1,
+  ...init,
+});
+
 function PortfolioTab() {
+  const strategies = useQuery({
+    queryKey: ["strategies"],
+    queryFn: () => api<ListResult<Strategy>>("/api/strategies"),
+  });
+
+  const watchlist = useQuery({
+    queryKey: ["market", "watchlist"],
+    queryFn: () => api<ListResult<WatchlistItem>>("/api/market/watchlist"),
+  });
+
+  const [strategyId, setStrategyId] = useState<string>("sma_cross");
+  const [params, setParams] = useState<Record<string, number>>({});
+  const [initialCash, setInitialCash] = useState(300_000);
+  const [stocks, setStocks] = useState<StockRow[]>([
+    newRow({ code: "000001", name: "平安银行" }),
+    newRow({ code: "600519", name: "贵州茅台" }),
+  ]);
+
+  const currentStrat = strategies.data?.items.find((s) => s.id === strategyId);
+
+  // 切换策略时：把默认参数填入表单（不破坏用户已编辑过的字段）
+  useEffect(() => {
+    if (!currentStrat) return;
+    setParams((prev) => {
+      const next = { ...prev };
+      for (const p of currentStrat.params) {
+        if (next[p.name] === undefined) next[p.name] = Number(p.default);
+      }
+      return next;
+    });
+  }, [strategyId, currentStrat?.id]);
+
+  const run = useMutation({
+    mutationFn: (body: PortfolioBacktestRequest) =>
+      api<PortfolioBacktestResult>("/api/backtest/portfolio", {
+        method: "POST",
+        body,
+      }),
+  });
+
+  const submit = () => {
+    const cleaned = stocks
+      .map((s) => ({
+        code: s.code.trim(),
+        name: s.name.trim(),
+        start_date: s.start_date,
+        end_date: s.end_date,
+        weight: s.weight,
+      }))
+      .filter((s) => s.code);
+    if (cleaned.length === 0) return;
+    run.mutate({
+      strategy_id: strategyId,
+      params,
+      stocks: cleaned,
+      initial_cash: initialCash,
+      commission: 0.00025,
+    });
+  };
+
+  const addRow = () =>
+    setStocks((rs) => [...rs, newRow()]);
+  const removeRow = (uid: string) =>
+    setStocks((rs) => rs.filter((r) => r.uid !== uid));
+  const updateRow = (uid: string, patch: Partial<StockRow>) =>
+    setStocks((rs) => rs.map((r) => (r.uid === uid ? { ...r, ...patch } : r)));
+  const importWatchlist = () => {
+    const items = watchlist.data?.items ?? [];
+    if (items.length === 0) return;
+    setStocks(
+      items.map((w) =>
+        newRow({ code: w.code, name: w.name }),
+      ),
+    );
+  };
+  const equalWeight = () => {
+    setStocks((rs) => rs.map((r) => ({ ...r, weight: 1 })));
+  };
+
   return (
-    <Frame title="portfolio_backtest" meta="多只 watchlist 等权">
-      <EmptyState
-        title="组合回测"
-        description="POST /api/backtest/portfolio 已就绪；UI 落地待 Sprint 2"
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div className="lg:col-span-4 min-w-0">
+        <Frame title="portfolio_form" meta="多标的 · 同策略">
+          <div className="px-4 pb-4 space-y-3">
+            <Field label="策略">
+              {strategies.isLoading && (
+                <div className="h-8 bg-elevated/30 animate-pulse" />
+              )}
+              {strategies.data && (
+                <Select
+                  value={strategyId}
+                  onChange={setStrategyId}
+                  wrapperClassName="w-full"
+                  aria-label="策略"
+                >
+                  {strategies.data.items.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+
+            {currentStrat?.description && (
+              <p className="text-[11px] text-ink-tertiary">
+                {currentStrat.description}
+              </p>
+            )}
+
+            {currentStrat && currentStrat.params.length > 0 && (
+              <div className="space-y-2 pt-2 border-t border-line-subtle">
+                <div className="label-caps">参数</div>
+                {currentStrat.params.map((p) => (
+                  <div
+                    key={p.name}
+                    className="flex items-center justify-between gap-2"
+                  >
+                    <span className="mono text-[11px] text-ink-secondary flex-1">
+                      {p.label ?? p.name}
+                    </span>
+                    <input
+                      type="number"
+                      value={params[p.name] ?? p.default}
+                      onChange={(e) =>
+                        setParams({
+                          ...params,
+                          [p.name]: parseFloat(e.target.value),
+                        })
+                      }
+                      step={p.step ?? 1}
+                      min={p.min}
+                      max={p.max}
+                      className="h-7 w-24 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <Field label="初始资金（按权重分配）">
+              <input
+                type="number"
+                value={initialCash}
+                onChange={(e) =>
+                  setInitialCash(parseFloat(e.target.value) || 0)
+                }
+                step={10000}
+                className="w-full h-8 px-2.5 mono text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+              />
+            </Field>
+
+            <div className="pt-2 border-t border-line-subtle space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="label-caps">股票池</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={importWatchlist}
+                    disabled={!watchlist.data?.items?.length}
+                    className="h-6 px-2 mono text-[10.5px] border border-line-subtle hover:border-line text-ink-secondary disabled:opacity-50"
+                    title="使用 watchlist 替换当前股票池"
+                  >
+                    导入 watchlist
+                  </button>
+                  <button
+                    type="button"
+                    onClick={equalWeight}
+                    className="h-6 px-2 mono text-[10.5px] border border-line-subtle hover:border-line text-ink-secondary"
+                  >
+                    等权
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                {stocks.map((s) => (
+                  <StockRowEditor
+                    key={s.uid}
+                    row={s}
+                    onChange={(patch) => updateRow(s.uid, patch)}
+                    onRemove={() => removeRow(s.uid)}
+                    canRemove={stocks.length > 1}
+                  />
+                ))}
+              </div>
+
+              <button
+                type="button"
+                onClick={addRow}
+                className="h-7 w-full mono text-[11px] border border-line-subtle hover:border-line text-ink-secondary flex items-center justify-center gap-1"
+              >
+                <Plus className="w-3 h-3" strokeWidth={1.75} />
+                添加
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={submit}
+              disabled={run.isPending || stocks.every((s) => !s.code.trim())}
+              className="w-full h-8 mt-2 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium disabled:opacity-60 flex items-center justify-center gap-1.5"
+            >
+              <Play
+                className="w-3.5 h-3.5"
+                strokeWidth={2}
+                fill="currentColor"
+              />
+              {run.isPending ? "运行中…" : "运行组合回测"}
+            </button>
+            {run.error && <ErrorBanner error={run.error} />}
+          </div>
+        </Frame>
+      </div>
+
+      <div className="lg:col-span-8 space-y-4 min-w-0">
+        {!run.data && !run.isPending && !run.error && (
+          <Frame title="portfolio_backtest" meta="">
+            <EmptyState
+              title="尚未运行组合回测"
+              description="左侧设置股票池 + 权重 + 策略后点 [运行组合回测]"
+            />
+          </Frame>
+        )}
+        {run.isPending && (
+          <Frame title="portfolio_backtest" meta="计算中…">
+            <SectionSkeleton height={260} />
+          </Frame>
+        )}
+        {run.data && <PortfolioResultView data={run.data} />}
+      </div>
+    </div>
+  );
+}
+
+function StockRowEditor({
+  row,
+  onChange,
+  onRemove,
+  canRemove,
+}: {
+  row: StockRow;
+  onChange: (patch: Partial<StockRow>) => void;
+  onRemove: () => void;
+  canRemove: boolean;
+}) {
+  return (
+    <div className="grid grid-cols-[1fr_1fr_auto_auto_auto] gap-1.5 items-center">
+      <input
+        type="text"
+        value={row.code}
+        onChange={(e) => onChange({ code: e.target.value })}
+        placeholder="代码"
+        className="h-7 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
       />
-    </Frame>
+      <input
+        type="text"
+        value={row.name}
+        onChange={(e) => onChange({ name: e.target.value })}
+        placeholder="名称"
+        className="h-7 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
+      />
+      <input
+        type="date"
+        value={row.start_date}
+        onChange={(e) => onChange({ start_date: e.target.value })}
+        className="h-7 px-1.5 mono text-[10.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent w-[110px]"
+      />
+      <input
+        type="number"
+        step={0.5}
+        min={0.1}
+        value={row.weight}
+        onChange={(e) =>
+          onChange({ weight: parseFloat(e.target.value) || 0 })
+        }
+        title="权重"
+        className="h-7 w-14 px-1.5 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent text-right"
+      />
+      <button
+        type="button"
+        onClick={onRemove}
+        disabled={!canRemove}
+        aria-label={`移除 ${row.code || "新行"}`}
+        className="h-7 w-7 inline-flex items-center justify-center border border-line-subtle text-ink-tertiary hover:text-down hover:border-line disabled:opacity-30 disabled:cursor-not-allowed"
+      >
+        <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+      </button>
+    </div>
+  );
+}
+
+function PortfolioResultView({ data }: { data: PortfolioBacktestResult }) {
+  const totalWeight = data.stocks.reduce((s, x) => s + (x.weight || 0), 0) || 1;
+  return (
+    <>
+      <Frame
+        title="portfolio_performance"
+        meta={`${data.stocks.length} 只 · 同策略`}
+      >
+        <div className="px-0 pb-0">
+          <KPIStrip cols={4}>
+            <KPI
+              label="组合总收益"
+              value={
+                <span className={changeColor(data.total_return_pct)}>
+                  {formatChangeArrow(data.total_return_pct)}{" "}
+                  {formatPercent(data.total_return_pct, { sign: false })}
+                </span>
+              }
+              hint={`期末 ${formatAmount(data.final_value, "RMB")}`}
+            />
+            <KPI
+              label="加权回撤"
+              value={
+                <span className="text-down">
+                  {formatPercent(data.weighted_max_drawdown_pct, {
+                    sign: false,
+                  })}
+                </span>
+              }
+              hint="按权重平均"
+            />
+            <KPI
+              label="加权夏普"
+              value={data.weighted_sharpe.toFixed(2)}
+              hint="按权重平均"
+            />
+            <KPI
+              label="总交易"
+              value={String(data.total_trades)}
+              hint={`初始资金 ${formatAmount(data.initial_cash, "RMB")}`}
+            />
+          </KPIStrip>
+        </div>
+      </Frame>
+
+      <Frame title="per_stock" meta={`${data.stocks.length} 只`}>
+        <div className="px-3 pb-3">
+          <div className="overflow-x-auto overflow-y-auto border border-line-subtle max-h-[calc(100vh-720px)] min-h-[260px]">
+            <table className="w-full text-[12px] min-w-[760px]">
+              <thead className="sticky top-0 z-[1] bg-surface">
+                <tr className="border-b border-line-subtle bg-base/40">
+                  <th className="label-caps text-left py-2 pl-3 font-medium">
+                    code
+                  </th>
+                  <th className="label-caps text-left py-2 font-medium">
+                    名称
+                  </th>
+                  <th className="label-caps text-right py-2 font-medium">
+                    weight
+                  </th>
+                  <th className="label-caps text-right py-2 font-medium">
+                    占比
+                  </th>
+                  <th className="label-caps text-right py-2 font-medium">
+                    分配
+                  </th>
+                  <th className="label-caps text-right py-2 font-medium">
+                    期末
+                  </th>
+                  <th className="label-caps text-right py-2 font-medium">
+                    return%
+                  </th>
+                  <th className="label-caps text-right py-2 font-medium">
+                    sharpe
+                  </th>
+                  <th className="label-caps text-right py-2 pr-3 font-medium">
+                    dd%
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.stocks.map((s) => {
+                  const pct = (s.weight / totalWeight) * 100;
+                  return (
+                    <tr
+                      key={s.code}
+                      className="h-8 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
+                    >
+                      <td className="mono text-ink-primary pl-3">{s.code}</td>
+                      <td className="truncate max-w-[140px]">
+                        {s.name || (
+                          <span className="text-ink-tertiary">—</span>
+                        )}
+                      </td>
+                      <td className="mono text-right text-ink-secondary">
+                        {s.weight.toFixed(2)}
+                      </td>
+                      <td className="mono text-right text-ink-tertiary">
+                        {pct.toFixed(1)}%
+                      </td>
+                      <td className="mono text-right">
+                        {formatAmount(s.allocated_cash, "RMB", {
+                          precision: 0,
+                        })}
+                      </td>
+                      <td className="mono text-right">
+                        {formatAmount(s.final_value, "RMB", {
+                          precision: 0,
+                        })}
+                      </td>
+                      <td
+                        className={cn(
+                          "mono text-right",
+                          changeColor(s.return_pct),
+                        )}
+                      >
+                        {formatPercent(s.return_pct, { sign: false })}
+                      </td>
+                      <td className="mono text-right text-ink-secondary">
+                        {s.report.sharpe_ratio.toFixed(2)}
+                      </td>
+                      <td className="mono text-right pr-3 text-down">
+                        {formatPercent(s.report.max_drawdown_pct, {
+                          sign: false,
+                        })}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </Frame>
+    </>
   );
 }
 

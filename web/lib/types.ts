@@ -268,6 +268,43 @@ export interface SingleBacktestResult {
   equity?: BacktestEquityPoint[];
 }
 
+export interface PortfolioStockResult {
+  code: string;
+  name: string;
+  weight: number;
+  allocated_cash: number;
+  final_value: number;
+  return_pct: number;
+  report: PerfReport;
+}
+
+export interface PortfolioBacktestResult {
+  initial_cash: number;
+  final_value: number;
+  total_return_pct: number;
+  weighted_max_drawdown_pct: number;
+  weighted_sharpe: number;
+  total_trades: number;
+  stocks: PortfolioStockResult[];
+  rendered: string;
+}
+
+export interface PortfolioStockInput {
+  code: string;
+  name: string;
+  start_date: string;
+  end_date: string;
+  weight: number;
+}
+
+export interface PortfolioBacktestRequest {
+  strategy_id: string;
+  params: Record<string, unknown>;
+  stocks: PortfolioStockInput[];
+  initial_cash: number;
+  commission: number;
+}
+
 // ─────────────────────────────────────────────────────────── //
 // Signals
 // ─────────────────────────────────────────────────────────── //
