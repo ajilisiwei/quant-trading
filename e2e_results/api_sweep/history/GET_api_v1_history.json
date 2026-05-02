@@ -1,0 +1,147 @@
+{
+  "total": 14,
+  "page": 1,
+  "limit": 20,
+  "items": [
+    {
+      "id": 188,
+      "query_id": "a31fc3eacafa4215b6d97bee2e320cdf",
+      "stock_code": "601866",
+      "stock_name": "中远海发",
+      "report_type": "full",
+      "sentiment_score": 49,
+      "operation_advice": "观望",
+      "created_at": "2026-04-30T10:04:17.248810"
+    },
+    {
+      "id": 187,
+      "query_id": "1a9e24ad709949e8aa9370e1a92011e0",
+      "stock_code": "600506",
+      "stock_name": "统一股份",
+      "report_type": "full",
+      "sentiment_score": 58,
+      "operation_advice": "加仓/持有",
+      "created_at": "2026-04-30T10:03:54.536593"
+    },
+    {
+      "id": 186,
+      "query_id": "625b929d2f7849fbbca552227cf91be1",
+      "stock_code": "600506",
+      "stock_name": "统一股份",
+      "report_type": "full",
+      "sentiment_score": 68,
+      "operation_advice": "观望",
+      "created_at": "2026-04-29T09:45:13.848877"
+    },
+    {
+      "id": 185,
+      "query_id": "3254b1efb56847629102afb077e5679f",
+      "stock_code": "601866",
+      "stock_name": "中远海发",
+      "report_type": "full",
+      "sentiment_score": 45,
+      "operation_advice": "观望",
+      "created_at": "2026-04-29T09:44:53.438708"
+    },
+    {
+      "id": 184,
+      "query_id": "dae63ec37180452db712b0c511100e4b",
+      "stock_code": "601866",
+      "stock_name": "中远海发",
+      "report_type": "full",
+      "sentiment_score": 42,
+      "operation_advice": "观望",
+      "created_at": "2026-04-28T09:46:19.728796"
+    },
+    {
+      "id": 183,
+      "query_id": "5da370742fe3404dad7ea8b206f421c0",
+      "stock_code": "600506",
+      "stock_name": "统一股份",
+      "report_type": "full",
+      "sentiment_score": 58,
+      "operation_advice": "观望",
+      "created_at": "2026-04-28T09:41:16.559425"
+    },
+    {
+      "id": 182,
+      "query_id": "cd4ab0afdaa14ea4b1a7aaca0f6b4852",
+      "stock_code": "601866",
+      "stock_name": "中远海发",
+      "report_type": "full",
+      "sentiment_score": 45,
+      "operation_advice": "观望",
+      "created_at": "2026-04-27T09:36:36.441580"
+    },
+    {
+      "id": 181,
+      "query_id": "d38254a4e6d64c36895fd73ded8c269f",
+      "stock_code": "600506",
+      "stock_name": "统一股份",
+      "report_type": "full",
+      "sentiment_score": 38,
+      "operation_advice": "观望",
+      "created_at": "2026-04-27T09:36:31.043925"
+    },
+    {
+      "id": 180,
+      "query_id": "ab6456c77c2840c7b101f69d225b5457",
+      "stock_code": "601866",
+      "stock_name": "中远海发",
+      "report_type": "full",
+      "sentiment_score": 38,
+      "operation_advice": "观望",
+      "created_at": "2026-04-23T10:45:34.140489"
+    },
+    {
+      "id": 179,
+      "query_id": "4ce1394561a243a1aef724419e0e7792",
+      "stock_code": "600506",
+      "stock_name": "统一股份",
+      "report_type": "full",
+      "sentiment_score": 35,
+      "operation_advice": "观望",
+      "created_at": "2026-04-23T10:43:22.673783"
+    },
+    {
+      "id": 178,
+      "query_id": "a8b1ce56c84b434fb764f58fb341180b",
+      "stock_code": "600506",
+      "stock_name": "股票600506",
+      "report_type": "simple",
+      "sentiment_score": 50,
+      "operation_advice": "观望",
+      "created_at": "2026-04-23T08:50:59.405247"
+    },
+    {
+      "id": 177,
+      "query_id": "009965ba506e44369be8c7f7c019fcde",
+      "stock_code": "002640",
+      "stock_name": "股票002640",
+      "report_type": "simple",
+      "sentiment_score": 50,
+      "operation_advice": "观望",
+      "created_at": "2026-04-23T08:50:39.119386"
+    },
+    {
+      "id": 176,
+      "query_id": "71f68e39d4ea4040ae3cd98f011b6cfd",
+      "stock_code": "600938",
+      "stock_name": "股票600938",
+      "report_type": "simple",
+      "sentiment_score": 50,
+      "operation_advice": "观望",
+      "created_at": "2026-04-23T08:50:37.991525"
+    },
+    {
+      "id": 175,
+      "query_id": "87eeb896619349fea03c998a81ad238c",
+      "stock_code": "002342",
+      "stock_name": "巨力索具",
+      "report_type": "simple",
+      "sentiment_score": 52,
+      "operation_advice": "观望",
+      "created_at": "2026-04-22T08:04:25.231145"
+    }
+  ]
+}

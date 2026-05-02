@@ -1,0 +1,36 @@
+{
+  "url": "https://open.feishu.cn/open-apis/bot/v2/hook/test-fake",
+  "payload": {
+    "msg_type": "interactive",
+    "card": {
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "📊 每日简报 2025-04-30"
+        },
+        "template": "green"
+      },
+      "elements": [
+        {
+          "tag": "div",
+          "text": {
+            "tag": "lark_md",
+            "content": "**账户净值**: 105320.45\n**当日盈亏**: +432.10 (+0.41%)\n**当前持仓**: 3 只 / 今日信号 2 条\n\n**持仓明细**:\n- 贵州茅台(600519) 100 股 @ 成本 1380.00 → 现 1384.79 股 成本 1380.00\n- 比亚迪(002594) 200 股 @ 成本 100.50 → 现 102.98 股 成本 100.50\n- 平安银行(000001) 1000 股 @ 成本 11.20 → 现 11.50 股 成本 11.20\n\n**今日信号**:\n- 🟢 BUY 贵州茅台(600519) @ 1384.79\n- ⚪ BLOCKED-BUY 比亚迪(002594) @ 102.98"
+          }
+        },
+        {
+          "tag": "hr"
+        },
+        {
+          "tag": "note",
+          "elements": [
+            {
+              "tag": "plain_text",
+              "content": "2026-05-03 00:01:36"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

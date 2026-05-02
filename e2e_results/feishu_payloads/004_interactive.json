@@ -1,0 +1,36 @@
+{
+  "url": "https://open.feishu.cn/open-apis/bot/v2/hook/test-fake",
+  "payload": {
+    "msg_type": "interactive",
+    "card": {
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "📊 每日简报 2025-05-01"
+        },
+        "template": "red"
+      },
+      "elements": [
+        {
+          "tag": "div",
+          "text": {
+            "tag": "lark_md",
+            "content": "**账户净值**: 98500.00\n**当日盈亏**: -1250.50 (-1.25%)\n**当前持仓**: 2 只 / 今日信号 0 条\n\n**持仓明细**:\n- 贵州茅台(600519) 100 股 成本 1400.00"
+          }
+        },
+        {
+          "tag": "hr"
+        },
+        {
+          "tag": "note",
+          "elements": [
+            {
+              "tag": "plain_text",
+              "content": "2026-05-03 00:01:36"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

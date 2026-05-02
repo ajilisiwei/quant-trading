@@ -543,6 +543,7 @@ def main(
     push: bool = True,
     config_path: Path | None = None,
     logs_dir: Path | None = None,
+    watchlist_override: list[str] | tuple[str, ...] | None = None,
 ) -> EODResult:
     """跑一次 EOD 流水。
 
@@ -551,6 +552,8 @@ def main(
     :param push: False 时禁用飞书推送（replay 默认）。
     :param config_path: 风控规则 YAML 路径；缺省走 :func:`risk.load_risk_rules`。
     :param logs_dir: 落库目录；缺省 ``data/eod_logs``。
+    :param watchlist_override: 覆盖默认 watchlist（仅 replay / 测试用）；
+        给定时只跑这些 code，不读全局 ``watchlist_store``。
     """
     started = time.perf_counter()
     target = target_date or today()
@@ -572,14 +575,17 @@ def main(
         ]
 
     # 2. 加载 watchlist + 跑研究分
-    try:
-        watchlist = [
-            {"code": it["code"], "name": it["name"]}
-            for it in wl_store_mod.get_default_store().list_all()
-        ]
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("加载 watchlist 失败: %s", exc)
-        watchlist = []
+    if watchlist_override is not None:
+        watchlist = [{"code": str(c), "name": ""} for c in watchlist_override]
+    else:
+        try:
+            watchlist = [
+                {"code": it["code"], "name": it["name"]}
+                for it in wl_store_mod.get_default_store().list_all()
+            ]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("加载 watchlist 失败: %s", exc)
+            watchlist = []
 
     research_bundle: dict[str, Any] = {}
     if watchlist:
@@ -592,11 +598,16 @@ def main(
         len(research_bundle),
     )
 
-    # 3. HS300 当日 OHLCV（拉取但不强依赖；仅拉一次缓存留给 baseline 任务用）
-    try:
-        index_fetcher.fetch_index_daily(symbol=index_fetcher.HS300_SYMBOL)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("拉取 HS300 日线失败（不阻塞）: %s", exc)
+    # 3. HS300 当日 OHLCV（仅墙钟模式拉取；replay/虚拟时钟时跳过避免每日 AKShare 阻塞）
+    from utils.clock import is_virtual
+
+    if not is_virtual():
+        try:
+            index_fetcher.fetch_index_daily(symbol=index_fetcher.HS300_SYMBOL)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("拉取 HS300 日线失败（不阻塞）: %s", exc)
+    else:
+        logger.debug("VirtualClock 模式 — 跳过 HS300 拉取")
 
     # 4. 当日停牌列表预热
     try:

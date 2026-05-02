@@ -1,0 +1,21 @@
+{
+  "period": "month",
+  "from_date": "2026-05-01",
+  "to_date": "2026-05-03",
+  "total_calls": 4,
+  "total_tokens": 54716,
+  "by_call_type": [
+    {
+      "call_type": "agent",
+      "calls": 4,
+      "total_tokens": 54716
+    }
+  ],
+  "by_model": [
+    {
+      "model": "gemini/gemini-3-flash-preview",
+      "calls": 4,
+      "total_tokens": 54716
+    }
+  ]
+}

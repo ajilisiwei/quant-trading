@@ -1,0 +1,13 @@
+
+=== 飞书 payload 捕获完成 ===
+共 10 条 payload，落到 e2e_results/feishu_payloads/
+  [000] msg_type=interactive color= green · 🟢 BUY 信号 - 贵州茅台
+  [001] msg_type=interactive color=   red · 🔴 SELL 信号 - 平安银行
+  [002] msg_type=interactive color=  grey · ⚪ HOLD 信号 - 比亚迪
+  [003] msg_type=interactive color= green · 📊 每日简报 2025-04-30
+  [004] msg_type=interactive color=   red · 📊 每日简报 2025-05-01
+  [005] msg_type=interactive color= green · 📈 回测报告 - SmaCross 双均线
+  [006] msg_type=interactive color=   red · 📈 回测报告 - MeanReversion
+  [007] msg_type=interactive color= green · 📊 周报 2025-W18
+  [008] msg_type=interactive color= green · 📊 月报 2025-04
+  [009] msg_type=interactive color= green · 📊 年报 2024

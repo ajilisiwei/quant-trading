@@ -1,0 +1,14 @@
+{
+  "stock_code": "600519",
+  "stock_name": "贵州茅台",
+  "current_price": 1384.79,
+  "change": -16.38,
+  "change_percent": -1.17,
+  "open": 1400.0,
+  "high": 1401.17,
+  "low": 1380.0,
+  "prev_close": 1401.17,
+  "volume": 52752.0,
+  "amount": 7316111748.0,
+  "update_time": "2026-05-03T00:01:21.531405"
+}

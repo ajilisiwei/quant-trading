@@ -1,0 +1,2 @@
+GET /api/v1/auth/status -> 200 (6.1 ms, 85 bytes)
+POST /api/v1/auth/logout -> 204 (3.7 ms, 0 bytes)

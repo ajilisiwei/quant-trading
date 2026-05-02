@@ -1,0 +1,31 @@
+{
+  "target_date": "2025-01-07",
+  "accounts_processed": [
+    1
+  ],
+  "signals_total": 0,
+  "signals_passed": 0,
+  "signals_blocked": 0,
+  "signals_halted": 0,
+  "pending_enqueued": 0,
+  "push_success": true,
+  "elapsed_seconds": 0.0111,
+  "accounts_breakdown": {
+    "1": {
+      "strategy_id": "sma_cross",
+      "signals_total": 0,
+      "signals_passed": 0,
+      "signals_blocked": 0,
+      "signals_halted": 0,
+      "pending_enqueued": 0,
+      "advisory": false,
+      "skipped": false,
+      "skip_reason": "",
+      "passed_signals": [],
+      "blocked_signals": [],
+      "halted_signals": []
+    }
+  },
+  "log_path": "/Users/daiweiwei/workbench/ai/quant-trading/data/eod_logs/2025-01-07.json",
+  "generated_at": "2025-01-07T17:30:00"
+}

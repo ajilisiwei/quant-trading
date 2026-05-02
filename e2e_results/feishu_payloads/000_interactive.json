@@ -1,0 +1,36 @@
+{
+  "url": "https://open.feishu.cn/open-apis/bot/v2/hook/test-fake",
+  "payload": {
+    "msg_type": "interactive",
+    "card": {
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "🟢 BUY 信号 - 贵州茅台"
+        },
+        "template": "green"
+      },
+      "elements": [
+        {
+          "tag": "div",
+          "text": {
+            "tag": "lark_md",
+            "content": "**股票**: 贵州茅台 (600519)\n**价格**: 1384.79\n**止损/止盈**: 1350.00 / 1450.00 · R:R 1.87\n**原因**: MACD 金叉 + 跌破布林带下轨"
+          }
+        },
+        {
+          "tag": "hr"
+        },
+        {
+          "tag": "note",
+          "elements": [
+            {
+              "tag": "plain_text",
+              "content": "策略: MeanReversion · 2026-05-03 00:01:36"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

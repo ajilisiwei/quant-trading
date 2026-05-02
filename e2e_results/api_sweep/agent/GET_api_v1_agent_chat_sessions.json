@@ -1,0 +1,32 @@
+{
+  "sessions": [
+    {
+      "session_id": "cde83b00-ed8d-4ead-a59e-986e0e41416d",
+      "title": "用均线金叉策略快速分析 600519，给出买点和止损",
+      "message_count": 2,
+      "created_at": "2026-05-02T00:15:58.067203",
+      "last_active": "2026-05-02T00:17:03.787904"
+    },
+    {
+      "session_id": "a541299b-d51f-43bb-946a-41ef936da7b8",
+      "title": "分析一下002594",
+      "message_count": 32,
+      "created_at": "2026-04-01T10:20:40.911936",
+      "last_active": "2026-04-10T10:01:29.706345"
+    },
+    {
+      "session_id": "90921d12-9e99-4efc-ac7f-23a277b18148",
+      "title": "用缠论分析股票002245",
+      "message_count": 6,
+      "created_at": "2026-03-31T10:26:05.302716",
+      "last_active": "2026-03-31T11:01:05.505346"
+    },
+    {
+      "session_id": "b2c49344-5af6-452a-9d6c-8991e54ead75",
+      "title": "分析一下 600506 这个股票，目前适合买入么",
+      "message_count": 2,
+      "created_at": "2026-03-16T18:48:13.047633",
+      "last_active": "2026-03-16T18:48:42.532328"
+    }
+  ]
+}

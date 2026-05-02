@@ -1,0 +1,36 @@
+{
+  "url": "https://open.feishu.cn/open-apis/bot/v2/hook/test-fake",
+  "payload": {
+    "msg_type": "interactive",
+    "card": {
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "📈 回测报告 - MeanReversion"
+        },
+        "template": "red"
+      },
+      "elements": [
+        {
+          "tag": "div",
+          "text": {
+            "tag": "lark_md",
+            "content": "**策略**: MeanReversion\n**标的**: 000001\n\n**总收益率**: -5.67%\n**年化收益**: -3.21%\n**最大回撤**: 12.34%\n**夏普比率**: -0.42\n**胜率**: 35.00%\n**交易次数**: 15\n\n**交易明细** (展示前 10 条):\n- 2025-01-15 🟢 BUY @ 100.00 × 100\n- 2025-02-15 🔴 SELL @ 101.00 × 100\n- 2025-03-15 🟢 BUY @ 102.00 × 100\n- 2025-04-15 🔴 SELL @ 103.00 × 100\n- 2025-05-15 🟢 BUY @ 104.00 × 100\n- 2025-06-15 🔴 SELL @ 105.00 × 100\n- 2025-07-15 🟢 BUY @ 106.00 × 100\n- 2025-08-15 🔴 SELL @ 107.00 × 100\n- 2025-09-15 🟢 BUY @ 108.00 × 100\n- 2025-01-15 🔴 SELL @ 109.00 × 100\n- ... 共 15 条"
+          }
+        },
+        {
+          "tag": "hr"
+        },
+        {
+          "tag": "note",
+          "elements": [
+            {
+              "tag": "plain_text",
+              "content": "2026-05-03 00:01:36"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

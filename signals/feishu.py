@@ -291,8 +291,17 @@ def send_daily_summary(
                 name = pos.get("name", "")
                 qty = pos.get("qty", "")
                 cost = pos.get("cost")
-                cost_str = f" 成本 {float(cost):.2f}" if cost is not None else ""
-                lines.append(f"- {name}({code}) {qty} 股{cost_str}")
+                # 调用方可能传入完整描述串（含 "股 @ 成本"）也可能只是数字。
+                # 如果 qty 已包含 "股" 或 "成本" 字样 → 视为已格式化，原样输出。
+                qty_str = str(qty)
+                pre_formatted = "股" in qty_str or "成本" in qty_str
+                if pre_formatted:
+                    lines.append(f"- {name}({code}) {qty_str}")
+                else:
+                    cost_str = (
+                        f" 成本 {float(cost):.2f}" if cost is not None else ""
+                    )
+                    lines.append(f"- {name}({code}) {qty_str} 股{cost_str}")
             else:
                 lines.append(f"- {pos}")
 

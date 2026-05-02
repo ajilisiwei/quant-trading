@@ -1,0 +1,59 @@
+{
+  "strategies": [
+    {
+      "id": "bottom_volume",
+      "name": "底部放量",
+      "description": "检测长期下跌后底部放量信号，潜在趋势反转信号。"
+    },
+    {
+      "id": "box_oscillation",
+      "name": "箱体震荡",
+      "description": "识别价格箱体区间，在箱底买入、箱顶减仓，适用于横盘震荡行情。"
+    },
+    {
+      "id": "bull_trend",
+      "name": "默认多头趋势",
+      "description": "默认个股分析优先策略，识别多头排列、趋势延续与回踩低吸机会。"
+    },
+    {
+      "id": "chan_theory",
+      "name": "缠论",
+      "description": "基于缠论笔、线段、中枢结构，判断趋势级别、买卖点与背驰信号。"
+    },
+    {
+      "id": "dragon_head",
+      "name": "龙头策略",
+      "description": "板块轮动中识别龙头股。适用于板块启动或行业催化剂出现时。"
+    },
+    {
+      "id": "emotion_cycle",
+      "name": "情绪周期",
+      "description": "基于市场情绪、换手率与量价结构，识别情绪低点（恐慌底）与情绪高点（狂热顶），逆情绪布局。"
+    },
+    {
+      "id": "ma_golden_cross",
+      "name": "均线金叉",
+      "description": "检测均线金叉配合量能确认信号，经典的趋势反转/延续信号。"
+    },
+    {
+      "id": "one_yang_three_yin",
+      "name": "一阳夹三阴",
+      "description": "检测一阳夹三阴K线整理形态，趋势延续入场信号。"
+    },
+    {
+      "id": "shrink_pullback",
+      "name": "缩量回踩",
+      "description": "检测缩量回踩均线支撑信号，趋势延续的理想入场点。"
+    },
+    {
+      "id": "volume_breakout",
+      "name": "放量突破",
+      "description": "检测放量突破阻力位信号。适用于股价接近已知阻力位时。"
+    },
+    {
+      "id": "wave_theory",
+      "name": "波浪理论",
+      "description": "基于艾略特波浪理论的推动浪与调整浪结构，判断当前所处浪型与潜在目标价。"
+    }
+  ]
+}

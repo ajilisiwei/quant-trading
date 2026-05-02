@@ -1,0 +1,36 @@
+{
+  "url": "https://open.feishu.cn/open-apis/bot/v2/hook/test-fake",
+  "payload": {
+    "msg_type": "interactive",
+    "card": {
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "📈 回测报告 - SmaCross 双均线"
+        },
+        "template": "green"
+      },
+      "elements": [
+        {
+          "tag": "div",
+          "text": {
+            "tag": "lark_md",
+            "content": "**策略**: SmaCross 双均线\n**标的**: 600519\n\n**总收益率**: 12.34%\n**年化收益**: 8.21%\n**最大回撤**: 4.56%\n**夏普比率**: 1.45\n**胜率**: 58.30%\n**交易次数**: 24\n\n**交易明细** (展示前 3 条):\n- 2025-01-15 🟢 BUY @ 100.50 × 100\n- 2025-02-20 🔴 SELL @ 105.30 × 100\n- 2025-03-10 🟢 BUY @ 98.20 × 100"
+          }
+        },
+        {
+          "tag": "hr"
+        },
+        {
+          "tag": "note",
+          "elements": [
+            {
+              "tag": "plain_text",
+              "content": "2026-05-03 00:01:36"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

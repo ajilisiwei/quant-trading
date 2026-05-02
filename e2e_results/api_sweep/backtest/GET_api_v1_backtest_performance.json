@@ -1,0 +1,33 @@
+{
+  "scope": "overall",
+  "code": null,
+  "eval_window_days": 10,
+  "engine_version": "v1",
+  "computed_at": "2026-05-02T00:17:36.942618",
+  "total_evaluations": 14,
+  "completed_count": 0,
+  "insufficient_count": 14,
+  "long_count": 0,
+  "cash_count": 0,
+  "win_count": 0,
+  "loss_count": 0,
+  "neutral_count": 0,
+  "direction_accuracy_pct": null,
+  "win_rate_pct": null,
+  "neutral_rate_pct": null,
+  "avg_stock_return_pct": null,
+  "avg_simulated_return_pct": null,
+  "stop_loss_trigger_rate": null,
+  "take_profit_trigger_rate": null,
+  "ambiguous_rate": null,
+  "avg_days_to_first_hit": null,
+  "advice_breakdown": {},
+  "diagnostics": {
+    "eval_status": {
+      "insufficient_data": 14
+    },
+    "first_hit": {
+      "(none)": 14
+    }
+  }
+}

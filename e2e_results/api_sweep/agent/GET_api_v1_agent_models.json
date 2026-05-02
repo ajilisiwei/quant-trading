@@ -1,0 +1,24 @@
+{
+  "models": [
+    {
+      "deployment_id": "llm_channels:0",
+      "model": "gemini/gemini-3-flash-preview",
+      "provider": "gemini",
+      "source": "llm_channels",
+      "api_base": null,
+      "deployment_name": "gemini/gemini-3-flash-preview",
+      "is_primary": true,
+      "is_fallback": false
+    },
+    {
+      "deployment_id": "llm_channels:1",
+      "model": "gemini/gemini-3.1-flash-lite-preview",
+      "provider": "gemini",
+      "source": "llm_channels",
+      "api_base": null,
+      "deployment_name": "gemini/gemini-3.1-flash-lite-preview",
+      "is_primary": false,
+      "is_fallback": false
+    }
+  ]
+}

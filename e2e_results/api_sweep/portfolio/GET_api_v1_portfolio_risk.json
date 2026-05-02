@@ -1,0 +1,44 @@
+{
+  "as_of": "2026-05-03",
+  "account_id": null,
+  "cost_method": "fifo",
+  "currency": "CNY",
+  "thresholds": {
+    "concentration_alert_pct": 35.0,
+    "drawdown_alert_pct": 15.0,
+    "stop_loss_alert_pct": 10.0,
+    "stop_loss_near_ratio": 0.8,
+    "lookback_days": 180
+  },
+  "concentration": {
+    "total_market_value": 0.0,
+    "top_weight_pct": 0.0,
+    "alert": false,
+    "top_positions": []
+  },
+  "sector_concentration": {
+    "total_market_value": 0.0,
+    "top_weight_pct": 0.0,
+    "alert": false,
+    "top_sectors": [],
+    "coverage": {
+      "classified_count": 0,
+      "unclassified_count": 0,
+      "failed_count": 0
+    },
+    "errors": []
+  },
+  "drawdown": {
+    "series_points": 3,
+    "max_drawdown_pct": 0.0,
+    "current_drawdown_pct": 0.0,
+    "alert": false,
+    "fx_stale": false
+  },
+  "stop_loss": {
+    "near_alert": false,
+    "triggered_count": 0,
+    "near_count": 0,
+    "items": []
+  }
+}

@@ -1,0 +1,2 @@
+GET /api/v1/analysis/tasks -> 200 (5.1 ms, 6529 bytes)
+GET /api/v1/analysis/status/{task_id} -> 200 (4.4 ms, 109 bytes)

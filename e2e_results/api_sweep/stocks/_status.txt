@@ -1,0 +1,2 @@
+GET /api/v1/stocks/{stock_code}/quote -> 200 (2485.0 ms, 259 bytes)
+GET /api/v1/stocks/{stock_code}/history -> 200 (6500.1 ms, 5876 bytes)

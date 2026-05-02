@@ -1,0 +1,4 @@
+POST /api/v1/backtest/run -> 200 (5.9 ms, 67 bytes)
+GET /api/v1/backtest/results -> 200 (5.6 ms, 9539 bytes)
+GET /api/v1/backtest/performance -> 200 (4.8 ms, 612 bytes)
+GET /api/v1/backtest/performance/{code} -> 200 (5.2 ms, 610 bytes)

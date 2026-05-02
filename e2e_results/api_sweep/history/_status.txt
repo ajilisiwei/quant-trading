@@ -1,0 +1,4 @@
+GET /api/v1/history -> 200 (7.4 ms, 3123 bytes)
+GET /api/v1/history/{record_id} -> 200 (4.0 ms, 8426 bytes)
+GET /api/v1/history/{record_id}/news -> 200 (4.8 ms, 2417 bytes)
+GET /api/v1/history/{record_id}/markdown -> 200 (5.7 ms, 2623 bytes)

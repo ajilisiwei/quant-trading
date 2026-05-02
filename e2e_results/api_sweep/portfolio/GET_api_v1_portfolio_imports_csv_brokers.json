@@ -1,0 +1,24 @@
+{
+  "brokers": [
+    {
+      "broker": "citic",
+      "aliases": [
+        "zhongxin"
+      ],
+      "display_name": "中信"
+    },
+    {
+      "broker": "cmb",
+      "aliases": [
+        "cmbchina",
+        "zhaoshang"
+      ],
+      "display_name": "招商"
+    },
+    {
+      "broker": "huatai",
+      "aliases": [],
+      "display_name": "华泰"
+    }
+  ]
+}

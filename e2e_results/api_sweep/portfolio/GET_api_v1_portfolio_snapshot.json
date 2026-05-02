@@ -1,0 +1,35 @@
+{
+  "as_of": "2026-05-03",
+  "cost_method": "fifo",
+  "currency": "CNY",
+  "account_count": 1,
+  "total_cash": 0.0,
+  "total_market_value": 0.0,
+  "total_equity": 0.0,
+  "realized_pnl": 0.0,
+  "unrealized_pnl": 0.0,
+  "fee_total": 0.0,
+  "tax_total": 0.0,
+  "fx_stale": false,
+  "accounts": [
+    {
+      "account_id": 1,
+      "account_name": "test",
+      "owner_id": null,
+      "broker": "Demo",
+      "market": "cn",
+      "base_currency": "CNY",
+      "as_of": "2026-05-03",
+      "cost_method": "fifo",
+      "total_cash": 0.0,
+      "total_market_value": 0.0,
+      "total_equity": 0.0,
+      "realized_pnl": 0.0,
+      "unrealized_pnl": 0.0,
+      "fee_total": 0.0,
+      "tax_total": 0.0,
+      "fx_stale": false,
+      "positions": []
+    }
+  ]
+}

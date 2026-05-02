@@ -1,0 +1,394 @@
+{
+  "meta": {
+    "id": 188,
+    "query_id": "a31fc3eacafa4215b6d97bee2e320cdf",
+    "stock_code": "601866",
+    "stock_name": "中远海发",
+    "report_type": "full",
+    "created_at": "2026-04-30T10:04:17.248810",
+    "current_price": null,
+    "change_pct": null,
+    "model_used": "gemini/gemini-3-flash-preview"
+  },
+  "summary": {
+    "analysis_summary": "中远海发目前处于典型的空头排列中，MA5、MA10、MA20依次向下。虽然最新一季报营收增长，但净利润受去年高基数影响同比下降14%，压制了股价表现。技术上，RSI已进入30以下的超卖区间，短期存在修复反弹的可能，但由于趋势未扭转，反弹空间受限于MA20阻力位（2.78）。",
+    "operation_advice": "观望",
+    "trend_prediction": "看空",
+    "sentiment_score": 49,
+    "sentiment_label": "中性"
+  },
+  "strategy": {
+    "ideal_buy": "2.60",
+    "secondary_buy": "2.65",
+    "stop_loss": "2.55",
+    "take_profit": "2.78"
+  },
+  "details": {
+    "news_content": null,
+    "raw_result": {
+      "code": "601866",
+      "name": "中远海发",
+      "sentiment_score": 49,
+      "trend_prediction": "看空",
+      "operation_advice": "观望",
+      "decision_type": "hold",
+      "confidence_level": "中",
+      "dashboard": {
+        "core_conclusion": {
+          "one_sentence": "空头排列压制，一季报净利下滑，RSI超卖存在反弹预期。",
+          "signal_type": "🟡持有观望",
+          "time_sensitivity": "不急",
+          "position_advice": {
+            "no_position": "右侧交易者建议等待MA5站稳并走平后再考虑，目前下行趋势未止。",
+            "has_position": "关注MA20（2.78）压力，若反弹无量建议逢高减仓。"
+          }
+        },
+        "data_perspective": {
+          "trend_status": {
+            "ma_alignment": "空头排列",
+            "is_bullish": false,
+            "trend_score": 25
+          },
+          "price_position": {
+            "current_price": 2.67,
+            "ma5": 2.67,
+            "ma10": 2.7,
+            "ma20": 2.78,
+            "bias_ma5": -1.6632554676032306e-14,
+            "bias_status": "健康",
+            "support_level": 2.67,
+            "resistance_level": 2.78
+          },
+          "volume_analysis": {
+            "volume_ratio": 2.5,
+            "volume_status": "量能正常",
+            "turnover_rate": 0.26,
+            "volume_meaning": "放量下跌后缩量震荡，抛压有所减缓。"
+          },
+          "chip_structure": {
+            "profit_ratio": 0,
+            "avg_cost": 0,
+            "concentration": 0,
+            "chip_health": "数据缺失"
+          }
+        },
+        "intelligence": {
+          "latest_news": "2026年一季报显示营收59.86亿元同比增长10.49%，但归母净利润4.13亿元同比下降14.01%。",
+          "risk_alerts": [
+            "一季度归母净利润同比下降14.01%",
+            "均线系统呈空头排列，短期趋势偏弱",
+            "集装箱租赁及制造行业受全球贸易波动影响较大"
+          ],
+          "positive_catalysts": [
+            "RSI指标进入超卖区（29.6），短期有技术性修复需求",
+            "3艘8万吨粮食运输船交付出租，贡献稳定现金流",
+            "特种集装箱（冷链、铁路等）领域持续拓展"
+          ],
+          "earnings_outlook": "受去年高基数影响，短期利润承压，但营收规模保持增长，结构向绿色化升级。",
+          "sentiment_summary": "市场对一季报净利下滑反应负面，技术面处于寻底阶段，情绪偏谨慎。"
+        },
+        "battle_plan": {
+          "sniper_points": {
+            "ideal_buy": "2.60",
+            "secondary_buy": "2.65",
+            "stop_loss": "2.55",
+            "take_profit": "2.78"
+          },
+          "position_strategy": {
+            "suggested_position": "0-2成",
+            "entry_plan": "目前不建议新开仓，待股价站稳MA10后再考虑博取反弹。",
+            "risk_control": "若股价放量跌破2.60，需坚决止损。"
+          },
+          "action_checklist": [
+            "✅ 乖离率小于2%（最佳买点区间，但需趋势配合）",
+            "⚠️ RSI超卖（存在反弹机会）",
+            "❌ MA5 > MA10 > MA20（多头排列未形成）",
+            "❌ 消息面利好（一季报利润下滑）"
+          ]
+        }
+      },
+      "trend_analysis": "",
+      "short_term_outlook": "",
+      "medium_term_outlook": "",
+      "technical_analysis": "",
+      "ma_analysis": "",
+      "volume_analysis": "",
+      "pattern_analysis": "",
+      "fundamental_analysis": "",
+      "sector_position": "",
+      "company_highlights": "",
+      "news_summary": "",
+      "market_sentiment": "",
+      "hot_topics": "",
+      "analysis_summary": "中远海发目前处于典型的空头排列中，MA5、MA10、MA20依次向下。虽然最新一季报营收增长，但净利润受去年高基数影响同比下降14%，压制了股价表现。技术上，RSI已进入30以下的超卖区间，短期存在修复反弹的可能，但由于趋势未扭转，反弹空间受限于MA20阻力位（2.78）。",
+      "key_points": "",
+      "risk_warning": "",
+      "buy_reason": "",
+      "market_snapshot": null,
+      "search_performed": false,
+      "success": true,
+      "error_message": null,
+      "current_price": null,
+      "change_pct": null,
+      "model_used": "gemini/gemini-3-flash-preview",
+      "data_sources": "agent:gemini",
+      "raw_response": null
+    },
+    "context_snapshot": {
+      "stock_code": "601866",
+      "stock_name": "中远海发",
+      "report_type": "full",
+      "fundamental_context": {
+        "market": "cn",
+        "valuation": {
+          "status": "not_supported",
+          "coverage": {
+            "status": "not_supported"
+          },
+          "source_chain": [
+            {
+              "provider": "realtime_quote",
+              "result": "not_supported",
+              "duration_ms": 800
+            }
+          ],
+          "errors": [
+            "fundamental_valuation timeout"
+          ],
+          "data": {
+            "pe_ratio": null,
+            "pb_ratio": null,
+            "total_mv": null,
+            "circ_mv": null
+          }
+        },
+        "growth": {
+          "status": "failed",
+          "coverage": {
+            "status": "failed"
+          },
+          "source_chain": [
+            {
+              "provider": "fundamental_bundle",
+              "result": "failed",
+              "duration_ms": 700
+            }
+          ],
+          "errors": [
+            "fundamental_bundle failed",
+            "fundamental_bundle timeout"
+          ],
+          "data": {}
+        },
+        "earnings": {
+          "status": "failed",
+          "coverage": {
+            "status": "failed"
+          },
+          "source_chain": [
+            {
+              "provider": "fundamental_bundle",
+              "result": "failed",
+              "duration_ms": 700
+            }
+          ],
+          "errors": [
+            "fundamental_bundle failed",
+            "fundamental_bundle timeout"
+          ],
+          "data": {}
+        },
+        "institution": {
+          "status": "failed",
+          "coverage": {
+            "status": "failed"
+          },
+          "source_chain": [
+            {
+              "provider": "fundamental_bundle",
+              "result": "failed",
+              "duration_ms": 700
+            }
+          ],
+          "errors": [
+            "fundamental_bundle failed",
+            "fundamental_bundle timeout"
+          ],
+          "data": {}
+        },
+        "capital_flow": {
+          "status": "failed",
+          "coverage": {
+            "status": "failed"
+          },
+          "source_chain": [
+            {
+              "provider": "fundamental_pipeline",
+              "result": "failed",
+              "duration_ms": 0
+            }
+          ],
+          "errors": [
+            "fundamental stage timeout"
+          ],
+          "data": {}
+        },
+        "dragon_tiger": {
+          "status": "failed",
+          "coverage": {
+            "status": "failed"
+          },
+          "source_chain": [
+            {
+              "provider": "fundamental_pipeline",
+              "result": "failed",
+              "duration_ms": 0
+            }
+          ],
+          "errors": [
+            "fundamental stage timeout"
+          ],
+          "data": {}
+        },
+        "boards": {
+          "status": "failed",
+          "coverage": {
+            "status": "failed"
+          },
+          "source_chain": [
+            {
+              "provider": "fundamental_pipeline",
+              "result": "failed",
+              "duration_ms": 0
+            }
+          ],
+          "errors": [
+            "fundamental stage timeout"
+          ],
+          "data": {}
+        },
+        "coverage": {
+          "valuation": "not_supported",
+          "growth": "failed",
+          "earnings": "failed",
+          "institution": "failed",
+          "capital_flow": "failed",
+          "dragon_tiger": "failed",
+          "boards": "failed"
+        },
+        "source_chain": [
+          {
+            "provider": "realtime_quote",
+            "result": "not_supported",
+            "duration_ms": 800
+          },
+          {
+            "provider": "fundamental_bundle",
+            "result": "failed",
+            "duration_ms": 700
+          },
+          {
+            "provider": "fundamental_bundle",
+            "result": "failed",
+            "duration_ms": 700
+          },
+          {
+            "provider": "fundamental_bundle",
+            "result": "failed",
+            "duration_ms": 700
+          },
+          {
+            "provider": "fundamental_pipeline",
+            "result": "failed",
+            "duration_ms": 0
+          },
+          {
+            "provider": "fundamental_pipeline",
+            "result": "failed",
+            "duration_ms": 0
+          },
+          {
+            "provider": "fundamental_pipeline",
+            "result": "failed",
+            "duration_ms": 0
+          }
+        ],
+        "errors": [
+          "fundamental_valuation timeout",
+          "fundamental_bundle failed",
+          "fundamental_bundle timeout",
+          "fundamental_bundle failed",
+          "fundamental_bundle timeout",
+          "fundamental_bundle failed",
+          "fundamental_bundle timeout",
+          "fundamental stage timeout",
+          "fundamental stage timeout",
+          "fundamental stage timeout"
+        ],
+        "status": "partial",
+        "elapsed_ms": 1505
+      },
+      "realtime_quote": {
+        "code": "601866",
+        "name": "中远海发",
+        "source": "tushare",
+        "price": 2.67,
+        "change_pct": -1.11,
+        "change_amount": -0.03,
+        "volume": 253393,
+        "amount": 67805257.0,
+        "volume_ratio": 2.5,
+        "turnover_rate": 0.26,
+        "amplitude": 1.11,
+        "open_price": 2.69,
+        "high": 2.69,
+        "low": 2.66,
+        "pre_close": 2.7,
+        "pe_ratio": 22.85,
+        "pb_ratio": 1.13,
+        "total_mv": 35238000000.0,
+        "circ_mv": 26038000000.0
+      },
+      "trend_result": {
+        "code": "601866",
+        "trend_status": "空头排列",
+        "ma_alignment": "空头排列 MA5<MA10<MA20",
+        "trend_strength": 25,
+        "ma5": 2.6700000000000004,
+        "ma10": 2.6900000000000004,
+        "ma20": 2.7795,
+        "ma60": 2.7795,
+        "current_price": 2.67,
+        "bias_ma5": -1.6632554676032306e-14,
+        "bias_ma10": -0.7434944237918386,
+        "bias_ma20": -3.9395574743658983,
+        "volume_status": "缩量回调",
+        "volume_ratio_5d": 0.003537547935831642,
+        "volume_trend": "缩量回调，洗盘特征明显（好）",
+        "support_ma5": false,
+        "support_ma10": false,
+        "buy_signal": "持有",
+        "signal_score": 51,
+        "signal_reasons": [
+          "✅ 价格略低于MA5(-0.0%)，回踩买点",
+          "✅ 缩量回调，主力洗盘",
+          "⚠ 空头排列，持续下跌",
+          "✅ ⭐ RSI超卖(28.6<30)，反弹机会大"
+        ],
+        "risk_factors": [
+          "⚠️ 空头排列，不宜做多"
+        ],
+        "macd_dif": -0.03529166590205257,
+        "macd_dea": -0.022282751881745298,
+        "macd_bar": -0.026017828040614546,
+        "macd_status": "空头",
+        "macd_signal": "⚠ 空头排列，持续下跌",
+        "rsi_6": 39.99999999999994,
+        "rsi_12": 28.5714285714285,
+        "rsi_24": 44.44444444444444,
+        "rsi_status": "超卖",
+        "rsi_signal": "⭐ RSI超卖(28.6<30)，反弹机会大"
+      }
+    }
+  }
+}

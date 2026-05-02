@@ -1,0 +1,36 @@
+{
+  "url": "https://open.feishu.cn/open-apis/bot/v2/hook/test-fake",
+  "payload": {
+    "msg_type": "interactive",
+    "card": {
+      "header": {
+        "title": {
+          "tag": "plain_text",
+          "content": "🔴 SELL 信号 - 平安银行"
+        },
+        "template": "red"
+      },
+      "elements": [
+        {
+          "tag": "div",
+          "text": {
+            "tag": "lark_md",
+            "content": "**股票**: 平安银行 (000001)\n**价格**: 11.50\n**原因**: MA5 跌破 MA20 死叉"
+          }
+        },
+        {
+          "tag": "hr"
+        },
+        {
+          "tag": "note",
+          "elements": [
+            {
+              "tag": "plain_text",
+              "content": "策略: SmaCross · 2026-05-03 00:01:36"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

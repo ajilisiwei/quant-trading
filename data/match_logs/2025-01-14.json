@@ -1,0 +1,32 @@
+{
+  "target_date": "2025-01-14",
+  "pending_processed": 1,
+  "filled": 1,
+  "partial": 0,
+  "cancelled_breakdown": {},
+  "accounts_snapshotted": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "push_success": false,
+  "elapsed_seconds": 0.0094,
+  "log_path": "/Users/daiweiwei/workbench/ai/quant-trading/data/match_logs/2025-01-14.json",
+  "outcomes": [
+    {
+      "order_id": 7,
+      "account_id": 2,
+      "code": "000333",
+      "side": "SELL",
+      "requested_qty": 100.0,
+      "state": "filled",
+      "fill_price": 70.43,
+      "fill_qty": 100.0,
+      "trade_id": 2,
+      "reason": "",
+      "is_partial": false
+    }
+  ],
+  "generated_at": "2025-01-14T09:35:00"
+}

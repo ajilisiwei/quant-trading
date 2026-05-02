@@ -1,0 +1,3 @@
+GET /api/v1/system/config -> 200 (13.1 ms, 56313 bytes)
+POST /api/v1/system/config/validate -> 200 (6.8 ms, 26 bytes)
+GET /api/v1/system/config/schema -> 200 (6.7 ms, 39761 bytes)

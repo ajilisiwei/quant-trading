@@ -1,0 +1,4 @@
+GET /api/v1/agent/models -> 200 (2.7 ms, 473 bytes)
+GET /api/v1/agent/strategies -> 200 (3.2 ms, 1664 bytes)
+GET /api/v1/agent/chat/sessions -> 200 (13.2 ms, 852 bytes)
+GET /api/v1/agent/chat/sessions/{session_id} -> 200 (4.3 ms, 32 bytes)

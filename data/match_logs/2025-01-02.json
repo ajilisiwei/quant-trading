@@ -1,0 +1,84 @@
+{
+  "target_date": "2025-01-02",
+  "pending_processed": 5,
+  "filled": 5,
+  "partial": 0,
+  "cancelled_breakdown": {},
+  "accounts_snapshotted": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "push_success": false,
+  "elapsed_seconds": 0.0283,
+  "log_path": "/Users/daiweiwei/workbench/ai/quant-trading/data/match_logs/2025-01-02.json",
+  "outcomes": [
+    {
+      "order_id": 1,
+      "account_id": 1,
+      "code": "002594",
+      "side": "BUY",
+      "requested_qty": 100.0,
+      "state": "filled",
+      "fill_price": 93.22,
+      "fill_qty": 100.0,
+      "trade_id": 1,
+      "reason": "",
+      "is_partial": false
+    },
+    {
+      "order_id": 2,
+      "account_id": 1,
+      "code": "000333",
+      "side": "BUY",
+      "requested_qty": 100.0,
+      "state": "filled",
+      "fill_price": 71.48,
+      "fill_qty": 100.0,
+      "trade_id": 2,
+      "reason": "",
+      "is_partial": false
+    },
+    {
+      "order_id": 3,
+      "account_id": 1,
+      "code": "002475",
+      "side": "BUY",
+      "requested_qty": 100.0,
+      "state": "filled",
+      "fill_price": 40.24,
+      "fill_qty": 100.0,
+      "trade_id": 3,
+      "reason": "",
+      "is_partial": false
+    },
+    {
+      "order_id": 4,
+      "account_id": 1,
+      "code": "000001",
+      "side": "BUY",
+      "requested_qty": 100.0,
+      "state": "filled",
+      "fill_price": 11.14,
+      "fill_qty": 100.0,
+      "trade_id": 4,
+      "reason": "",
+      "is_partial": false
+    },
+    {
+      "order_id": 5,
+      "account_id": 1,
+      "code": "600036",
+      "side": "BUY",
+      "requested_qty": 100.0,
+      "state": "filled",
+      "fill_price": 36.77,
+      "fill_qty": 100.0,
+      "trade_id": 5,
+      "reason": "",
+      "is_partial": false
+    }
+  ],
+  "generated_at": "2025-01-02T09:35:00"
+}

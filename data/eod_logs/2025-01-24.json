@@ -1,0 +1,130 @@
+{
+  "target_date": "2025-01-24",
+  "accounts_processed": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "signals_total": 4,
+  "signals_passed": 4,
+  "signals_blocked": 0,
+  "signals_halted": 0,
+  "pending_enqueued": 1,
+  "push_success": true,
+  "elapsed_seconds": 5.3784,
+  "accounts_breakdown": {
+    "1": {
+      "strategy_id": "sma_cross",
+      "signals_total": 1,
+      "signals_passed": 1,
+      "signals_blocked": 0,
+      "signals_halted": 0,
+      "pending_enqueued": 1,
+      "advisory": false,
+      "skipped": false,
+      "skip_reason": "",
+      "passed_signals": [
+        {
+          "type": "BUY",
+          "code": "300750",
+          "name": "宁德时代",
+          "price": 250.66,
+          "date": "2025-01-24",
+          "strategy": "sma_cross",
+          "reason": "sma_cross BUY（综合分 70.2）",
+          "score": 70.25,
+          "atr": 7.941,
+          "stop_loss": 234.78,
+          "take_profit": 274.48
+        }
+      ],
+      "blocked_signals": [],
+      "halted_signals": []
+    },
+    "2": {
+      "strategy_id": "macd",
+      "signals_total": 0,
+      "signals_passed": 0,
+      "signals_blocked": 0,
+      "signals_halted": 0,
+      "pending_enqueued": 0,
+      "advisory": false,
+      "skipped": false,
+      "skip_reason": "",
+      "passed_signals": [],
+      "blocked_signals": [],
+      "halted_signals": []
+    },
+    "3": {
+      "strategy_id": "benchmark_hs300",
+      "signals_total": 0,
+      "signals_passed": 0,
+      "signals_blocked": 0,
+      "signals_halted": 0,
+      "pending_enqueued": 0,
+      "advisory": false,
+      "skipped": true,
+      "skip_reason": "strategy_id='benchmark_hs300' 不参与 EOD 流水",
+      "passed_signals": [],
+      "blocked_signals": [],
+      "halted_signals": []
+    },
+    "4": {
+      "strategy_id": "manual",
+      "signals_total": 3,
+      "signals_passed": 3,
+      "signals_blocked": 0,
+      "signals_halted": 0,
+      "pending_enqueued": 0,
+      "advisory": true,
+      "skipped": false,
+      "skip_reason": "",
+      "passed_signals": [
+        {
+          "type": "BUY",
+          "code": "002594",
+          "name": "比亚迪",
+          "price": 91.93,
+          "date": "2025-01-24",
+          "strategy": "sma_cross",
+          "reason": "sma_cross BUY（综合分 70.2）",
+          "score": 70.25,
+          "atr": 2.2223,
+          "stop_loss": 87.49,
+          "take_profit": 98.6
+        },
+        {
+          "type": "BUY",
+          "code": "300750",
+          "name": "宁德时代",
+          "price": 250.66,
+          "date": "2025-01-24",
+          "strategy": "sma_cross",
+          "reason": "sma_cross BUY（综合分 70.2）",
+          "score": 70.25,
+          "atr": 7.941,
+          "stop_loss": 234.78,
+          "take_profit": 274.48
+        },
+        {
+          "type": "BUY",
+          "code": "002475",
+          "name": "立讯精密",
+          "price": 40.61,
+          "date": "2025-01-24",
+          "strategy": "sma_cross",
+          "reason": "sma_cross BUY（综合分 75.0）",
+          "score": 75.0,
+          "atr": 1.4701,
+          "stop_loss": 37.67,
+          "take_profit": 45.02
+        }
+      ],
+      "blocked_signals": [],
+      "halted_signals": []
+    }
+  },
+  "log_path": "/Users/daiweiwei/workbench/ai/quant-trading/data/eod_logs/2025-01-24.json",
+  "generated_at": "2025-01-24T17:30:00"
+}

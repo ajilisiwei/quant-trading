@@ -417,6 +417,21 @@ class ReplaySession:
         clock.set_to(day)
         clock.set_intra_day(17, 30)
 
+        # 进度上报：开始处理本日（让 UI 立刻看到游标推进，不必等本日结束）
+        if self._progress_cb is not None:
+            try:
+                self._progress_cb(
+                    ReplayProgress(
+                        current_date=day,
+                        total_days=total_days,
+                        days_processed=day_index,
+                        elapsed_seconds=time.perf_counter() - self._start_time,
+                        last_event="day started",
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("progress_callback 抛错（已吞）: %s", exc)
+
         pipeline_signals = 0
         pipeline_error: str | None = None
         try:
@@ -426,6 +441,7 @@ class ReplaySession:
                 target_date=day,
                 account_ids=account_ids,
                 push=self._config.push_to_feishu,
+                watchlist_override=list(self._config.watchlist) if self._config.watchlist else None,
             )
             pipeline_signals = int(eod_result.signals_total)
         except Exception as exc:  # noqa: BLE001

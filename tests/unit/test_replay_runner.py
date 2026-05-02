@@ -237,11 +237,18 @@ def test_multi_day_progress_callback(patched_pipeline: dict[str, list]) -> None:
     report = run_replay(cfg, progress_callback=lambda p: progress.append(p))
 
     assert len(report.days) == 3
-    assert len(progress) == 3
-    assert progress[0].days_processed == 1
-    assert progress[-1].days_processed == 3
-    assert progress[-1].total_days == 3
-    assert progress[0].current_date == date(2024, 1, 8)
+    # 每天发 2 个 progress 事件: "day started" + "day completed"
+    assert len(progress) == 6
+    started = [p for p in progress if p.last_event == "day started"]
+    completed = [p for p in progress if p.last_event == "day completed"]
+    assert len(started) == 3
+    assert len(completed) == 3
+    # day started 在 day_index, day completed 在 day_index+1
+    assert started[0].days_processed == 0
+    assert completed[0].days_processed == 1
+    assert completed[-1].days_processed == 3
+    assert completed[-1].total_days == 3
+    assert started[0].current_date == date(2024, 1, 8)
 
 
 def test_temporary_dir_cleanup(patched_pipeline: dict[str, list]) -> None:
