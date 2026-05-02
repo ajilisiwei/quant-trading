@@ -240,3 +240,81 @@ def test_delete_404(client: TestClient, auth_headers: dict) -> None:
 def test_unauthorized_requires_token(client: TestClient) -> None:
     resp = client.get("/api/accounts")
     assert resp.status_code == 401
+
+
+# ---------------------------------------------------------------------- #
+# /api/accounts/{id}/snapshots
+# ---------------------------------------------------------------------- #
+def test_snapshots_empty(client: TestClient, auth_headers: dict) -> None:
+    """新建账户尚无 snapshot → items 为空."""
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    target = listing["items"][0]
+    resp = client.get(
+        f"/api/accounts/{target['id']}/snapshots",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data == {"items": [], "total": 0}
+
+
+def test_snapshots_multiple_ascending(
+    client: TestClient, auth_headers: dict
+) -> None:
+    """take_snapshot 多次后，items 按 date 升序返回."""
+    from broker.accounts import get_default_manager
+
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    target = listing["items"][0]
+    mgr = get_default_manager()
+    broker = mgr.get_broker(target["id"])
+    for d in ("2024-01-03", "2024-01-04", "2024-01-05"):
+        broker.take_snapshot({}, date=d)
+
+    resp = client.get(
+        f"/api/accounts/{target['id']}/snapshots",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    dates = [it["date"] for it in data["items"]]
+    assert dates == ["2024-01-03", "2024-01-04", "2024-01-05"]
+    assert data["total"] == 3
+    first = data["items"][0]
+    assert "portfolio_value" in first
+    assert "cash" in first
+    assert "positions_value" in first
+    assert first["portfolio_value"] == pytest.approx(target["initial_cash"])
+
+
+def test_snapshots_since_filter(
+    client: TestClient, auth_headers: dict
+) -> None:
+    """since 参数过滤 date >= since."""
+    from broker.accounts import get_default_manager
+
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    target = listing["items"][0]
+    broker = get_default_manager().get_broker(target["id"])
+    for d in ("2024-01-03", "2024-01-04", "2024-01-05"):
+        broker.take_snapshot({}, date=d)
+
+    resp = client.get(
+        f"/api/accounts/{target['id']}/snapshots?since=2024-01-04",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert [it["date"] for it in data["items"]] == [
+        "2024-01-04",
+        "2024-01-05",
+    ]
+    assert data["total"] == 2
+
+
+def test_snapshots_404(client: TestClient, auth_headers: dict) -> None:
+    resp = client.get(
+        "/api/accounts/99999/snapshots", headers=auth_headers
+    )
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "NOT_FOUND"

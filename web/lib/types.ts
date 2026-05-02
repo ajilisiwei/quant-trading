@@ -573,6 +573,22 @@ export interface AccountDetail {
   metrics: AccountMetrics;
 }
 
+/**
+ * /api/accounts/{id}/snapshots 单条
+ * （注意：与上面的 SnapshotItem 同字段，但路由不同 → 没有 currency）
+ */
+export interface AccountSnapshotItem {
+  date: string;
+  portfolio_value: number;
+  cash: number;
+  positions_value: number;
+}
+
+export interface AccountSnapshotsResponse {
+  items: AccountSnapshotItem[];
+  total: number;
+}
+
 // ─────────────────────────────────────────────────────────── //
 // Replay (Sprint 11/12) — /api/replay
 // 与 api/routers/replay.py 字段对齐
@@ -603,13 +619,23 @@ export interface ReplayProgress {
   last_event: string;
 }
 
+/** Replay 单日的每账户快照（与后端 _serialize_day 字段对齐） */
+export interface ReplayDayAccountSnapshot {
+  account_id: number;
+  name: string;
+  portfolio_value: number;
+  cash: number;
+  positions_value: number;
+}
+
 export interface ReplayDayResult {
   date: string;
   pipeline_signals: number;
   matched: number;
   cancelled: number;
   partial: number;
-  account_snapshots: Record<number, AccountSnapshot>;
+  /** key 为 account_id 字符串（后端 JSON 化时 dict key 转 str） */
+  account_snapshots: Record<string, ReplayDayAccountSnapshot>;
   error?: string | null;
 }
 

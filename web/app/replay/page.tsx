@@ -22,6 +22,14 @@ import type {
 } from "@/lib/types";
 import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
+import {
+  MultiEquityChart,
+  type EquitySeries,
+} from "@/components/domain/MultiEquityChart";
+import {
+  colorForStrategy,
+  isBenchmarkStrategy,
+} from "@/components/domain/MultiAccountEquityChart";
 import { Select } from "@/components/domain/Select";
 import {
   EmptyState,
@@ -333,10 +341,7 @@ export default function ReplayPage() {
       {report && (
         <Frame title="result" meta={`${report.elapsed_seconds.toFixed(2)}s`}>
           <div className="px-4 pb-4 pt-2 space-y-4">
-            <EmptyState
-              title="后端报告暂未提供日级 equity 序列"
-              description="POST /api/replay/start 当前 _serialize_report 不返回 days[]；下方 metrics 来自 ReplayReport.metrics"
-            />
+            <ReplayEquityChart report={report} />
             <MetricsTable
               metrics={report.metrics ?? {}}
               accountsFinal={report.accounts_final ?? {}}
@@ -706,6 +711,59 @@ function ProgressPanel({
     </div>
   );
 }
+
+// ─────────────────────────────────────────────────────────── //
+// 净值叠加曲线（来自 report.days[]）
+// ─────────────────────────────────────────────────────────── //
+function ReplayEquityChart({ report }: { report: ReplayReport }) {
+  const series = useMemo<EquitySeries[]>(() => {
+    const days = report.days ?? [];
+    if (days.length === 0) return [];
+
+    // 收集所有出现过的 account_id（确保即使某天某账户缺快照也兜得住）
+    const accountIds = new Set<string>();
+    for (const d of days) {
+      for (const aid of Object.keys(d.account_snapshots ?? {})) {
+        accountIds.add(aid);
+      }
+    }
+
+    return Array.from(accountIds).map<EquitySeries>((aid) => {
+      const finalSpec = report.accounts_final?.[aid as unknown as number];
+      const firstSeen = days
+        .map((d) => d.account_snapshots?.[aid])
+        .find((s): s is NonNullable<typeof s> => s != null);
+      const name = finalSpec?.name ?? firstSeen?.name ?? `acct #${aid}`;
+      const strategy = finalSpec?.strategy_id ?? "";
+      const points = days
+        .map((d) => {
+          const snap = d.account_snapshots?.[aid];
+          if (!snap) return null;
+          return { date: d.date, value: snap.portfolio_value };
+        })
+        .filter((p): p is { date: string; value: number } => p != null);
+      return {
+        name,
+        color: colorForStrategy(strategy),
+        dashed: isBenchmarkStrategy(strategy),
+        normalized: true,
+        points,
+      };
+    });
+  }, [report]);
+
+  if (series.length === 0) {
+    return (
+      <EmptyState
+        title="无日级快照"
+        description="report.days[] 为空（可能是单日回放）"
+      />
+    );
+  }
+
+  return <MultiEquityChart series={series} height={260} />;
+}
+
 
 // ─────────────────────────────────────────────────────────── //
 // Metrics 表

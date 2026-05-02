@@ -240,6 +240,40 @@ def test_replay_history_empty_dir(
     assert resp.json()["data"] == {"items": [], "total": 0}
 
 
+def test_replay_report_includes_days(
+    client: TestClient, auth_headers, patched_session
+) -> None:
+    """报告应序列化 days[]，含每账户快照与字段完整."""
+    resp = client.post(
+        "/api/replay/start", json=_start_body(), headers=auth_headers
+    )
+    task_id = resp.json()["data"]["task_id"]
+    _wait_done(client, auth_headers, task_id)
+
+    rpt = client.get(
+        f"/api/replay/{task_id}/report", headers=auth_headers
+    ).json()
+    report = rpt["data"]["report"]
+    assert "days" in report
+    days = report["days"]
+    assert isinstance(days, list)
+    assert len(days) == 1
+    d0 = days[0]
+    assert d0["date"] == "2024-01-08"
+    assert d0["pipeline_signals"] == 1
+    assert d0["matched"] == 1
+    assert d0["cancelled"] == 0
+    assert d0["partial"] == 0
+    snapshots = d0["account_snapshots"]
+    assert "1" in snapshots
+    s = snapshots["1"]
+    assert s["account_id"] == 1
+    assert s["name"] == "t"
+    assert s["portfolio_value"] == pytest.approx(1_010_000.0)
+    assert s["cash"] == pytest.approx(1_010_000.0)
+    assert s["positions_value"] == pytest.approx(0.0)
+
+
 def test_replay_history_lists_files(
     client: TestClient,
     auth_headers,

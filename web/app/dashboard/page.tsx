@@ -19,6 +19,7 @@ import type {
   SignalHistoryRow,
 } from "@/lib/types";
 import { Frame } from "@/components/domain/Frame";
+import { MultiAccountEquityChart } from "@/components/domain/MultiAccountEquityChart";
 import { StockLink } from "@/components/domain/StockLink";
 import {
   EmptyState,
@@ -151,10 +152,18 @@ export default function DashboardPage() {
       {/* 中部：净值曲线叠加 */}
       <Frame title="multi_equity" meta="overlay · normalized">
         <div className="px-4 pb-4 pt-2">
-          <EmptyState
-            title="尚无快照数据"
-            description="EOD pipeline 跑过一次后这里会出现曲线（当前后端尚未提供 per-account 快照历史端点）"
-          />
+          {accounts.data && accounts.data.items.length > 0 ? (
+            <MultiAccountEquityChart
+              accounts={accounts.data.items}
+              normalized
+              limit={365}
+            />
+          ) : (
+            <EmptyState
+              title="尚无活跃账户"
+              description="先到「账户管理」创建账户，控制台会自动展示其净值曲线"
+            />
+          )}
         </div>
       </Frame>
 

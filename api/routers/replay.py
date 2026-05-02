@@ -129,13 +129,36 @@ def _to_replay_config(body: StartReplayBody) -> ReplayConfig:
     )
 
 
+def _serialize_day(d: Any) -> dict[str, Any]:
+    """把 ReplayDayResult 转 JSON 友好 dict（含每账户快照）."""
+    return {
+        "date": d.date.isoformat(),
+        "pipeline_signals": d.pipeline_signals,
+        "matched": d.matched,
+        "cancelled": d.cancelled,
+        "partial": d.partial,
+        "error": d.error,
+        "account_snapshots": {
+            str(aid): {
+                "account_id": s.account_id,
+                "name": s.name,
+                "portfolio_value": s.portfolio_value,
+                "cash": s.cash,
+                "positions_value": s.positions_value,
+            }
+            for aid, s in d.account_snapshots.items()
+        },
+    }
+
+
 def _serialize_report(report: Any) -> dict[str, Any]:
-    """把 ReplayReport 转 JSON 友好 dict（不含 days 详情）."""
+    """把 ReplayReport 转 JSON 友好 dict（含 days 详情）."""
     from dataclasses import asdict
 
     return {
         "elapsed_seconds": report.elapsed_seconds,
         "days_count": len(report.days),
+        "days": [_serialize_day(d) for d in report.days],
         "metrics": {
             str(aid): asdict(m) for aid, m in report.metrics.items()
         },

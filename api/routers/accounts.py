@@ -184,6 +184,52 @@ def get_account_detail(account_id: int) -> Envelope:
 
 
 # ---------------------------------------------------------------------- #
+# GET /api/accounts/{id}/snapshots —— 历史净值快照（升序）
+# ---------------------------------------------------------------------- #
+@router.get(
+    "/{account_id}/snapshots",
+    response_model=Envelope,
+    summary="账户历史快照",
+)
+def get_account_snapshots(
+    account_id: int,
+    since: str | None = Query(
+        None,
+        description="过滤 date >= since（YYYY-MM-DD）",
+    ),
+    limit: int = Query(365, ge=1, le=3650, description="最多返回多少条"),
+) -> Envelope:
+    """读 ``broker.list_snapshots(limit=...)`` 并按 date 升序返回.
+
+    - 默认 limit=365 (一年).
+    - 提供 ``since`` 时只保留 ``date >= since``.
+    - 不存在的 account_id → 404.
+    """
+    mgr = _manager()
+    try:
+        broker = mgr.get_broker(account_id)
+    except AccountNotFound as exc:
+        raise APIError(str(exc), code=Code.NOT_FOUND) from exc
+
+    raw = broker.list_snapshots(limit=limit)
+    # broker 按 date DESC 返回；这里转 ASC，方便前端直接画图
+    asc = list(reversed(raw))
+    if since:
+        asc = [s for s in asc if s.date >= since]
+
+    items = [
+        {
+            "date": s.date,
+            "portfolio_value": s.portfolio_value,
+            "cash": s.cash,
+            "positions_value": s.positions_value,
+        }
+        for s in asc
+    ]
+    return success({"items": items, "total": len(items)})
+
+
+# ---------------------------------------------------------------------- #
 # PATCH /api/accounts/{id} —— 更新元信息
 # ---------------------------------------------------------------------- #
 @router.patch("/{account_id}", response_model=Envelope, summary="更新账户元信息")
