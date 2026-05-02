@@ -213,11 +213,16 @@ class PaperBroker:
 
     @staticmethod
     def _now_iso() -> str:
-        return datetime.now().isoformat(timespec="seconds")
+        # 走全局 Clock；回放模式下返回虚拟日期
+        from utils.clock import now_iso
+
+        return now_iso()
 
     @staticmethod
     def _today_str() -> str:
-        return datetime.now().strftime("%Y-%m-%d")
+        from utils.clock import today_str
+
+        return today_str()
 
     # ------------------------------------------------------------------ #
     # 查询
