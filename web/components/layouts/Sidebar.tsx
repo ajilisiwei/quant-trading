@@ -13,6 +13,7 @@ import {
   Shield,
   Settings,
   Microscope,
+  History,
   ChevronsUpDown,
   X,
 } from "lucide-react";
@@ -31,6 +32,7 @@ const NAV: NavItem[] = [
   { label: "行情", href: "/market", icon: TrendingUp },
   { label: "研究", href: "/research", icon: Microscope },
   { label: "回测", href: "/backtest", icon: Activity },
+  { label: "回放", href: "/replay", icon: History },
   { label: "信号", href: "/signals", icon: Radio },
   { label: "账户管理", href: "/accounts", icon: Briefcase },
   { label: "账户", href: "/account", icon: Wallet },

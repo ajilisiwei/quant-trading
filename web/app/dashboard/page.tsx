@@ -1,56 +1,107 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import Link from "next/link";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import {
+  changeColor,
   formatAmount,
+  formatPercent,
   formatRelativeTime,
 } from "@/lib/format";
 import type {
-  DashboardSummary,
+  AccountDetail,
+  AccountSpec,
+  EODResult,
   ListResult,
-  PositionItem,
-  ScanResult,
-  SnapshotItem,
+  SignalHistoryRow,
 } from "@/lib/types";
-import { KPI, KPIStrip } from "@/components/domain/KPI";
-import { MetricBadge } from "@/components/domain/MetricBadge";
-import { EquityChart } from "@/components/domain/EquityChart";
-import { StatusGrid } from "@/components/domain/StatusGrid";
 import { Frame } from "@/components/domain/Frame";
-import {
-  MiniBar,
-  MiniStackedBar,
-  Sparkline,
-} from "@/components/domain/Sparkline";
 import { StockLink } from "@/components/domain/StockLink";
+import {
+  EmptyState,
+  ErrorBanner,
+  SectionSkeleton,
+} from "@/components/domain/States";
+import { cn } from "@/lib/cn";
+
+// ─────────────────────────────────────────────────────────── //
+// 策略 → 颜色映射（与 design tokens 协调）
+// ─────────────────────────────────────────────────────────── //
+const STRATEGY_COLORS: Record<string, string> = {
+  sma_cross: "#3B82F6",       // 蓝
+  macd: "#F59E0B",            // 橙
+  mean_reversion: "#A855F7",  // 紫
+  manual: "#10B981",          // 绿
+  benchmark: "#9CA3AF",       // 灰（HS300 / 基准）
+  hs300: "#9CA3AF",
+};
+
+const FALLBACK_COLOR = "#6B7280";
+
+function colorForAccount(spec: AccountSpec): string {
+  // 优先按 strategy_id 取色；benchmark 名称兜底
+  const sid = (spec.strategy_id || "").toLowerCase();
+  if (STRATEGY_COLORS[sid]) return STRATEGY_COLORS[sid];
+  const lname = (spec.name || "").toLowerCase();
+  if (lname.includes("hs300") || lname.includes("基准") || lname.includes("benchmark")) {
+    return STRATEGY_COLORS.benchmark;
+  }
+  return FALLBACK_COLOR;
+}
+
+function isBenchmark(spec: AccountSpec): boolean {
+  const sid = (spec.strategy_id || "").toLowerCase();
+  if (sid === "benchmark" || sid === "hs300") return true;
+  const lname = (spec.name || "").toLowerCase();
+  return lname.includes("hs300") || lname.includes("基准");
+}
+
+// ─────────────────────────────────────────────────────────── //
 
 export default function DashboardPage() {
-  const summary = useQuery({
-    queryKey: ["dashboard", "summary"],
-    queryFn: () => api<DashboardSummary>("/api/dashboard/summary"),
-    refetchInterval: 30_000,
-  });
-
-  const snapshots = useQuery({
-    queryKey: ["account", "snapshots", 60],
+  const accounts = useQuery({
+    queryKey: ["dashboard", "accounts"],
     queryFn: () =>
-      api<ListResult<SnapshotItem>>("/api/account/snapshots?limit=60"),
-  });
-
-  const positions = useQuery({
-    queryKey: ["account", "positions"],
-    queryFn: () => api<ListResult<PositionItem>>("/api/account/positions"),
-  });
-
-  const todaySig = useQuery({
-    queryKey: ["signals", "today"],
-    queryFn: () => api<ScanResult>("/api/signals/today"),
+      api<ListResult<AccountSpec>>("/api/accounts?include_archived=false"),
     refetchInterval: 60_000,
   });
-  const todaySignalsForKpi = todaySig.data
-    ? { passed: todaySig.data.passed, blocked: todaySig.data.blocked }
-    : undefined;
+
+  const accountIds = (accounts.data?.items ?? []).map((a) => a.id);
+
+  const detailQueries = useQueries({
+    queries: accountIds.map((id) => ({
+      queryKey: ["dashboard", "account-detail", id],
+      queryFn: () => api<AccountDetail>(`/api/accounts/${id}`),
+      refetchInterval: 30_000,
+      staleTime: 15_000,
+    })),
+  });
+
+  const details = detailQueries
+    .map((q) => q.data)
+    .filter((d): d is AccountDetail => d != null);
+
+  const pendingSignals = useQuery({
+    queryKey: ["dashboard", "pending-signals"],
+    queryFn: () =>
+      api<ListResult<SignalHistoryRow>>(
+        "/api/signals/pending?type=BUY&limit=20",
+      ),
+    refetchInterval: 60_000,
+  });
+
+  const eodLast = useQuery<EODResult, ApiError>({
+    queryKey: ["dashboard", "eod-last"],
+    queryFn: () => api<EODResult>("/api/eod/last"),
+    retry: false,
+    refetchInterval: 120_000,
+  });
+
+  const detailsLoading = detailQueries.some((q) => q.isLoading);
+  const anyDetailError = detailQueries.find((q) => q.error)?.error;
 
   return (
     <div className="space-y-5">
@@ -60,268 +111,207 @@ export default function DashboardPage() {
           <div className="flex items-center gap-2.5 mb-1">
             <h1 className="text-[18px] font-medium tracking-tight">控制台</h1>
             <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
-              PAPER
+              MULTI · PAPER
             </span>
-            {summary.isFetching && (
+            {(accounts.isFetching || detailQueries.some((q) => q.isFetching)) && (
               <span className="mono text-[10px] text-accent pulse-soft">
                 syncing…
               </span>
             )}
           </div>
           <div className="flex items-center gap-2 mono text-[10.5px] text-ink-tertiary">
-            <span>
-              {summary.data?.last_snapshot
-                ? `最新快照 ${summary.data.last_snapshot}`
-                : "尚无快照"}
-            </span>
-            {summary.data && (
+            <span>{details.length} 个账户实时联动</span>
+            {accounts.dataUpdatedAt > 0 && (
               <>
                 <span className="w-1 h-1 rounded-full bg-ink-muted" />
-                <span>更新 {formatRelativeTime(summary.data.ts)}</span>
+                <span>
+                  更新{" "}
+                  {formatRelativeTime(new Date(accounts.dataUpdatedAt).toISOString())}
+                </span>
               </>
             )}
           </div>
         </div>
       </header>
 
-      {/* KPI Strip */}
-      {summary.isLoading && <KPISkeleton />}
-      {summary.error && <ErrorBanner error={summary.error} />}
-      {summary.data && (
-        <DashboardKPIs
-          data={summary.data}
-          snaps={snapshots.data?.items ?? []}
-          todaySignals={todaySignalsForKpi}
+      {/* 顶部：账户 KPI 卡 */}
+      {accounts.isLoading && <KPISkeleton />}
+      {accounts.error && <ErrorBanner error={accounts.error} />}
+      {anyDetailError && <ErrorBanner error={anyDetailError} />}
+      {!accounts.isLoading && details.length === 0 && !accounts.error && (
+        <EmptyState
+          title="尚无活跃账户"
+          description="先到「账户管理」创建账户，控制台会自动展示其净值与持仓"
         />
       )}
+      {details.length > 0 && (
+        <AccountKPIGrid details={details} loading={detailsLoading} />
+      )}
 
-      {/* Equity + Right column */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-8 min-w-0">
-          <Frame title="equity_curve" meta="snapshots · 60d">
-            <div className="px-3 pb-4">
-              {snapshots.isLoading && (
-                <div className="h-[240px] bg-elevated/30 animate-pulse" />
-              )}
-              {snapshots.error && <ErrorBanner error={snapshots.error} />}
-              {snapshots.data && (
-                <EquityChart
-                  data={snapshots.data.items}
-                  currency={summary.data?.account.currency ?? "RMB"}
-                  baseline={summary.data?.account.initial_cash}
-                />
-              )}
-            </div>
-          </Frame>
-        </div>
-
-        <div className="lg:col-span-4 space-y-4 min-w-0">
-          <Frame title="system_health" meta="poll 30s">
-            <div className="pb-0">
-              {summary.data && (
-                <StatusGrid
-                  cells={[
-                    {
-                      label: "DATA",
-                      status: summary.data.system_health.data.status,
-                      meta:
-                        summary.data.system_health.data.last_update ??
-                        "no snapshot",
-                    },
-                    {
-                      label: "BROKER",
-                      status: summary.data.system_health.broker.status,
-                      meta: `${summary.data.system_health.broker.db_size_kb} KB · ${summary.data.system_health.broker.trades_count}t`,
-                    },
-                    {
-                      label: "FEISHU",
-                      status: summary.data.system_health.feishu.status,
-                      meta: summary.data.system_health.feishu.configured
-                        ? "configured"
-                        : "未配置",
-                    },
-                    {
-                      label: "TASKS",
-                      status: summary.data.system_health.tasks.status,
-                      meta: summary.data.system_health.tasks.last_run ?? "—",
-                    },
-                  ]}
-                />
-              )}
-            </div>
-          </Frame>
-
-          {summary.data && (
-            <Frame title="account" meta={summary.data.account.currency}>
-              <dl className="px-4 pb-3 divide-y divide-line-subtle">
-                <Row
-                  label="账户类型"
-                  value={summary.data.account.type.toUpperCase()}
-                />
-                <Row
-                  label="初始资金"
-                  value={formatAmount(
-                    summary.data.account.initial_cash,
-                    summary.data.account.currency,
-                  )}
-                />
-                <Row
-                  label="总成交"
-                  value={String(summary.data.trades_count)}
-                />
-                <Row
-                  label="快照数"
-                  value={String(summary.data.snapshots_count)}
-                />
-              </dl>
-            </Frame>
-          )}
-        </div>
-      </div>
-
-      {/* Positions Mini Table */}
-      <Frame title="positions" meta={`${positions.data?.total ?? 0} rows`}>
-        <div className="pb-0">
-          {positions.isLoading && (
-            <div className="h-20 bg-elevated/30 animate-pulse mx-3 mb-3" />
-          )}
-          {positions.error && <ErrorBanner error={positions.error} />}
-          {positions.data && positions.data.items.length === 0 && (
-            <div className="px-4 py-6 text-center text-[12px] text-ink-tertiary">
-              PAPER 账户当前空仓
-              {summary.data &&
-                ` · ${formatAmount(summary.data.account.cash, summary.data.account.currency)} 现金`}
-            </div>
-          )}
-          {positions.data && positions.data.items.length > 0 && (
-            <PositionsMiniTable items={positions.data.items} />
-          )}
+      {/* 中部：净值曲线叠加 */}
+      <Frame title="multi_equity" meta="overlay · normalized">
+        <div className="px-4 pb-4 pt-2">
+          <EmptyState
+            title="尚无快照数据"
+            description="EOD pipeline 跑过一次后这里会出现曲线（当前后端尚未提供 per-account 快照历史端点）"
+          />
         </div>
       </Frame>
+
+      {/* 底部：左 pending、右 EOD */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <Frame
+          title="pending_orders"
+          meta={`${pendingSignals.data?.total ?? 0} 待审`}
+        >
+          <div className="pb-0">
+            {pendingSignals.isLoading && <SectionSkeleton height={120} />}
+            {pendingSignals.error && <ErrorBanner error={pendingSignals.error} />}
+            {pendingSignals.data && pendingSignals.data.items.length === 0 && (
+              <EmptyState
+                title="暂无待撮合信号"
+                description="今日 BUY 信号都已被审核或拦截"
+              />
+            )}
+            {pendingSignals.data && pendingSignals.data.items.length > 0 && (
+              <PendingSignalsTable items={pendingSignals.data.items} />
+            )}
+          </div>
+        </Frame>
+
+        <Frame
+          title="last_eod"
+          meta={
+            eodLast.data?.target_date
+              ? `${eodLast.data.target_date}`
+              : "no log"
+          }
+        >
+          <div className="pb-0">
+            {eodLast.isLoading && <SectionSkeleton height={120} />}
+            {eodLast.error && (
+              <EmptyState
+                title="尚无 EOD 历史日志"
+                description="POST /api/eod/run 跑过一次后这里会显示最近一次摘要"
+              />
+            )}
+            {eodLast.data && <EODSummary data={eodLast.data} />}
+          </div>
+        </Frame>
+      </div>
     </div>
   );
 }
 
 // ─────────────────────────────────────────────────────────── //
-function DashboardKPIs({
-  data,
-  snaps,
-  todaySignals,
+function AccountKPIGrid({
+  details,
+  loading,
 }: {
-  data: DashboardSummary;
-  snaps: SnapshotItem[];
-  todaySignals?: { passed: number; blocked: number };
+  details: AccountDetail[];
+  loading: boolean;
 }) {
-  const a = data.account;
-
-  // 取最近 30 个快照
-  const tail30 = snaps.slice(-30);
-  const portfolioSeries = tail30.map((s) => s.portfolio_value);
-  const cashSeries = tail30.map((s) => s.cash);
-  const positionsSeries = tail30.map((s) => s.positions_value);
-  // 日 P&L = 相邻快照差值
-  const pnlSeries: number[] = [];
-  for (let i = 1; i < tail30.length; i++) {
-    pnlSeries.push(tail30[i].portfolio_value - tail30[i - 1].portfolio_value);
-  }
-
-  const totalSig = (todaySignals?.passed ?? 0) + (todaySignals?.blocked ?? 0);
-  const upRatio = totalSig > 0 ? (todaySignals!.passed / totalSig) : 0.5;
-
+  const cols = Math.min(details.length, 4);
   return (
-    <KPIStrip cols={5}>
-      <KPI
-        label="净值"
-        size="md"
-        badge="LIVE"
-        value={<DimDecimal value={a.portfolio_value} currency={a.currency} />}
-        hint={
-          <span className="flex items-center gap-2">
-            <MetricBadge value={a.daily_pnl_pct} />
-            <span className="text-ink-muted">·</span>
-            <span>{formatAmount(a.daily_pnl, a.currency, { sign: true })}</span>
-          </span>
-        }
-        chart={
-          portfolioSeries.length >= 2 ? (
-            <Sparkline
-              values={portfolioSeries}
-              height={28}
-              baseline={a.initial_cash}
-            />
-          ) : undefined
-        }
-      />
-      <KPI
-        label="日 P&L"
-        value={
-          <span
-            className={
-              a.daily_pnl > 0
-                ? "text-up"
-                : a.daily_pnl < 0
-                  ? "text-down"
-                  : "text-ink-secondary"
-            }
-          >
-            {formatAmount(a.daily_pnl, a.currency, { sign: true })}
-          </span>
-        }
-        hint={`${pnlSeries.length} 日 · MTD`}
-        chart={
-          pnlSeries.length > 0 ? (
-            <MiniBar values={pnlSeries.slice(-12)} height={26} barWidth={6} />
-          ) : undefined
-        }
-      />
-      <KPI
-        label="现金"
-        value={<DimDecimal value={a.cash} currency={a.currency} />}
-        hint={`占比 ${((a.cash / a.portfolio_value) * 100).toFixed(2)}%`}
-        chart={
-          cashSeries.length >= 2 ? (
-            <Sparkline values={cashSeries} height={24} tone="flat" />
-          ) : undefined
-        }
-      />
-      <KPI
-        label="持仓市值"
-        value={<DimDecimal value={a.positions_value} currency={a.currency} />}
-        hint={`${a.positions_count} 个仓位`}
-        chart={
-          positionsSeries.length >= 2 ? (
-            <Sparkline values={positionsSeries} height={24} />
-          ) : undefined
-        }
-      />
-      <KPI
-        label="今日信号"
-        value={
-          totalSig > 0 ? (
-            <span className="flex items-baseline gap-1.5">
-              <span>{totalSig}</span>
-              <span className="text-up text-[12px]">+{todaySignals!.passed}</span>
-              <span className="text-down text-[12px]">-{todaySignals!.blocked}</span>
-            </span>
-          ) : (
-            <span className="text-ink-tertiary">—</span>
-          )
-        }
-        hint={
-          totalSig > 0
-            ? `放行 ${Math.round(upRatio * 100)}% · 拦截 ${Math.round((1 - upRatio) * 100)}%`
-            : "尚未扫描"
-        }
-        chart={
-          totalSig > 0 ? <MiniStackedBar upRatio={upRatio} /> : undefined
-        }
-      />
-    </KPIStrip>
+    <div
+      className={cn(
+        "grid gap-px bg-line-subtle border border-line-subtle",
+        "grid-cols-1 sm:grid-cols-2",
+        cols >= 3 && "lg:grid-cols-3",
+        cols >= 4 && "xl:grid-cols-4",
+        loading && "opacity-60 pointer-events-none",
+      )}
+    >
+      {details.map((d) => (
+        <AccountKPICard key={d.spec.id} detail={d} />
+      ))}
+    </div>
   );
 }
 
-/** 让小数部分弱化显示，避免主数字过于碎片化 */
-function DimDecimal({ value, currency }: { value: number; currency: string }) {
+function AccountKPICard({ detail }: { detail: AccountDetail }) {
+  const { spec, snapshot, metrics } = detail;
+  const color = colorForAccount(spec);
+  const cashRatio =
+    snapshot.portfolio_value > 0
+      ? (snapshot.cash / snapshot.portfolio_value) * 100
+      : 0;
+  const positionsRatio = Math.max(0, 100 - cashRatio);
+  const dailyPnlAmount =
+    (snapshot.portfolio_value * snapshot.daily_pnl_pct) / 100;
+
+  return (
+    <Link
+      href={`/accounts?account_id=${spec.id}`}
+      className="px-4 py-4 bg-base flex flex-col gap-3 min-w-0 overflow-hidden hover:bg-elevated/40 transition-colors group"
+    >
+      {/* 顶部：name + strategy badge */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <span
+            aria-hidden="true"
+            className="w-2 h-2 flex-shrink-0"
+            style={{ background: color }}
+          />
+          <span className="text-[12.5px] font-medium truncate text-ink-primary">
+            {spec.name}
+          </span>
+        </div>
+        <span className="mono text-[9.5px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider whitespace-nowrap">
+          {spec.strategy_id}
+        </span>
+      </div>
+
+      {/* 净值 + 累计收益 */}
+      <div>
+        <div className="mono num-tight text-[20px] sm:text-[22px] leading-none whitespace-nowrap">
+          <DimDecimal value={snapshot.portfolio_value} />
+        </div>
+        <div className="flex items-center gap-2 mt-1.5 text-[11px] mono">
+          <span className={cn(changeColor(metrics.total_return_pct))}>
+            {formatPercent(metrics.total_return_pct)}
+          </span>
+          <span className="text-ink-muted">·</span>
+          <span className="text-ink-tertiary">累计收益</span>
+        </div>
+      </div>
+
+      {/* 当日 P&L */}
+      <div className="flex items-center justify-between text-[11px] mono">
+        <span className="text-ink-tertiary">日盈亏</span>
+        <span className={cn(changeColor(dailyPnlAmount))}>
+          {formatAmount(dailyPnlAmount, "RMB", { sign: true })}{" "}
+          <span className="text-ink-muted">·</span>{" "}
+          {formatPercent(snapshot.daily_pnl_pct)}
+        </span>
+      </div>
+
+      {/* cash ratio mini bar */}
+      <div className="space-y-1">
+        <div className="flex items-center justify-between text-[10.5px] mono text-ink-tertiary">
+          <span>{snapshot.positions_count} 个仓位</span>
+          <span>现金 {cashRatio.toFixed(1)}%</span>
+        </div>
+        <div className="h-1.5 bg-elevated border border-line-subtle relative overflow-hidden">
+          <div
+            className="absolute inset-y-0 left-0"
+            style={{
+              width: `${Math.min(positionsRatio, 100)}%`,
+              background: color,
+              opacity: 0.7,
+            }}
+          />
+        </div>
+      </div>
+
+      <div className="text-[10px] mono text-ink-muted group-hover:text-accent transition-colors">
+        查看详情 →
+      </div>
+    </Link>
+  );
+}
+
+function DimDecimal({ value, currency = "RMB" }: { value: number; currency?: string }) {
   const formatted = formatAmount(value, currency);
   const dotIdx = formatted.lastIndexOf(".");
   if (dotIdx < 0) return <span>{formatted}</span>;
@@ -335,86 +325,178 @@ function DimDecimal({ value, currency }: { value: number; currency: string }) {
 
 function KPISkeleton() {
   return (
-    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-px bg-line-subtle border border-line-subtle">
-      {Array.from({ length: 5 }).map((_, i) => (
-        <div key={i} className="bg-base h-[110px] animate-pulse" />
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-px bg-line-subtle border border-line-subtle">
+      {Array.from({ length: 4 }).map((_, i) => (
+        <div key={i} className="bg-base h-[170px] animate-pulse" />
       ))}
     </div>
   );
 }
 
-function Row({ label, value }: { label: string; value: React.ReactNode }) {
+// ─────────────────────────────────────────────────────────── //
+function PendingSignalsTable({ items }: { items: SignalHistoryRow[] }) {
   return (
-    <div className="flex justify-between items-center py-2 text-[11.5px]">
-      <dt className="text-ink-tertiary">{label}</dt>
-      <dd className="mono text-ink-primary">{value}</dd>
+    <div className="overflow-x-auto border-t border-line-subtle">
+      <table className="w-full text-[12px] min-w-[560px]">
+        <thead className="bg-base/40">
+          <tr className="border-b border-line-subtle">
+            <th className="label-caps text-left py-2 pl-4 font-medium">code</th>
+            <th className="label-caps text-left py-2 font-medium">name</th>
+            <th className="label-caps text-left py-2 font-medium">strategy</th>
+            <th className="label-caps text-left py-2 font-medium">side</th>
+            <th className="label-caps text-right py-2 pr-4 font-medium">price</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((s) => (
+            <tr
+              key={s.id}
+              className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
+            >
+              <td className="mono text-ink-secondary pl-4">
+                <StockLink code={s.code} />
+              </td>
+              <td>
+                <StockLink code={s.code} name={s.name ?? ""} show="name" />
+              </td>
+              <td className="mono text-[10.5px] text-ink-tertiary">
+                {s.strategy ?? "—"}
+              </td>
+              <td>
+                <span
+                  className={cn(
+                    "mono text-[10.5px] px-1.5 h-4 inline-flex items-center border tracking-wider",
+                    s.type === "BUY"
+                      ? "bg-up/10 border-up/40 text-up"
+                      : s.type === "SELL"
+                        ? "bg-down/10 border-down/40 text-down"
+                        : "bg-elevated border-line-subtle text-ink-secondary",
+                  )}
+                >
+                  {s.type}
+                </span>
+              </td>
+              <td className="mono text-right pr-4">
+                {s.price != null ? s.price.toFixed(2) : "—"}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
 
-function ErrorBanner({ error }: { error: unknown }) {
-  const e = error as ApiError;
+// ─────────────────────────────────────────────────────────── //
+function EODSummary({ data }: { data: EODResult }) {
+  const [open, setOpen] = useState(false);
+  const breakdown = data.accounts_breakdown ?? {};
+  const breakdownEntries = Object.entries(breakdown);
+
   return (
-    <div className="bg-down/5 border border-down/30 mx-3 my-3 px-4 py-3">
-      <div className="text-[12px] mono text-down mb-1">
-        ⚠ {e.code ?? "ERROR"}
+    <div className="px-4 pb-4 space-y-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <Stat label="信号合计" value={data.signals_total} />
+        <Stat
+          label="放行"
+          value={data.signals_passed}
+          tone={data.signals_passed > 0 ? "up" : undefined}
+        />
+        <Stat
+          label="拦截"
+          value={data.signals_blocked}
+          tone={data.signals_blocked > 0 ? "down" : undefined}
+        />
+        <Stat label="已入队" value={data.pending_enqueued} />
       </div>
-      <div className="text-[12px] text-ink-secondary">
-        {e.message ?? String(error)}
+      <div className="flex items-center justify-between text-[10.5px] mono text-ink-tertiary border-t border-line-subtle pt-2">
+        <span>
+          push:{" "}
+          <span className={data.push_success ? "text-up" : "text-ink-secondary"}>
+            {data.push_success ? "ok" : "off"}
+          </span>
+        </span>
+        <span>{data.elapsed_seconds.toFixed(2)}s</span>
+        <span>{data.accounts_processed.length} 账户</span>
       </div>
-      {e.requestId && (
-        <div className="mono text-[10px] text-ink-tertiary mt-1.5">
-          request_id={e.requestId}
+
+      {breakdownEntries.length > 0 && (
+        <div className="border border-line-subtle">
+          <button
+            type="button"
+            onClick={() => setOpen((v) => !v)}
+            className="w-full px-3 h-7 flex items-center gap-1.5 text-left text-[11px] mono text-ink-secondary hover:bg-elevated/40"
+          >
+            {open ? (
+              <ChevronDown className="w-3 h-3" strokeWidth={1.75} />
+            ) : (
+              <ChevronRight className="w-3 h-3" strokeWidth={1.75} />
+            )}
+            accounts_breakdown ({breakdownEntries.length})
+          </button>
+          {open && (
+            <div className="border-t border-line-subtle px-3 py-2 max-h-[180px] overflow-y-auto">
+              {breakdownEntries.map(([aid, br]) => (
+                <BreakdownRow key={aid} accountId={aid} br={br} />
+              ))}
+            </div>
+          )}
         </div>
       )}
     </div>
   );
 }
 
-function PositionsMiniTable({ items }: { items: PositionItem[] }) {
+function Stat({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: number;
+  tone?: "up" | "down";
+}) {
   return (
-    <div className="overflow-x-auto overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-720px)] min-h-[260px]">
-    <table className="w-full text-[12px] min-w-[640px]">
-      <thead className="sticky top-0 z-[1] bg-surface">
-        <tr className="border-b border-line-subtle bg-base/40">
-          <th className="label-caps text-left py-2 pl-4 font-medium">code</th>
-          <th className="label-caps text-left py-2 font-medium">name</th>
-          <th className="label-caps text-right py-2 font-medium">qty</th>
-          <th className="label-caps text-right py-2 font-medium">cost</th>
-          <th className="label-caps text-right py-2 font-medium">mkt val</th>
-          <th className="label-caps text-left py-2 pl-4 font-medium">market</th>
-          <th className="label-caps text-left py-2 pr-4 font-medium">ccy</th>
-        </tr>
-      </thead>
-      <tbody>
-        {items.map((p) => (
-          <tr
-            key={`${p.market}:${p.code}`}
-            className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
-          >
-            <td className="mono text-ink-secondary pl-4">
-              <StockLink code={p.code} />
-            </td>
-            <td>
-              <StockLink code={p.code} name={p.name} show="name" />
-            </td>
-            <td className="mono text-right">{p.qty}</td>
-            <td className="mono text-right text-ink-secondary">
-              {p.cost.toFixed(2)}
-            </td>
-            <td className="mono text-right">
-              {formatAmount(p.market_value, p.currency)}
-            </td>
-            <td className="mono text-[10px] text-ink-tertiary pl-4">
-              {p.market}
-            </td>
-            <td className="mono text-[10px] text-ink-tertiary pr-4">
-              {p.currency}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div>
+      <div className="label-caps mb-0.5">{label}</div>
+      <div
+        className={cn(
+          "mono num-tight text-[18px] leading-none",
+          tone === "up" && "text-up",
+          tone === "down" && "text-down",
+          !tone && "text-ink-primary",
+        )}
+      >
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function BreakdownRow({
+  accountId,
+  br,
+}: {
+  accountId: string;
+  br: Record<string, unknown>;
+}) {
+  const passed = Number(br.signals_passed ?? 0);
+  const blocked = Number(br.signals_blocked ?? 0);
+  const enqueued = Number(br.pending_enqueued ?? 0);
+  return (
+    <div className="flex items-center justify-between gap-3 py-1 text-[11px] mono">
+      <span className="text-ink-tertiary">acct #{accountId}</span>
+      <span className="flex items-center gap-3 text-ink-secondary">
+        <span>
+          通过 <span className="text-ink-primary">{passed}</span>
+        </span>
+        <span>
+          拦截 <span className="text-ink-primary">{blocked}</span>
+        </span>
+        <span>
+          入队 <span className="text-ink-primary">{enqueued}</span>
+        </span>
+      </span>
     </div>
   );
 }

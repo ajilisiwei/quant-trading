@@ -4,14 +4,19 @@
 
 - ``GET /api/research/playbooks``：交易剧本目录（11 套）；
 - ``GET /api/research/score/{code}``：单只标的研究分（含因子明细）；
-- ``POST /api/research/scan``：批量扫描（默认整 watchlist），返回排序结果。
+- ``POST /api/research/scan``：批量扫描（默认整 watchlist），返回排序结果；
+- ``GET /api/research/ic/current``：当前 IC 监控报告（最新一期）；
+- ``GET /api/research/ic/history``：IC 历史时间序列；
+- ``POST /api/research/ic/adjust-weights``：权重调整（dry_run / 实际应用）。
 
 数据来源：本地 Parquet 缓存（与回测共用），缺失时由 :mod:`backtest.feed` 自动拉取。
 """
 
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
@@ -27,6 +32,7 @@ from research import (
     list_playbooks,
     scan_codes,
 )
+from research.ic_monitor import DEFAULT_REPORTS_DIR
 from research.scanner import DEFAULT_LOOKBACK_DAYS
 
 logger = logging.getLogger(__name__)
@@ -207,6 +213,127 @@ def scan(body: ScanRequestBody) -> Envelope:
             "ok": ok_n,
             "failed": failed_n,
             "lookback_days": body.lookback_days,
+        }
+    )
+
+
+# ---------------------------------------------------------------------- #
+# IC 监控（§4.8）
+# ---------------------------------------------------------------------- #
+def _ic_reports_dir() -> Path:
+    """注入点：测试可 monkeypatch 此函数让 API 指向 tmp_path。"""
+    return DEFAULT_REPORTS_DIR
+
+
+def _read_history_index() -> list[dict[str, Any]]:
+    """读取 ``ic_reports/_history.json``，按 period_label 升序返回。"""
+    path = _ic_reports_dir() / "_history.json"
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("读取 IC history 失败 %s: %s", path, exc)
+        return []
+    if not isinstance(data, list):
+        return []
+    rows = [r for r in data if isinstance(r, dict)]
+    rows.sort(key=lambda r: str(r.get("period_label", "")))
+    return rows
+
+
+@router.get(
+    "/ic/current",
+    response_model=Envelope,
+    summary="当前 IC 监控报告（最新一期）",
+)
+def get_ic_current() -> Envelope:
+    rows = _read_history_index()
+    if not rows:
+        return success(
+            {
+                "period_label": None,
+                "reports": {},
+                "failing_factors": [],
+                "proposed_weight_adjustments": None,
+            }
+        )
+    latest = rows[-1]
+    return success(
+        {
+            "period_label": latest.get("period_label"),
+            "period_end": latest.get("period_end"),
+            "reports": latest.get("reports", {}),
+            "failing_factors": latest.get("failing_factors", []),
+            "proposed_weight_adjustments": latest.get(
+                "proposed_weight_adjustments"
+            ),
+            "summary_md": latest.get("summary_md"),
+        }
+    )
+
+
+@router.get(
+    "/ic/history",
+    response_model=Envelope,
+    summary="IC 历史时间序列（since=YYYY-MM 起）",
+)
+def get_ic_history(
+    since: str | None = Query(
+        None, description="起始月份，格式 YYYY-MM；缺省返回全部"
+    ),
+) -> Envelope:
+    rows = _read_history_index()
+    if since:
+        rows = [r for r in rows if str(r.get("period_label", "")) >= since]
+    return success({"items": rows, "total": len(rows)})
+
+
+class AdjustWeightsBody(BaseModel):
+    """权重调整入参."""
+
+    proposed_weights: dict[str, float] = Field(
+        default_factory=dict,
+        description="拟应用的权重表，必须求和为 100",
+    )
+    dry_run: bool = Field(
+        True, description="True=仅校验不落库；False=实际写入"
+    )
+
+
+@router.post(
+    "/ic/adjust-weights",
+    response_model=Envelope,
+    summary="权重调整（dry_run 默认开启，写入需显式 dry_run=false）",
+)
+def post_ic_adjust_weights(body: AdjustWeightsBody) -> Envelope:
+    weights = body.proposed_weights
+    if not weights:
+        raise APIError(
+            "proposed_weights 不能为空", code=Code.BAD_REQUEST
+        )
+    total = sum(weights.values())
+    if abs(total - 100.0) > 1e-6:
+        raise APIError(
+            f"proposed_weights 必须求和为 100，当前 {total:.4f}",
+            code=Code.BAD_REQUEST,
+        )
+    old = dict(DEFAULT_WEIGHTS)
+    # 业务约定：实际权重落库需 Sprint 12 单独的「权重快照」表 ——
+    # 当前实现仅在内存层面接受 dry_run，且永远不修改 DEFAULT_WEIGHTS。
+    applied = False
+    if not body.dry_run:
+        # 显式拒绝，提示用户此操作目前需要走人工审核
+        raise APIError(
+            "实际写入权重需走人工审核流程，请保持 dry_run=true",
+            code=Code.BAD_REQUEST,
+        )
+    return success(
+        {
+            "applied": applied,
+            "old_weights": old,
+            "new_weights": weights,
+            "dry_run": body.dry_run,
         }
     )
 

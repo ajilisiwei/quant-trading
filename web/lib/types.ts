@@ -572,3 +572,164 @@ export interface AccountDetail {
   positions: PositionItem[];
   metrics: AccountMetrics;
 }
+
+// ─────────────────────────────────────────────────────────── //
+// Replay (Sprint 11/12) — /api/replay
+// 与 api/routers/replay.py 字段对齐
+// ─────────────────────────────────────────────────────────── //
+export interface ReplayAccountConfig {
+  name: string;
+  initial_cash: number;
+  strategy_id: string;
+  description?: string;
+}
+
+export interface ReplayConfig {
+  start_date: string;
+  end_date: string;
+  accounts: ReplayAccountConfig[];
+  watchlist?: string[] | null;
+  push_to_feishu: boolean;
+  use_temporary_dir: boolean;
+  skip_weekends?: boolean;
+  liquidity_pct?: number;
+}
+
+export interface ReplayProgress {
+  current_date: string;
+  total_days: number;
+  days_processed: number;
+  elapsed_seconds: number;
+  last_event: string;
+}
+
+export interface ReplayDayResult {
+  date: string;
+  pipeline_signals: number;
+  matched: number;
+  cancelled: number;
+  partial: number;
+  account_snapshots: Record<number, AccountSnapshot>;
+  error?: string | null;
+}
+
+export interface ReplayPerAccountMetrics {
+  total_return_pct: number;
+  annual_return_pct: number;
+  max_drawdown_pct: number;
+  sharpe_ratio: number;
+}
+
+export interface ReplayReport {
+  config: ReplayConfig;
+  days: ReplayDayResult[];
+  accounts_final: Record<number, AccountSpec>;
+  metrics: Record<number, ReplayPerAccountMetrics>;
+  elapsed_seconds: number;
+  artifacts_path?: string | null;
+  /** 后端 _serialize_report 仅返回这两个汇总字段 */
+  days_count?: number;
+}
+
+export interface ReplayStartResponse {
+  task_id: string;
+  kind: string;
+  total_days: number;
+}
+
+export interface ReplayStatus {
+  status: "pending" | "running" | "succeeded" | "failed" | "cancelled" | "not_found";
+  error?: string | null;
+  ready?: boolean;
+  result?: unknown;
+  progress?: ReplayProgress;
+}
+
+export interface ReplayHistoryItem {
+  task_id?: string;
+  config?: Partial<ReplayConfig>;
+  metrics?: Record<string, ReplayPerAccountMetrics>;
+  accounts_final?: Record<string, AccountSpec>;
+  elapsed_seconds?: number;
+  days_count?: number;
+  artifacts_path?: string | null;
+  mtime?: number;
+  [key: string]: unknown;
+}
+
+// ─────────────────────────────────────────────────────────── //
+// Pending orders / EOD result
+// ─────────────────────────────────────────────────────────── //
+export interface PendingOrder {
+  id: number;
+  account_id: number;
+  code: string;
+  name: string;
+  side: "BUY" | "SELL";
+  qty: number;
+  target_price: number;
+  match_date: string;
+  state: string;
+  cancelled_reason?: string | null;
+}
+
+export interface EODResult {
+  target_date: string;
+  accounts_processed: number[];
+  signals_total: number;
+  signals_passed: number;
+  signals_blocked: number;
+  signals_halted: number;
+  pending_enqueued: number;
+  push_success: boolean;
+  elapsed_seconds: number;
+  accounts_breakdown: Record<number, Record<string, unknown>>;
+  log_path?: string;
+}
+
+// ─────────────────────────────────────────────────────────── //
+// Factor IC monitor — /api/research/ic/*
+// 与 research/ic_monitor.py 字段对齐
+// ─────────────────────────────────────────────────────────── //
+export type ICStatus = "healthy" | "warning" | "failing";
+
+export interface FactorICValue {
+  factor_name: string;
+  period: string;
+  ic_value: number;
+  sample_size: number;
+  is_significant: boolean;
+}
+
+export interface FactorICReport {
+  factor_name: string;
+  ic_30d: FactorICValue | null;
+  ic_60d: FactorICValue | null;
+  ic_90d: FactorICValue | null;
+  status: ICStatus;
+  consecutive_failing_months: number;
+  current_weight: number;
+  proposed_weight: number | null;
+}
+
+export interface ICCurrentResponse {
+  period_label: string | null;
+  period_end?: string | null;
+  reports: Record<string, FactorICReport>;
+  failing_factors: string[];
+  proposed_weight_adjustments: Record<string, number> | null;
+  summary_md?: string;
+}
+
+export interface ICHistoryEntry {
+  period_label: string;
+  period_end?: string;
+  reports: Record<string, FactorICReport>;
+  failing_factors: string[];
+  proposed_weight_adjustments: Record<string, number> | null;
+}
+
+export interface ICHistoryResponse {
+  items: ICHistoryEntry[];
+  total: number;
+}

@@ -6,6 +6,10 @@ import { Microscope, Play } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type {
+  FactorICReport,
+  FactorICValue,
+  ICCurrentResponse,
+  ICStatus,
   Playbook,
   ResearchScanResult,
   ResearchScanRow,
@@ -25,7 +29,7 @@ import {
 } from "@/components/domain/States";
 import { StockLink } from "@/components/domain/StockLink";
 
-type TabId = "scan" | "stock" | "playbooks";
+type TabId = "scan" | "stock" | "playbooks" | "ic";
 
 // ─────────────────────────────────────────────────────────── //
 const SIGNAL_TONE: Record<
@@ -106,6 +110,7 @@ export default function ResearchPage() {
             { id: "scan", label: "评分扫描" },
             { id: "stock", label: "单股研究" },
             { id: "playbooks", label: "策略手册" },
+            { id: "ic", label: "IC 监控" },
           ]}
         />
       </div>
@@ -113,6 +118,7 @@ export default function ResearchPage() {
       {tab === "scan" && <ScanTab />}
       {tab === "stock" && <StockTab />}
       {tab === "playbooks" && <PlaybooksTab />}
+      {tab === "ic" && <ICMonitorTab />}
     </div>
   );
 }
@@ -816,6 +822,231 @@ function PlaybookDetail({ playbook }: { playbook: Playbook }) {
           )}
         </div>
       </Frame>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+// IC 监控 Tab
+// ─────────────────────────────────────────────────────────── //
+const IC_STATUS_TONE: Record<
+  ICStatus,
+  { label: string; cls: string }
+> = {
+  healthy: {
+    label: "HEALTHY",
+    cls: "bg-up/10 text-up border-up/30",
+  },
+  warning: {
+    label: "WARNING",
+    cls: "bg-warn/10 text-warn border-warn/30",
+  },
+  failing: {
+    label: "FAILING",
+    cls: "bg-down/10 text-down border-down/30",
+  },
+};
+
+function ICStatusBadge({ status }: { status: ICStatus }) {
+  const t = IC_STATUS_TONE[status] ?? IC_STATUS_TONE.warning;
+  return (
+    <span
+      className={cn(
+        "mono text-[10px] px-1.5 h-4 inline-flex items-center border tracking-wider",
+        t.cls,
+      )}
+    >
+      {t.label}
+    </span>
+  );
+}
+
+function _formatIC(ic: FactorICValue | null): string {
+  if (!ic) return "n/a";
+  const sign = ic.ic_value >= 0 ? "+" : "";
+  return `${sign}${ic.ic_value.toFixed(4)} (n=${ic.sample_size})`;
+}
+
+function ICMonitorTab() {
+  const current = useQuery({
+    queryKey: ["ic-current"],
+    queryFn: () => api<ICCurrentResponse>("/api/research/ic/current"),
+  });
+
+  if (current.isPending) {
+    return (
+      <Frame title="ic_current" meta="">
+        <SectionSkeleton height={260} />
+      </Frame>
+    );
+  }
+  if (current.error) {
+    return <ErrorBanner error={current.error} />;
+  }
+  const data = current.data;
+  if (!data || !data.period_label) {
+    return (
+      <Frame title="ic_current" meta="">
+        <EmptyState
+          title="尚无 IC 报告"
+          description="每月 1 号 02:00 由 cron 自动生成。手动触发：python -m scripts.ic_monthly"
+        />
+      </Frame>
+    );
+  }
+
+  const reports = Object.values(data.reports ?? {});
+  const failing = data.failing_factors ?? [];
+  const proposed = data.proposed_weight_adjustments;
+
+  return (
+    <div className="space-y-4">
+      {failing.length > 0 && (
+        <div className="px-4 py-3 bg-down/10 border border-down/30 text-down text-[12.5px]">
+          <span className="font-medium">⚠ 失效因子告警：</span>
+          <span className="mono ml-2">
+            {failing.join(", ")}
+          </span>
+          <span className="ml-2 text-ink-secondary">
+            （连续 3 个月 |IC| &lt; 0.02，建议人工 review 后剔除或反向）
+          </span>
+        </div>
+      )}
+
+      <Frame
+        title="ic_factor_table"
+        meta={`${data.period_label} · ${reports.length} 因子`}
+      >
+        <div className="overflow-x-auto">
+          <table className="w-full text-[12.5px] mono">
+            <thead className="text-ink-muted border-b border-line-subtle">
+              <tr>
+                <th className="text-left px-3 py-2">因子</th>
+                <th className="text-right px-3 py-2">IC 30d</th>
+                <th className="text-right px-3 py-2">IC 60d</th>
+                <th className="text-right px-3 py-2">IC 90d</th>
+                <th className="text-center px-3 py-2">连续失效</th>
+                <th className="text-center px-3 py-2">状态</th>
+                <th className="text-right px-3 py-2">当前权重</th>
+                <th className="text-right px-3 py-2">提议权重</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reports.map((rep: FactorICReport) => (
+                <tr
+                  key={rep.factor_name}
+                  className="border-b border-line-subtle/50 hover:bg-elevated/40"
+                >
+                  <td className="px-3 py-2 font-medium">{rep.factor_name}</td>
+                  <td className="px-3 py-2 text-right">
+                    {_formatIC(rep.ic_30d)}
+                  </td>
+                  <td className="px-3 py-2 text-right">
+                    {_formatIC(rep.ic_60d)}
+                  </td>
+                  <td className="px-3 py-2 text-right">
+                    {_formatIC(rep.ic_90d)}
+                  </td>
+                  <td className="px-3 py-2 text-center">
+                    {rep.consecutive_failing_months > 0
+                      ? `${rep.consecutive_failing_months} 月`
+                      : "—"}
+                  </td>
+                  <td className="px-3 py-2 text-center">
+                    <ICStatusBadge status={rep.status} />
+                  </td>
+                  <td className="px-3 py-2 text-right">
+                    {rep.current_weight.toFixed(2)}
+                  </td>
+                  <td
+                    className={cn(
+                      "px-3 py-2 text-right",
+                      rep.proposed_weight !== null &&
+                        rep.proposed_weight !== rep.current_weight
+                        ? rep.proposed_weight > rep.current_weight
+                          ? "text-up"
+                          : "text-down"
+                        : "text-ink-muted",
+                    )}
+                  >
+                    {rep.proposed_weight !== null
+                      ? rep.proposed_weight.toFixed(2)
+                      : "—"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Frame>
+
+      {proposed && Object.keys(proposed).length > 0 && (
+        <Frame
+          title="ic_weight_proposal"
+          meta="当前 vs 提议（仅展示，需走人工审核 approve 后才生效）"
+        >
+          <div className="px-4 pb-4 space-y-2">
+            {Object.entries(proposed).map(([name, weight]) => {
+              const current = data.reports?.[name]?.current_weight ?? 0;
+              const delta = weight - current;
+              const max = Math.max(
+                ...Object.values(proposed).map((v) => Number(v)),
+                ...Object.values(data.reports ?? {}).map(
+                  (r) => r.current_weight,
+                ),
+              );
+              const widthCurrent = max > 0 ? (current / max) * 100 : 0;
+              const widthProposed = max > 0 ? (weight / max) * 100 : 0;
+              return (
+                <div key={name} className="text-[12px]">
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="mono">{name}</span>
+                    <span className="mono text-ink-secondary">
+                      {current.toFixed(2)} →{" "}
+                      <span
+                        className={
+                          delta > 0
+                            ? "text-up"
+                            : delta < 0
+                              ? "text-down"
+                              : ""
+                        }
+                      >
+                        {weight.toFixed(2)}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="space-y-1">
+                    <div className="h-1.5 bg-elevated relative">
+                      <div
+                        className="absolute inset-y-0 left-0 bg-ink-muted"
+                        style={{ width: `${widthCurrent}%` }}
+                      />
+                    </div>
+                    <div className="h-1.5 bg-elevated relative">
+                      <div
+                        className={cn(
+                          "absolute inset-y-0 left-0",
+                          delta >= 0 ? "bg-up" : "bg-down",
+                        )}
+                        style={{ width: `${widthProposed}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </Frame>
+      )}
+
+      {data.summary_md && (
+        <Frame title="ic_summary_md" meta="飞书推送原文">
+          <pre className="px-4 pb-4 mono text-[11.5px] whitespace-pre-wrap text-ink-secondary">
+            {data.summary_md}
+          </pre>
+        </Frame>
+      )}
     </div>
   );
 }
