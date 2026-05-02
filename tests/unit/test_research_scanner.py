@@ -130,3 +130,43 @@ class TestPlaybooks:
         from research.playbooks import get_playbook
 
         assert get_playbook("xxx") is None
+
+    def test_all_tuple_fields_are_real_tuples(self) -> None:
+        """回归 BUG：曾把 ``risks=("xx")`` 写成单元素伪元组（实际是 str），
+        前端 .map() 立即报 TypeError。__post_init__ 应在构造期就抛错。"""
+        from research.playbooks import list_playbooks
+
+        for p in list_playbooks():
+            for field_name in ("entry_signals", "exit_signals", "risks"):
+                v = getattr(p, field_name)
+                assert isinstance(v, tuple), (
+                    f"{p.id}.{field_name} expected tuple, got {type(v).__name__}"
+                )
+                # 元素都应是 str
+                for el in v:
+                    assert isinstance(el, str)
+
+    def test_dataclass_rejects_str_for_risks(self) -> None:
+        """直接构造一个伪元组 → 必须立刻 TypeError."""
+        from research.playbooks import Playbook
+
+        with pytest.raises(TypeError, match="必须是 tuple"):
+            Playbook(
+                id="bad",
+                name="bad",
+                regime="x",
+                summary="x",
+                entry_signals=("a",),
+                exit_signals=("b",),
+                position_sizing="x",
+                risks="错的",  # type: ignore[arg-type]
+            )
+
+    def test_to_dict_emits_lists(self) -> None:
+        """asdict 序列化后元组转 list，便于 JSON 直出 + 前端 .map()."""
+        from research.playbooks import list_playbooks
+
+        for p in list_playbooks():
+            d = p.to_dict()
+            for k in ("entry_signals", "exit_signals", "risks"):
+                assert isinstance(d[k], list), f"{p.id}.{k} 应序列化为 list"

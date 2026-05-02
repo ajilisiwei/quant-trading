@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
@@ -26,8 +26,30 @@ class Playbook:
     risks: tuple[str, ...]
     backtest_id: str = ""     # 可回测时对应 _STRATEGY_REGISTRY 里的 id
 
+    def __post_init__(self) -> None:
+        # 防御 `risks=("xx")` 这种缺失逗号的单元素"伪元组" — Python 会
+        # 静默把它解析成 str 而不报错。这里强制类型断言。
+        for field_name in ("entry_signals", "exit_signals", "risks"):
+            value = getattr(self, field_name)
+            if not isinstance(value, tuple):
+                raise TypeError(
+                    f"Playbook.{field_name} 必须是 tuple[str, ...]，"
+                    f"got {type(value).__name__} (id={self.id!r})"
+                )
+
     def to_dict(self) -> dict[str, object]:
-        return asdict(self)
+        # 显式把 tuple 序列化为 list，下游 (JSON / 前端 .map()) 行为一致。
+        return {
+            "id": self.id,
+            "name": self.name,
+            "regime": self.regime,
+            "summary": self.summary,
+            "entry_signals": list(self.entry_signals),
+            "exit_signals": list(self.exit_signals),
+            "position_sizing": self.position_sizing,
+            "risks": list(self.risks),
+            "backtest_id": self.backtest_id,
+        }
 
 
 _PLAYBOOKS: tuple[Playbook, ...] = (
@@ -65,7 +87,7 @@ _PLAYBOOKS: tuple[Playbook, ...] = (
             "MA5 重新跌破 MA20",
         ),
         position_sizing="试仓 ⅓，确认走多后加仓到 ⅔",
-        risks=("假金叉：金叉次日缩量走弱 → 立刻止损"),
+        risks=("假金叉：金叉次日缩量走弱 → 立刻止损",),
         backtest_id="sma_cross",
     ),
     Playbook(
@@ -83,7 +105,7 @@ _PLAYBOOKS: tuple[Playbook, ...] = (
             "再次放量但收阴",
         ),
         position_sizing="3 日均匀分仓",
-        risks=("假洗盘：缩量后无放量反包 → 离场"),
+        risks=("假洗盘：缩量后无放量反包 → 离场",),
         backtest_id="sma_cross",
     ),
     Playbook(
@@ -101,7 +123,7 @@ _PLAYBOOKS: tuple[Playbook, ...] = (
             "突破后 3 日内未续涨 → 减仓",
         ),
         position_sizing="单股 20%，止损放在箱顶下方 3%",
-        risks=("放量长上影 / 收阴 → 极可能为出货，宁错不入"),
+        risks=("放量长上影 / 收阴 → 极可能为出货，宁错不入",),
         backtest_id="donchian",
     ),
     Playbook(
@@ -119,7 +141,7 @@ _PLAYBOOKS: tuple[Playbook, ...] = (
             "RSI 进入超买（>75）",
         ),
         position_sizing="试仓 ⅓，确认后加仓",
-        risks=("低位放量也常见于诱多 → 必须严格止损"),
+        risks=("低位放量也常见于诱多 → 必须严格止损",),
         backtest_id="",
     ),
     Playbook(
@@ -136,7 +158,7 @@ _PLAYBOOKS: tuple[Playbook, ...] = (
             "突破或跌破箱体边界 1.5% 以上",
         ),
         position_sizing="≤ 50%，预留弹药应对突破",
-        risks=("行情突然转趋势 → 高抛后追不回"),
+        risks=("行情突然转趋势 → 高抛后追不回",),
         backtest_id="mean_reversion",
     ),
     Playbook(
@@ -153,7 +175,7 @@ _PLAYBOOKS: tuple[Playbook, ...] = (
             "板块换手率 > 25%",
         ),
         position_sizing="≤ 15%，纯情绪面交易",
-        risks=("情绪难量化，易主观；只在熟悉的板块做"),
+        risks=("情绪难量化，易主观；只在熟悉的板块做",),
         backtest_id="",
     ),
     Playbook(
@@ -170,7 +192,7 @@ _PLAYBOOKS: tuple[Playbook, ...] = (
             "板块龙头切换",
         ),
         position_sizing="单只占行业仓位 80% 以上",
-        risks=("一旦看错龙头切换 → 一日损失 7%+"),
+        risks=("一旦看错龙头切换 → 一日损失 7%+",),
         backtest_id="",
     ),
     Playbook(
@@ -188,7 +210,7 @@ _PLAYBOOKS: tuple[Playbook, ...] = (
             "RSI 触及 70",
         ),
         position_sizing="≤ 20%，超跌反弹仓位有限",
-        risks=("仅适合超跌后，强势中出现反而是诱多"),
+        risks=("仅适合超跌后，强势中出现反而是诱多",),
         backtest_id="",
     ),
     Playbook(
@@ -205,7 +227,7 @@ _PLAYBOOKS: tuple[Playbook, ...] = (
             "进入新一级中枢的中沿震荡",
         ),
         position_sizing="一买 ⅓ 仓试仓，二买加 ⅓",
-        risks=("中枢识别有主观性 → 多周期共振"),
+        risks=("中枢识别有主观性 → 多周期共振",),
         backtest_id="",
     ),
     Playbook(
@@ -222,7 +244,7 @@ _PLAYBOOKS: tuple[Playbook, ...] = (
             "破 4 浪低点",
         ),
         position_sizing="3 浪满仓，5 浪逐步减仓",
-        risks=("浪型识别后验性强；需用 ATR 止损兜底"),
+        risks=("浪型识别后验性强；需用 ATR 止损兜底",),
         backtest_id="",
     ),
 )
