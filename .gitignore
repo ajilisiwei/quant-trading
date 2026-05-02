@@ -61,3 +61,14 @@ htmlcov/
 # Claude local settings
 .claude/settings.local.json
 .playwright-cli/
+
+# Sprint 11 EOD/match daily logs (regenerated on each run)
+data/eod_logs/
+data/match_logs/
+data/replay_history/
+data/ic_reports/
+data/factor_history.db
+data/pending.db
+data/accounts.db
+data/accounts/
+data/llm.db

@@ -330,6 +330,7 @@ class ReplaySession:
         previous_clock = set_clock(clock)
         try:
             manager = self._setup_manager()
+            pending_store = self._setup_pending_store()
             account_ids = self._create_accounts(manager)
             trading_days = generate_trading_days(
                 self._config.start_date,
@@ -342,6 +343,7 @@ class ReplaySession:
                     day=day,
                     account_ids=account_ids,
                     manager=manager,
+                    pending_store=pending_store,
                     day_index=i,
                     total_days=len(trading_days),
                 )
@@ -387,6 +389,16 @@ class ReplaySession:
         )
         return get_default_manager()
 
+    def _setup_pending_store(self):
+        """同样隔离 pending_orders 队列，避免 replay 污染生产 pending.db."""
+        from data import pending_orders as pending_mod
+
+        if self._config.use_temporary_dir and self._cleanup_dir is not None:
+            return pending_mod.PendingOrderStore(
+                db_path=self._cleanup_dir / "pending.db"
+            )
+        return pending_mod.get_default_store()
+
     def _create_accounts(self, manager: AccountManager) -> list[int]:
         ids: list[int] = []
         for cfg in self._config.accounts:
@@ -406,6 +418,7 @@ class ReplaySession:
         day: date,
         account_ids: list[int],
         manager: AccountManager,
+        pending_store,
         day_index: int,
         total_days: int,
     ) -> None:
@@ -442,6 +455,8 @@ class ReplaySession:
                 account_ids=account_ids,
                 push=self._config.push_to_feishu,
                 watchlist_override=list(self._config.watchlist) if self._config.watchlist else None,
+                manager=manager,
+                pending_store=pending_store,
             )
             pipeline_signals = int(eod_result.signals_total)
         except Exception as exc:  # noqa: BLE001
@@ -465,6 +480,8 @@ class ReplaySession:
                 push=self._config.push_to_feishu,
                 fee_model=self._config.fee_model,
                 liquidity_pct=self._config.liquidity_pct,
+                manager=manager,
+                pending_store=pending_store,
             )
             matched = int(getattr(match_result, "filled", 0))
             partial = int(getattr(match_result, "partial", 0))

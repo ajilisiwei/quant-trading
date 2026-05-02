@@ -512,6 +512,8 @@ def main(
     fee_model: FeeModel | None = None,
     liquidity_pct: float = DEFAULT_LIQUIDITY_PCT,
     logs_dir: Path | None = None,
+    manager: "accounts_mod.AccountManager | None" = None,
+    pending_store: "pending_mod.PendingOrderStore | None" = None,
 ) -> MatchResult:
     """跑一次开盘撮合流水。
 
@@ -520,14 +522,18 @@ def main(
     :param fee_model: 费用模型；缺省 = ``FeeModel()``。
     :param liquidity_pct: 单笔可占 5 日均额的比例，默认 1%。
     :param logs_dir: 落库目录；缺省 ``data/match_logs``。
+    :param manager: 账户管理器；缺省走默认单例。Replay 注入临时 manager。
+    :param pending_store: pending_orders 仓库；缺省走默认单例。Replay 注入。
     """
     started = time.perf_counter()
     target = target_date or today()
     logs_dir = logs_dir or DEFAULT_LOGS_DIR
     fee_model = fee_model or FeeModel()
 
-    manager = accounts_mod.get_default_manager()
-    pending_store = pending_mod.get_default_store()
+    if manager is None:
+        manager = accounts_mod.get_default_manager()
+    if pending_store is None:
+        pending_store = pending_mod.get_default_store()
 
     target_str = target.isoformat()
 

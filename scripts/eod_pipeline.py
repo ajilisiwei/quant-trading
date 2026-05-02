@@ -544,6 +544,8 @@ def main(
     config_path: Path | None = None,
     logs_dir: Path | None = None,
     watchlist_override: list[str] | tuple[str, ...] | None = None,
+    manager: "accounts_mod.AccountManager | None" = None,
+    pending_store: "pending_mod.PendingOrderStore | None" = None,
 ) -> EODResult:
     """跑一次 EOD 流水。
 
@@ -554,13 +556,19 @@ def main(
     :param logs_dir: 落库目录；缺省 ``data/eod_logs``。
     :param watchlist_override: 覆盖默认 watchlist（仅 replay / 测试用）；
         给定时只跑这些 code，不读全局 ``watchlist_store``。
+    :param manager: 账户管理器；缺省走默认单例。Replay 注入临时 manager
+        以隔离账户数据。
+    :param pending_store: pending_orders 仓库；缺省走默认单例。Replay
+        注入临时 store 隔离订单队列。
     """
     started = time.perf_counter()
     target = target_date or today()
     logs_dir = logs_dir or DEFAULT_LOGS_DIR
 
-    manager = accounts_mod.get_default_manager()
-    pending_store = pending_mod.get_default_store()
+    if manager is None:
+        manager = accounts_mod.get_default_manager()
+    if pending_store is None:
+        pending_store = pending_mod.get_default_store()
 
     # 1. 选账户
     all_specs = manager.list(include_archived=False)

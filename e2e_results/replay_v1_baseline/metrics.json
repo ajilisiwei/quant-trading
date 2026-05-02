@@ -1,0 +1,26 @@
+{
+  "1": {
+    "total_return_pct": -0.011554059562118116,
+    "annual_return_pct": -0.011241787682060871,
+    "max_drawdown_pct": 0.011554059562118116,
+    "sharpe_ratio": -234.24367328105905
+  },
+  "2": {
+    "total_return_pct": 6.60095550000004,
+    "annual_return_pct": 6.422551297297337,
+    "max_drawdown_pct": 2.0614752499999596,
+    "sharpe_ratio": 0.4624507166933899
+  },
+  "3": {
+    "total_return_pct": 4.4781870000000055,
+    "annual_return_pct": 4.3571549189189245,
+    "max_drawdown_pct": 0.17007666945506078,
+    "sharpe_ratio": 0.5145481644248949
+  },
+  "4": {
+    "total_return_pct": 0.0,
+    "annual_return_pct": 0.0,
+    "max_drawdown_pct": 0.0,
+    "sharpe_ratio": 0.0
+  }
+}

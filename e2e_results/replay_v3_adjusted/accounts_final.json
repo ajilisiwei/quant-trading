@@ -1,0 +1,26 @@
+{
+  "1": {
+    "id": 1,
+    "name": "保守-银行→MACD",
+    "initial_cash": 100000.0,
+    "strategy_id": "macd"
+  },
+  "2": {
+    "id": 2,
+    "name": "进攻-成长→MR",
+    "initial_cash": 100000.0,
+    "strategy_id": "mean_reversion"
+  },
+  "3": {
+    "id": 3,
+    "name": "均值回归→SMA",
+    "initial_cash": 100000.0,
+    "strategy_id": "sma_cross"
+  },
+  "4": {
+    "id": 4,
+    "name": "HS300-基准",
+    "initial_cash": 100000.0,
+    "strategy_id": "benchmark_hs300"
+  }
+}
