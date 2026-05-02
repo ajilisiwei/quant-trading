@@ -3,7 +3,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
-import { TickerTape } from "@/components/domain/TickerTape";
+// TickerTape 暂时隐藏（产品决定 — 让顶部更安静）；保留 import 防止后续重启用
+// import { TickerTape } from "@/components/domain/TickerTape";
 import { CommandPalette } from "@/components/CommandPalette";
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -24,9 +25,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   // 布局结构（与 design-system "顶部不可滚出"约束一致）：
   //   横向：sidebar | content-column
-  //   content-column 是 flex-col：[TickerTape][TopBar][main(scroll)]
-  //   关键点：滚动只发生在 <main> 内，TickerTape + TopBar 在 main 之上但同列，
-  //   所以页面滚动时这两条 bar 永远不会被滚出视口。
+  //   content-column 是 flex-col：[TopBar][main(scroll)]
+  //   关键点：滚动只发生在 <main> 内，TopBar 在 main 之上但同列，
+  //   所以页面滚动时这条 bar 永远不会被滚出视口。
   return (
     <div className="flex h-screen overflow-hidden">
       <Sidebar
@@ -34,7 +35,6 @@ export function AppShell({ children }: { children: ReactNode }) {
         onMobileClose={() => setMobileOpen(false)}
       />
       <div className="flex-1 flex flex-col min-w-0 bg-base">
-        <TickerTape />
         <TopBar
           onMenuClick={() => setMobileOpen(true)}
           onCommandClick={() => setPaletteOpen(true)}

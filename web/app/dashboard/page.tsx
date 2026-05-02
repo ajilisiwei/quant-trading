@@ -23,6 +23,7 @@ import {
   MiniStackedBar,
   Sparkline,
 } from "@/components/domain/Sparkline";
+import { StockLink } from "@/components/domain/StockLink";
 
 export default function DashboardPage() {
   const summary = useQuery({
@@ -391,8 +392,12 @@ function PositionsMiniTable({ items }: { items: PositionItem[] }) {
             key={`${p.market}:${p.code}`}
             className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
           >
-            <td className="mono text-ink-secondary pl-4">{p.code}</td>
-            <td>{p.name}</td>
+            <td className="mono text-ink-secondary pl-4">
+              <StockLink code={p.code} />
+            </td>
+            <td>
+              <StockLink code={p.code} name={p.name} show="name" />
+            </td>
             <td className="mono text-right">{p.qty}</td>
             <td className="mono text-right text-ink-secondary">
               {p.cost.toFixed(2)}

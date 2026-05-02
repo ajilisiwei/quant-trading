@@ -39,10 +39,12 @@ markets:
     calendar: "ALWAYS_OPEN"
 
 # 持仓监控（用于 scripts/daily_report.py / daily_signal_scan.py）
+#
+# **运行时主存储是 SQLite**（``data/watchlist.db``）—— 通过 Web UI /
+# /api/market/watchlist 修改的内容都会落在 DB。本节点仅作为「首次启动种子」：
+# 当 DB 表为空时，会自动 seed 这里的条目。后续编辑请走 Web UI 或 HTTP API；
+# 直接改这里**不会**影响已 seed 完毕的运行实例。
 portfolio:
-  # Watchlist 列表项支持以下两种写法：
-  #   - 旧形式（仍兼容）：仅 code + name，默认 market=ASHARE
-  #   - 新形式（推荐）：显式 market，可混合多市场
   watchlist:
     - code: '600519'
       name: 贵州茅台

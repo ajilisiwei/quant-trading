@@ -28,13 +28,25 @@ _QT_ENV_KEYS = (
 
 
 @pytest.fixture(autouse=True)
-def _reset_settings_cache(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    """每个测试前清空 Settings 单例缓存与 QT_* 环境变量."""
+def _reset_settings_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> Iterator[None]:
+    """每个测试前清空 Settings 单例缓存与 QT_* 环境变量；
+    并把 watchlist_store 单例重定向到临时 SQLite，避免污染生产 DB."""
     for key in _QT_ENV_KEYS:
         monkeypatch.delenv(key, raising=False)
     settings_mod._cached = None
+
+    # 隔离 watchlist 持久化（首次启动 seed 也指向不存在的临时文件，确保空表）
+    from data import watchlist_store as wl_store_mod
+
+    wl_store_mod._DEFAULT = wl_store_mod.WatchlistStore(
+        db_path=tmp_path / "_wl_isolated.db",
+        seed_config=tmp_path / "_no_seed.yaml",  # 不存在 → 空表
+    )
     yield
     settings_mod._cached = None
+    wl_store_mod._DEFAULT = None
 
 
 @pytest.fixture()

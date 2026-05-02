@@ -131,22 +131,26 @@ class _LastBarSignalCollector(bt.Analyzer):
 # 配置加载
 # ---------------------------------------------------------------------- #
 def _load_watchlist(config_path: Path | None = None) -> list[dict[str, str]]:
-    """从 ``config.yaml`` 读取 ``portfolio.watchlist``."""
-    if config_path is None:
-        config_path = DEFAULT_CONFIG_PATH
-    if not config_path.exists():
-        logger.warning("配置文件不存在: %s", config_path)
-        return []
-    with config_path.open("r", encoding="utf-8") as fh:
-        raw = yaml.safe_load(fh) or {}
-    portfolio = raw.get("portfolio") if isinstance(raw, dict) else None
-    if not isinstance(portfolio, dict):
-        return []
-    watchlist = portfolio.get("watchlist") or []
+    """从 SQLite watchlist 读取（首次启动自动从 ``config.yaml`` seed）.
+
+    :param config_path: **历史兼容参数**。传入时会临时把 default store seed
+        替换为该路径；仅供测试用，生产路径不传。
+    """
+    from data import watchlist_store as wl_store_mod
+
+    if config_path is not None:
+        # 测试用：用 config_path 当 seed source 重建 default store
+        # （db_path 保持默认 — 由 autouse fixture 隔离到 tmp_path）
+        wl_store_mod._DEFAULT = wl_store_mod.WatchlistStore(
+            db_path=wl_store_mod._DEFAULT.db_path
+            if wl_store_mod._DEFAULT is not None
+            else wl_store_mod.DEFAULT_DB_PATH,
+            seed_config=config_path,
+        )
+    store = wl_store_mod.get_default_store()
     return [
-        {"code": str(item["code"]), "name": str(item.get("name", ""))}
-        for item in watchlist
-        if isinstance(item, dict) and item.get("code")
+        {"code": it["code"], "name": it["name"]}
+        for it in store.list_all()
     ]
 
 

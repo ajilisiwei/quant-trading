@@ -347,12 +347,9 @@ class TestMain:
     def test_runs_full_pipeline(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
-        cfg = tmp_path / "config.yaml"
-        cfg.write_text(
-            'portfolio:\n  watchlist:\n    - {code: "600519", name: "贵州茅台"}\n',
-            encoding="utf-8",
-        )
-        monkeypatch.setattr(dss, "DEFAULT_CONFIG_PATH", cfg)
+        from data.watchlist_store import get_default_store
+
+        get_default_store().add("600519", "贵州茅台")
         monkeypatch.setattr(dss, "get_webhook_url", lambda: "https://x")
         broker = self._setup_broker(monkeypatch, tmp_path)
 
@@ -392,17 +389,16 @@ class TestMain:
     def test_blocked_signals_are_passed_to_push(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
+        from data.watchlist_store import get_default_store
+
+        get_default_store().add("600519", "贵州茅台")
         cfg = tmp_path / "config.yaml"
         cfg.write_text(
-            'portfolio:\n'
-            '  watchlist:\n'
-            '    - {code: "600519", name: "贵州茅台"}\n'
-            'risk:\n'
-            '  blacklist:\n'
+            "risk:\n"
+            "  blacklist:\n"
             '    - {code: "600519", reason: "测试拦截"}\n',
             encoding="utf-8",
         )
-        monkeypatch.setattr(dss, "DEFAULT_CONFIG_PATH", cfg)
         from risk import config_loader as risk_cfg
         monkeypatch.setattr(risk_cfg, "DEFAULT_CONFIG_PATH", cfg)
         monkeypatch.setattr(dss, "get_webhook_url", lambda: "https://x")
@@ -441,12 +437,9 @@ class TestMain:
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         # broker 现金少得连一笔 BUY 都买不起 → submit_order 抛错 → 被剔除
-        cfg = tmp_path / "config.yaml"
-        cfg.write_text(
-            'portfolio:\n  watchlist:\n    - {code: "600519", name: "贵州茅台"}\n',
-            encoding="utf-8",
-        )
-        monkeypatch.setattr(dss, "DEFAULT_CONFIG_PATH", cfg)
+        from data.watchlist_store import get_default_store
+
+        get_default_store().add("600519", "贵州茅台")
         monkeypatch.setattr(dss, "get_webhook_url", lambda: "https://x")
         from broker import PaperBroker
         broker = PaperBroker(

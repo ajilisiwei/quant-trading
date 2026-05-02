@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
-import yaml
 from fastapi.testclient import TestClient
 
 
@@ -13,30 +10,23 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture
-def isolated_yaml(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
-    cfg = tmp_path / "config.yaml"
-    cfg.write_text(
-        yaml.safe_dump(
-            {
-                "portfolio": {
-                    "watchlist": [
-                        {"code": "000001", "name": "平安银行", "market": "ASHARE"}
-                    ]
-                }
-            },
-            allow_unicode=True,
-        ),
-        encoding="utf-8",
-    )
-    from api.routers import market as market_router
-
-    monkeypatch.setattr(market_router, "CONFIG_YAML", cfg)
-    return cfg
+def seeded_watchlist():
+    """通过 API 种子一条数据，验证 GET 链路；DB 由 client fixture 隔离到 tmp_path."""
+    # 在测试本身里 add，省得 fixture 间依赖太复杂
+    return [{"code": "000001", "name": "平安银行", "market": "ASHARE"}]
 
 
 def test_get_watchlist(
-    client: TestClient, auth_headers: dict, isolated_yaml: Path
+    client: TestClient, auth_headers: dict
 ) -> None:
+    # 先添加一条
+    resp = client.post(
+        "/api/market/watchlist",
+        json={"code": "000001", "name": "平安银行", "market": "ASHARE"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    # 再 GET
     resp = client.get("/api/market/watchlist", headers=auth_headers)
     assert resp.status_code == 200
     items = resp.json()["data"]["items"]
@@ -44,7 +34,7 @@ def test_get_watchlist(
 
 
 def test_add_and_remove_watchlist(
-    client: TestClient, auth_headers: dict, isolated_yaml: Path
+    client: TestClient, auth_headers: dict
 ) -> None:
     resp = client.post(
         "/api/market/watchlist",

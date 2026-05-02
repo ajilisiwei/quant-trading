@@ -146,12 +146,22 @@ def load_risk_rules(config_path: Path | None = None) -> RiskRules:
 
     blacklist = _parse_blacklist(risk_cfg.get("blacklist"))
 
-    # 行业映射：watchlist[*].sector 优先级低于 risk.sectors
+    # 行业映射优先级（从低到高）：
+    #   1. config.yaml 的 portfolio.watchlist[*].sector（用于历史 seed）
+    #   2. SQLite watchlist 表里的 sector 列（运行时主源）
+    #   3. config.yaml 的 risk.sectors（手动覆盖）
     sectors = _sectors_from_watchlist(
         (raw.get("portfolio") or {}).get("watchlist")
         if isinstance(raw.get("portfolio"), dict)
         else None
     )
+    try:
+        from data.watchlist_store import get_default_store
+
+        sectors.update(get_default_store().sectors_map())
+    except Exception as exc:  # noqa: BLE001
+        # DB 缺失 / 损坏不应阻断风控加载
+        logger.debug("watchlist DB sectors 读取失败（忽略）: %s", exc)
     sectors.update(_parse_sectors(risk_cfg.get("sectors")))
 
     rules = RiskRules(

@@ -29,6 +29,7 @@ import {
   EmptyState,
 } from "@/components/domain/States";
 import { EquityChart } from "@/components/domain/EquityChart";
+import { StockLink } from "@/components/domain/StockLink";
 
 type TabId = "single" | "portfolio" | "optimize" | "sweep";
 
@@ -79,7 +80,7 @@ function SingleTab() {
     queryFn: () => api<ListResult<Strategy>>("/api/strategies"),
   });
 
-  const [code, setCode] = useState("000001");
+  const [code, setCode] = useState("");
   const [start, setStart] = useState("2025-01-01");
   const [end, setEnd] = useState("2025-12-31");
   const [strategyId, setStrategyId] = useState<string>("sma_cross");
@@ -107,6 +108,7 @@ function SingleTab() {
   });
 
   const submit = () => {
+    if (!code.trim()) return;
     run.mutate({
       code: code.trim(),
       start_date: start,
@@ -222,7 +224,7 @@ function SingleTab() {
             <button
               type="button"
               onClick={submit}
-              disabled={run.isPending}
+              disabled={run.isPending || !code.trim()}
               className="w-full h-8 mt-2 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium disabled:opacity-60 flex items-center justify-center gap-1.5"
             >
               <Play className="w-3.5 h-3.5" strokeWidth={2} fill="currentColor" />
@@ -944,9 +946,13 @@ function PortfolioResultView({ data }: { data: PortfolioBacktestResult }) {
                       key={s.code}
                       className="h-8 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
                     >
-                      <td className="mono text-ink-primary pl-3">{s.code}</td>
+                      <td className="mono text-ink-primary pl-3">
+                        <StockLink code={s.code} />
+                      </td>
                       <td className="truncate max-w-[140px]">
-                        {s.name || (
+                        {s.name ? (
+                          <StockLink code={s.code} name={s.name} show="name" />
+                        ) : (
                           <span className="text-ink-tertiary">—</span>
                         )}
                       </td>
@@ -1033,7 +1039,7 @@ interface OptimizeResultPayload {
 }
 
 function OptimizeTab() {
-  const [code, setCode] = useState("000001");
+  const [code, setCode] = useState("");
   const [start, setStart] = useState("2025-01-01");
   const [end, setEnd] = useState("2025-12-31");
   const [strategyId, setStrategyId] = useState("sma_cross");
@@ -1193,7 +1199,7 @@ function OptimizeTab() {
               <button
                 type="button"
                 onClick={start_run}
-                disabled={isRunning}
+                disabled={isRunning || !code.trim()}
                 className="flex-1 h-8 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium disabled:opacity-60 flex items-center justify-center gap-1.5"
               >
                 <Play className="w-3.5 h-3.5" strokeWidth={2} fill="currentColor" />
@@ -1806,8 +1812,16 @@ function SweepTab() {
                           !it.ok && "opacity-50",
                         )}
                       >
-                        <td className="mono text-ink-primary pl-3">{it.code}</td>
-                        <td className="truncate max-w-[120px]">{it.name || "—"}</td>
+                        <td className="mono text-ink-primary pl-3">
+                          <StockLink code={it.code} />
+                        </td>
+                        <td className="truncate max-w-[120px]">
+                          {it.name ? (
+                            <StockLink code={it.code} name={it.name} show="name" />
+                          ) : (
+                            "—"
+                          )}
+                        </td>
                         {it.ok && it.report ? (
                           <>
                             <td className={cn("mono text-right", changeColor(it.report.total_return_pct))}>

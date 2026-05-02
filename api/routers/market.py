@@ -44,21 +44,19 @@ def get_watchlist() -> Envelope:
 
 @router.post("/watchlist", response_model=Envelope, summary="添加 watchlist")
 def add_watchlist(body: WatchlistItem) -> Envelope:
-    raw = _read_yaml()
-    portfolio = raw.setdefault("portfolio", {})
-    wl = portfolio.setdefault("watchlist", [])
-    if not isinstance(wl, list):
-        wl = []
-        portfolio["watchlist"] = wl
-    if any(
-        isinstance(it, dict) and str(it.get("code")) == body.code
-        for it in wl
-    ):
-        raise APIError(f"代码 {body.code} 已在 watchlist", code=Code.CONFLICT)
-    wl.append(
-        {"code": body.code, "name": body.name, "market": body.market.upper()}
+    from data.watchlist_store import (
+        ConflictError,
+        get_default_store,
     )
-    _write_yaml(raw)
+
+    try:
+        get_default_store().add(
+            code=body.code,
+            name=body.name,
+            market=body.market.upper(),
+        )
+    except ConflictError as exc:
+        raise APIError(str(exc), code=Code.CONFLICT) from exc
     return get_watchlist()
 
 
@@ -77,28 +75,15 @@ class WatchlistOrderRequest(BaseModel):
     summary="重排 watchlist 顺序（保留全部条目）",
 )
 def reorder_watchlist(body: WatchlistOrderRequest) -> Envelope:
-    raw = _read_yaml()
-    portfolio = raw.get("portfolio") or {}
-    wl = portfolio.get("watchlist") if isinstance(portfolio, dict) else None
-    if not isinstance(wl, list) or not wl:
+    from data.watchlist_store import WatchlistError, get_default_store
+
+    store = get_default_store()
+    if store.count() == 0:
         raise APIError("watchlist 为空", code=Code.NOT_FOUND)
-
-    by_code: dict[str, Any] = {}
-    for it in wl:
-        if isinstance(it, dict) and it.get("code"):
-            by_code[str(it["code"])] = it
-
-    incoming = list(body.codes)
-    if set(incoming) != set(by_code.keys()):
-        missing = set(by_code.keys()) - set(incoming)
-        extra = set(incoming) - set(by_code.keys())
-        raise APIError(
-            f"重排数组与现有 watchlist 不一致 · missing={sorted(missing)} extra={sorted(extra)}",
-            code=Code.BAD_REQUEST,
-        )
-
-    portfolio["watchlist"] = [by_code[c] for c in incoming]
-    _write_yaml(raw)
+    try:
+        store.reorder(list(body.codes))
+    except WatchlistError as exc:
+        raise APIError(str(exc), code=Code.BAD_REQUEST) from exc
     return get_watchlist()
 
 
@@ -106,19 +91,15 @@ def reorder_watchlist(body: WatchlistOrderRequest) -> Envelope:
     "/watchlist/{code}", response_model=Envelope, summary="移除 watchlist"
 )
 def remove_watchlist(code: str) -> Envelope:
-    raw = _read_yaml()
-    portfolio = raw.get("portfolio") or {}
-    wl = portfolio.get("watchlist") if isinstance(portfolio, dict) else None
-    if not isinstance(wl, list):
-        raise APIError(f"代码 {code} 不在 watchlist", code=Code.NOT_FOUND)
-    new_wl = [
-        it for it in wl
-        if not (isinstance(it, dict) and str(it.get("code")) == code)
-    ]
-    if len(new_wl) == len(wl):
-        raise APIError(f"代码 {code} 不在 watchlist", code=Code.NOT_FOUND)
-    portfolio["watchlist"] = new_wl
-    _write_yaml(raw)
+    from data.watchlist_store import (
+        NotFoundError,
+        get_default_store,
+    )
+
+    try:
+        get_default_store().remove(code)
+    except NotFoundError as exc:
+        raise APIError(str(exc), code=Code.NOT_FOUND) from exc
     return get_watchlist()
 
 
@@ -405,21 +386,15 @@ def _write_yaml(data: Any) -> None:
 
 
 def _read_watchlist() -> list[dict[str, Any]]:
-    raw = _read_yaml()
-    portfolio = raw.get("portfolio") or {}
-    if not isinstance(portfolio, dict):
-        return []
-    wl = portfolio.get("watchlist") or []
-    if not isinstance(wl, list):
-        return []
-    out: list[dict[str, Any]] = []
-    for it in wl:
-        if isinstance(it, dict) and it.get("code"):
-            out.append(
-                {
-                    "code": str(it["code"]),
-                    "name": str(it.get("name", "")),
-                    "market": str(it.get("market", "ASHARE")).upper(),
-                }
-            )
-    return out
+    """统一从 SQLite 读 watchlist；首次启动会自动从 ``config.yaml`` seed."""
+    from data.watchlist_store import get_default_store
+
+    return [
+        {
+            "code": it["code"],
+            "name": it["name"],
+            "market": it["market"],
+            "sector": it["sector"],
+        }
+        for it in get_default_store().list_all()
+    ]

@@ -26,6 +26,7 @@ import {
   ErrorBanner,
   SectionSkeleton,
 } from "@/components/domain/States";
+import { StockLink } from "@/components/domain/StockLink";
 
 type TabId = "today" | "pending" | "history";
 
@@ -489,8 +490,16 @@ function PendingTab() {
                   <td className="mono text-ink-tertiary pl-3">
                     {r.run_at.replace("T", " ")}
                   </td>
-                  <td className="mono text-ink-secondary">{r.code}</td>
-                  <td className="truncate max-w-[120px]">{r.name ?? "—"}</td>
+                  <td className="mono text-ink-secondary">
+                    <StockLink code={r.code} />
+                  </td>
+                  <td className="truncate max-w-[120px]">
+                    {r.name ? (
+                      <StockLink code={r.code} name={r.name} show="name" />
+                    ) : (
+                      "—"
+                    )}
+                  </td>
                   <td className="mono text-right">
                     {r.price === null || r.price === undefined
                       ? "—"
@@ -601,8 +610,16 @@ function HistoryTable({ rows }: { rows: SignalHistoryRow[] }) {
                   {r.blocked ? `BLK·${r.type}` : r.type}
                 </span>
               </td>
-              <td className="mono text-ink-secondary">{r.code}</td>
-              <td className="truncate max-w-[120px]">{r.name ?? "—"}</td>
+              <td className="mono text-ink-secondary">
+                <StockLink code={r.code} />
+              </td>
+              <td className="truncate max-w-[120px]">
+                {r.name ? (
+                  <StockLink code={r.code} name={r.name} show="name" />
+                ) : (
+                  "—"
+                )}
+              </td>
               <td className="mono text-right">
                 {r.price === null || r.price === undefined
                   ? "—"

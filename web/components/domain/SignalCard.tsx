@@ -1,6 +1,7 @@
 import { cn } from "@/lib/cn";
 import { formatAmount } from "@/lib/format";
 import type { SignalItem } from "@/lib/types";
+import { StockLink } from "@/components/domain/StockLink";
 
 interface Props {
   sig: SignalItem;
@@ -61,22 +62,22 @@ export function SignalCard({ sig, blocked = false, compact = false, className }:
           >
             {blocked ? `BLK·${sig.type}` : sig.type}
           </span>
-          <span
+          <StockLink
+            code={sig.code}
+            name={sig.name}
+            show="name"
             className={cn(
               "truncate",
               compact ? "text-[11.5px]" : "text-[12.5px]",
             )}
-          >
-            {sig.name}
-          </span>
-          <span
+          />
+          <StockLink
+            code={sig.code}
             className={cn(
               "mono text-ink-tertiary",
               compact ? "text-[10px]" : "text-[10.5px]",
             )}
-          >
-            {sig.code}
-          </span>
+          />
         </div>
         <span className="mono text-[10px] text-ink-tertiary whitespace-nowrap">
           {sig.date}

@@ -16,6 +16,7 @@ from api.auth import ENV_TOKEN
 from api.deps import get_broker, reset_caches
 from api.main import app
 from broker import PaperBroker
+from data import watchlist_store as wl_store_mod
 
 
 TEST_TOKEN = "test-token-fixture"
@@ -41,10 +42,20 @@ def broker(tmp_path: Path) -> PaperBroker:
 def client(
     broker: PaperBroker,
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> Iterator[TestClient]:
-    """带依赖覆盖 + token 已设置 的 TestClient."""
+    """带依赖覆盖 + token 已设置 的 TestClient.
+
+    同时把 watchlist_store 单例重定向到 tmp_path，避免 API 测试污染
+    生产 ``data/watchlist.db``。
+    """
     monkeypatch.setenv(ENV_TOKEN, TEST_TOKEN)
     reset_caches()
+    # 隔离 watchlist 持久化到 tmp_path，且不走 seed（保持初始空）
+    isolated = wl_store_mod.WatchlistStore(
+        db_path=tmp_path / "watchlist.db", seed_config=None
+    )
+    monkeypatch.setattr(wl_store_mod, "_DEFAULT", isolated)
     app.dependency_overrides[get_broker] = lambda: broker
     try:
         with TestClient(app) as c:
@@ -52,3 +63,4 @@ def client(
     finally:
         app.dependency_overrides.clear()
         reset_caches()
+        wl_store_mod._DEFAULT = None

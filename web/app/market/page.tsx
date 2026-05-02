@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Eye, GripVertical } from "lucide-react";
 import {
@@ -46,9 +47,30 @@ import {
 type TabId = "watchlist" | "cached" | "detail";
 
 export default function MarketPage() {
-  const [tab, setTab] = useState<TabId>("watchlist");
-  const [activeCode, setActiveCode] = useState<string | null>(null);
+  const searchParams = useSearchParams();
+  const initialCode = searchParams?.get("code") ?? null;
+  const initialTab = (searchParams?.get("tab") as TabId | null) ?? null;
+
+  const [tab, setTab] = useState<TabId>(
+    initialTab && ["watchlist", "cached", "detail"].includes(initialTab)
+      ? (initialTab as TabId)
+      : initialCode
+        ? "detail"
+        : "watchlist",
+  );
+  const [activeCode, setActiveCode] = useState<string | null>(initialCode);
   const queryClient = useQueryClient();
+
+  // URL 变化时同步内部状态（点击其它页 StockLink 时不会卸载页面）
+  useEffect(() => {
+    const c = searchParams?.get("code");
+    const t = searchParams?.get("tab") as TabId | null;
+    if (c && c !== activeCode) setActiveCode(c);
+    if (t && ["watchlist", "cached", "detail"].includes(t) && t !== tab) {
+      setTab(t as TabId);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const watchlist = useQuery({
     queryKey: ["market", "watchlist"],

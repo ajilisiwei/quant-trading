@@ -25,6 +25,7 @@ import { Tabs } from "@/components/domain/Tabs";
 import { AllocationBar } from "@/components/domain/AllocationBar";
 import { EquityChart } from "@/components/domain/EquityChart";
 import { ManualOrderDialog } from "@/components/domain/ManualOrderDialog";
+import { StockLink } from "@/components/domain/StockLink";
 import {
   Pagination,
   type PageSize,
@@ -382,9 +383,11 @@ function PositionsTable({
                 key={`${p.market}:${p.code}`}
                 className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
               >
-                <td className="mono text-ink-primary pl-4">{p.code}</td>
+                <td className="mono text-ink-primary pl-4">
+                  <StockLink code={p.code} />
+                </td>
                 <td>
-                  <span>{p.name}</span>
+                  <StockLink code={p.code} name={p.name} show="name" />
                   <span className="ml-1.5 mono text-[10px] text-ink-muted">
                     {p.market}
                   </span>
@@ -486,8 +489,13 @@ function TradesTable({ items }: { items: TradeItem[] }) {
                 </span>
               </td>
               <td className="mono">
-                <span className="text-ink-tertiary">{t.code}</span>
-                <span className="ml-1.5">{t.name}</span>
+                <StockLink
+                  code={t.code}
+                  className="text-ink-tertiary"
+                />
+                <span className="ml-1.5">
+                  <StockLink code={t.code} name={t.name} show="name" />
+                </span>
               </td>
               <td className="mono text-right">{t.price.toFixed(2)}</td>
               <td className="mono text-right">

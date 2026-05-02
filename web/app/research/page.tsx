@@ -23,6 +23,7 @@ import {
   ErrorBanner,
   SectionSkeleton,
 } from "@/components/domain/States";
+import { StockLink } from "@/components/domain/StockLink";
 
 type TabId = "scan" | "stock" | "playbooks";
 
@@ -314,8 +315,16 @@ function ScanResultTable({ rows }: { rows: ResearchScanRow[] }) {
               key={r.code}
               className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
             >
-              <td className="mono text-ink-primary pl-3">{r.code}</td>
-              <td className="truncate max-w-[120px]">{r.name || "—"}</td>
+              <td className="mono text-ink-primary pl-3">
+                <StockLink code={r.code} />
+              </td>
+              <td className="truncate max-w-[120px]">
+                {r.name ? (
+                  <StockLink code={r.code} name={r.name} show="name" />
+                ) : (
+                  "—"
+                )}
+              </td>
               <td className="mono text-right">
                 {r.last_close != null ? r.last_close.toFixed(2) : "—"}
               </td>
@@ -362,8 +371,8 @@ function ScanResultTable({ rows }: { rows: ResearchScanRow[] }) {
 // Stock Tab
 // ─────────────────────────────────────────────────────────── //
 function StockTab() {
-  const [code, setCode] = useState("600519");
-  const [submitted, setSubmitted] = useState<string>("600519");
+  const [code, setCode] = useState("");
+  const [submitted, setSubmitted] = useState<string>("");
 
   const score = useQuery({
     enabled: submitted.length > 0,
@@ -403,6 +412,14 @@ function StockTab() {
       {score.error && <ErrorBanner error={score.error} />}
       {score.isLoading && <SectionSkeleton height={300} />}
       {score.data && <StockDetail data={score.data} />}
+      {!submitted && !score.isLoading && (
+        <Frame title="stock_score" meta="">
+          <EmptyState
+            title="请输入股票代码"
+            description="输入 6 位 A 股代码（如 600519）后回车或点 [运行研究]，可从 watchlist 或 K 线页面直接跳转"
+          />
+        </Frame>
+      )}
     </div>
   );
 }
