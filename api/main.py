@@ -42,6 +42,7 @@ from api.routers import (
     eod,
     health,
     market,
+    replay,
     research,
     risk,
     settings as settings_router,
@@ -182,6 +183,7 @@ def create_app() -> FastAPI:
     app.include_router(data_router.router)
     app.include_router(research.router)
     app.include_router(eod.router)
+    app.include_router(replay.router)
 
     return app
 

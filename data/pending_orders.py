@@ -76,6 +76,7 @@ class OrderState(str, Enum):
     CANCELLED_INSUFFICIENT_CASH = "cancelled_insufficient_cash"
     CANCELLED_INSUFFICIENT_POSITION = "cancelled_insufficient_position"
     CANCELLED_MANUAL = "cancelled_manual"
+    CANCELLED_DATA_MISSING = "cancelled_data_missing"
     EXPIRED = "expired"
 
 
@@ -89,6 +90,7 @@ _TERMINAL_STATES = frozenset(
         OrderState.CANCELLED_INSUFFICIENT_CASH,
         OrderState.CANCELLED_INSUFFICIENT_POSITION,
         OrderState.CANCELLED_MANUAL,
+        OrderState.CANCELLED_DATA_MISSING,
         OrderState.EXPIRED,
     }
 )
@@ -102,6 +104,7 @@ _CANCELLED_STATES = frozenset(
         OrderState.CANCELLED_INSUFFICIENT_CASH,
         OrderState.CANCELLED_INSUFFICIENT_POSITION,
         OrderState.CANCELLED_MANUAL,
+        OrderState.CANCELLED_DATA_MISSING,
     }
 )
 

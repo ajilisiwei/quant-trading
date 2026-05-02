@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from api.auth import require_token
 from api.envelope import Envelope, success
 from api.errors import APIError, Code
-from scripts import eod_pipeline
+from scripts import eod_match, eod_pipeline
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +143,75 @@ def list_eod_logs(
         except APIError as exc:  # 单条损坏不阻塞列表
             logger.warning("跳过损坏日志 %s: %s", p, exc)
     return success({"items": items, "total": len(items), "limit": limit})
+
+
+# ---------------------------------------------------------------------- #
+# POST /api/eod/match — 开盘撮合（同步阻塞）
+# ---------------------------------------------------------------------- #
+class RunMatchRequest(BaseModel):
+    target_date: str | None = Field(
+        None,
+        description="目标日期 YYYY-MM-DD；缺省 = 今日（utils.clock）",
+    )
+    push: bool = Field(
+        True, description="是否推送飞书；replay 模式建议 False"
+    )
+    liquidity_pct: float = Field(
+        0.01,
+        description="单笔可占 5 日均额比例，默认 0.01（即 1%）",
+        ge=0.0,
+        le=1.0,
+    )
+
+
+@router.post(
+    "/match",
+    response_model=Envelope,
+    summary="手动触发开盘撮合（同步阻塞）",
+)
+def run_match(body: RunMatchRequest) -> Envelope:
+    target = _parse_date(body.target_date)
+    try:
+        result = eod_match.main(
+            target_date=target,
+            push=body.push,
+            liquidity_pct=body.liquidity_pct,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("开盘撮合抛错: %s", exc)
+        raise APIError(
+            f"开盘撮合失败: {exc}",
+            code=Code.INTERNAL_ERROR,
+        ) from exc
+    return success(result.to_serializable())
+
+
+# ---------------------------------------------------------------------- #
+# GET /api/eod/match/last
+# ---------------------------------------------------------------------- #
+def _match_logs_dir() -> Path:
+    return Path(eod_match.DEFAULT_LOGS_DIR)
+
+
+def _list_match_log_files() -> list[Path]:
+    d = _match_logs_dir()
+    if not d.exists():
+        return []
+    files = [p for p in d.iterdir() if p.is_file() and p.suffix == ".json"]
+    files.sort(key=lambda p: p.name, reverse=True)
+    return files
+
+
+@router.get(
+    "/match/last",
+    response_model=Envelope,
+    summary="最近一次开盘撮合日志",
+)
+def get_last_match() -> Envelope:
+    files = _list_match_log_files()
+    if not files:
+        raise APIError("尚无撮合历史日志", code=Code.NOT_FOUND)
+    return success(_read_log(files[0]))
 
 
 __all__ = ["router"]
