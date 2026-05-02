@@ -494,6 +494,22 @@ class ReplaySession:
                 f"{pipeline_error} | {err}" if pipeline_error else err
             )
 
+        # 4c+. HS300 基准账户维护（每日，eod_pipeline 跳过 benchmark_hs300，
+        #      因此在 replay 这里手动调用 hs300_baseline 让基准账户也跑起来）
+        try:
+            from scripts import hs300_baseline as _hs300
+
+            for aid in account_ids:
+                spec = manager.get(aid)
+                if spec.strategy_id == "benchmark_hs300":
+                    _hs300.maintain_baseline_account(
+                        account_id=aid,
+                        target_date=nxt,
+                        manager=manager,
+                    )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("HS300 基准维护抛错（不阻塞）: %s", exc)
+
         # 4d. mark-to-market 收盘
         clock.set_intra_day(15, 0)
         snapshots = self._collect_snapshots(account_ids, manager)
@@ -531,12 +547,25 @@ class ReplaySession:
         account_ids: list[int],
         manager: AccountManager,
     ) -> dict[int, AccountSnapshot]:
+        # 取当日 510300 ETF 估值（来自 HS300 index 缓存）— 给 benchmark 账户用.
+        # 其他持仓暂走 cost 兜底（足够展示 v1 vs v2 一致性 + 策略对比）.
+        eod_prices: dict[str, float] = {}
+        try:
+            from scripts.hs300_baseline import _fetch_etf_close
+            from utils.clock import today
+
+            etf_price = _fetch_etf_close(target_date=today())
+            if etf_price is not None and etf_price > 0:
+                eod_prices["510300"] = etf_price
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("HS300 估值取价失败（忽略）: %s", exc)
+
         out: dict[int, AccountSnapshot] = {}
         for aid in account_ids:
             try:
                 broker = manager.get_broker(aid)
                 spec = manager.get(aid)
-                portfolio = float(broker.get_portfolio_value({}))
+                portfolio = float(broker.get_portfolio_value(eod_prices))
                 cash = float(broker.get_cash())
                 out[aid] = AccountSnapshot(
                     account_id=aid,

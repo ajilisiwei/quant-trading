@@ -1,5 +1,12 @@
 # Sprint 11 端到端验证结果
 
+> **更新 (2026-05-03 后续)**: HS300 基准账户已修复，全年收益 **+22.57%**。
+> Bug F: hs300_baseline 用 HS300 指数值（4640）当 ETF 价格 → 100k 买不起 1 手。
+> 修复：scripts/hs300_baseline._fetch_etf_close 优先读 data/daily/510300.parquet,
+> 缺失时 HS300 指数 ÷1000 作为 NAV 代理。replay/runner._collect_snapshots 同步使用。
+
+
+
 > 测试日期：2026-05-03 · 总测试范围：4 大类（API / UI / Replay / Feishu）+ 4 个 bug 修复
 
 ## TL;DR

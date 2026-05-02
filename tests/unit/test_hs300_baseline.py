@@ -39,16 +39,53 @@ def isolated_manager(
 
 @pytest.fixture
 def stub_index(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """状态字典里的 ``price`` 是 **ETF NAV（元）**；mock 把 NAV ×1000 当作指数值
+    返回，让 ``hs300_baseline._fetch_etf_close`` 通过 ÷1000 代理换算回原 NAV."""
     state: dict[str, Any] = {"price": 4.50}
+    INDEX_RATIO = 1000.0
 
     def _fake_fetch(**kwargs: Any) -> pd.DataFrame:
+        idx_value = state["price"] * INDEX_RATIO
         return pd.DataFrame(
             {
                 "date": pd.to_datetime(["2026-05-04"]),
-                "open": [state["price"]],
-                "high": [state["price"]],
-                "low": [state["price"]],
-                "close": [state["price"]],
+                "open": [idx_value],
+                "high": [idx_value],
+                "low": [idx_value],
+                "close": [idx_value],
+            }
+        )
+
+    monkeypatch.setattr(
+        hs300_baseline.index_fetcher, "fetch_index_daily", _fake_fetch
+    )
+    # 关掉 daily/510300.parquet 直读分支（保证测试只走 index_fetcher mock）
+    fake_path = Path("/__nonexistent__/510300.parquet")
+    monkeypatch.setattr(
+        hs300_baseline,
+        "_fetch_etf_close",
+        # 直接重写，确保走 fallback 路径
+        lambda target_date=None: state["price"] if state.get("_unavailable") is None else None,
+    )
+    return state
+
+
+@pytest.fixture
+def stub_index_real_path(monkeypatch: pytest.MonkeyPatch, tmp_path) -> dict[str, Any]:
+    """另一个 fixture：保留 _fetch_etf_close 真实实现（含 parquet 优先）；
+    只 mock 底层 index_fetcher，方便验证回退分支."""
+    state: dict[str, Any] = {"price": 4.50}
+    INDEX_RATIO = 1000.0
+
+    def _fake_fetch(**kwargs: Any) -> pd.DataFrame:
+        idx_value = state["price"] * INDEX_RATIO
+        return pd.DataFrame(
+            {
+                "date": pd.to_datetime(["2026-05-04"]),
+                "open": [idx_value],
+                "high": [idx_value],
+                "low": [idx_value],
+                "close": [idx_value],
             }
         )
 

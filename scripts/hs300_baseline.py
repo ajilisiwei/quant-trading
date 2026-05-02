@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import math
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 from broker import accounts as accounts_mod
@@ -33,23 +34,46 @@ ETF_LOT_SIZE = 100
 
 
 def _fetch_etf_close(target_date: date | None = None) -> float | None:
-    """通过 index_fetcher 拉沪深 300 指数当日 close（作为 510300 ETF 估值代理）.
+    """510300 ETF 估值价 — 优先读 ``data/daily/510300.parquet``，
+    缺失时 fallback 到 HS300 指数 ÷ INDEX_TO_ETF_RATIO（默认 1000）作为代理。
 
-    实盘下应改为拉 510300 ETF 真实成交价；当前阶段仅作为 baseline 参考价格。
+    510300 ETF 的 NAV 约为 HS300 指数的 1/1000（构成原理），因此 index/1000
+    作为代理价能保持账户净值收益率与 HS300 收益率一致（误差仅来自分红再投与跟踪
+    偏差）。实盘下应改为拉 510300 ETF 真实成交价；当前 paper trading 已够用。
     """
+    import pandas as pd
+
+    INDEX_TO_ETF_RATIO = 1000.0  # HS300 指数 ≈ 510300 NAV × 1000
+
+    # 1. 优先 daily parquet
+    daily_path = (
+        Path(__file__).resolve().parent.parent
+        / "data" / "daily" / "510300.parquet"
+    )
+    if daily_path.exists():
+        try:
+            df = pd.read_parquet(daily_path)
+            df["date"] = pd.to_datetime(df["date"])
+            if target_date is not None:
+                sub = df[df["date"] <= pd.to_datetime(target_date)]
+                if not sub.empty:
+                    return float(sub["close"].iloc[-1])
+            elif not df.empty:
+                return float(df["close"].iloc[-1])
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("510300.parquet 读取失败，回退指数代理: %s", exc)
+
+    # 2. fallback: HS300 指数 ÷ 1000
     df = index_fetcher.fetch_index_daily(symbol=index_fetcher.HS300_SYMBOL)
     if df is None or df.empty:
         return None
     if target_date is not None:
-        import pandas as pd
-
         target_ts = pd.to_datetime(target_date)
-        # 找小于等于 target_date 的最新一根
         sub = df[df["date"] <= target_ts]
         if sub.empty:
             return None
-        return float(sub["close"].iloc[-1])
-    return float(df["close"].iloc[-1])
+        return float(sub["close"].iloc[-1]) / INDEX_TO_ETF_RATIO
+    return float(df["close"].iloc[-1]) / INDEX_TO_ETF_RATIO
 
 
 def _is_first_buy(broker: Any) -> bool:
