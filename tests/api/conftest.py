@@ -16,6 +16,7 @@ from api.auth import ENV_TOKEN
 from api.deps import get_broker, reset_caches
 from api.main import app
 from broker import PaperBroker
+from broker import accounts as accounts_mod
 from data import watchlist_store as wl_store_mod
 
 
@@ -56,6 +57,13 @@ def client(
         db_path=tmp_path / "watchlist.db", seed_config=None
     )
     monkeypatch.setattr(wl_store_mod, "_DEFAULT", isolated)
+    # 隔离 AccountManager 单例到 tmp_path —— 避免 seed_default_accounts
+    # 与默认 4 账户写到生产 ``data/accounts.db``，并保证测试间互不污染
+    isolated_mgr = accounts_mod.AccountManager(
+        registry_path=tmp_path / "accounts.db",
+        accounts_dir=tmp_path / "accounts",
+    )
+    monkeypatch.setattr(accounts_mod, "_DEFAULT", isolated_mgr)
     app.dependency_overrides[get_broker] = lambda: broker
     try:
         with TestClient(app) as c:
@@ -64,3 +72,4 @@ def client(
         app.dependency_overrides.clear()
         reset_caches()
         wl_store_mod._DEFAULT = None
+        accounts_mod._DEFAULT = None

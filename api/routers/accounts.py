@@ -1,0 +1,293 @@
+"""``/api/accounts`` —— 多账户管理（在 :class:`AccountManager` 之上的 HTTP 层）.
+
+设计要点：
+- 通过 :func:`broker.accounts.get_default_manager` 拿全局单例；测试时用
+  ``monkeypatch`` 替换 ``broker.accounts._DEFAULT`` 即可隔离。
+- 错误统一走 :class:`APIError` + :class:`Code`；``AccountNotFound`` → 404，
+  ``AccountError`` → 422。
+- 所有响应通过 :func:`api.envelope.success` 包装；DELETE 也返回信封。
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
+
+from api.auth import require_token
+from api.envelope import Envelope, success
+from api.errors import APIError, Code
+from broker.accounts import (
+    AccountError,
+    AccountManager,
+    AccountNotFound,
+    AccountSpec,
+    get_default_manager,
+)
+
+logger = logging.getLogger(__name__)
+
+
+router = APIRouter(
+    prefix="/api/accounts",
+    tags=["accounts"],
+    dependencies=[Depends(require_token)],
+)
+
+
+# ---------------------------------------------------------------------- #
+# Pydantic 请求体
+# ---------------------------------------------------------------------- #
+class CreateAccountRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    initial_cash: float = Field(..., ge=0)
+    commission: float | None = Field(None, ge=0.0, le=1.0)
+    strategy_id: str = Field("", max_length=64)
+    description: str = Field("", max_length=256)
+
+
+class PatchAccountRequest(BaseModel):
+    name: str | None = Field(None, min_length=1, max_length=64)
+    strategy_id: str | None = Field(None, max_length=64)
+    description: str | None = Field(None, max_length=256)
+
+
+# ---------------------------------------------------------------------- #
+# 内部辅助
+# ---------------------------------------------------------------------- #
+def _spec_to_dict(spec: AccountSpec) -> dict[str, Any]:
+    return {
+        "id": spec.id,
+        "name": spec.name,
+        "initial_cash": spec.initial_cash,
+        "commission": spec.commission,
+        "strategy_id": spec.strategy_id,
+        "description": spec.description,
+        "archived": spec.archived,
+        "created_at": spec.created_at,
+        "updated_at": spec.updated_at,
+    }
+
+
+def _manager() -> AccountManager:
+    """间接获取，方便测试通过 monkeypatch 注入隔离 manager."""
+    return get_default_manager()
+
+
+def _compute_metrics(broker) -> dict[str, float]:
+    """从 daily_snapshots 推算累计收益与最大回撤.
+
+    目前 EOD pipeline 尚未跑，可能没有快照；返回 0.0 占位。
+    """
+    snapshots = broker.list_snapshots(limit=365)
+    initial = broker.get_initial_cash()
+    if initial <= 0 or not snapshots:
+        return {"total_return_pct": 0.0, "max_drawdown_pct": 0.0}
+
+    # 列表按日期降序 → 转升序方便计算
+    asc = list(reversed(snapshots))
+    final_value = asc[-1].portfolio_value
+    total_return_pct = (final_value - initial) / initial * 100.0
+
+    peak = -float("inf")
+    max_dd = 0.0
+    for s in asc:
+        peak = max(peak, s.portfolio_value)
+        if peak > 0:
+            dd = (s.portfolio_value - peak) / peak * 100.0
+            max_dd = min(max_dd, dd)
+    return {
+        "total_return_pct": round(total_return_pct, 4),
+        "max_drawdown_pct": round(max_dd, 4),
+    }
+
+
+# ---------------------------------------------------------------------- #
+# POST /api/accounts —— 创建
+# ---------------------------------------------------------------------- #
+@router.post("", response_model=Envelope, summary="创建账户")
+def create_account(body: CreateAccountRequest) -> Envelope:
+    mgr = _manager()
+    try:
+        kwargs: dict[str, Any] = {
+            "name": body.name,
+            "initial_cash": body.initial_cash,
+            "strategy_id": body.strategy_id,
+            "description": body.description,
+        }
+        if body.commission is not None:
+            kwargs["commission"] = body.commission
+        spec = mgr.create(**kwargs)
+    except AccountError as exc:
+        raise APIError(str(exc), code=Code.UNPROCESSABLE) from exc
+    return success(_spec_to_dict(spec))
+
+
+# ---------------------------------------------------------------------- #
+# GET /api/accounts —— 列表
+# ---------------------------------------------------------------------- #
+@router.get("", response_model=Envelope, summary="账户列表")
+def list_accounts(
+    include_archived: bool = Query(False, description="是否包含归档账户"),
+) -> Envelope:
+    mgr = _manager()
+    items = [_spec_to_dict(s) for s in mgr.list(include_archived=include_archived)]
+    return success({"items": items, "total": len(items)})
+
+
+# ---------------------------------------------------------------------- #
+# GET /api/accounts/{id} —— 详情（含 snapshot / 持仓 / 指标）
+# ---------------------------------------------------------------------- #
+@router.get("/{account_id}", response_model=Envelope, summary="账户详情")
+def get_account_detail(account_id: int) -> Envelope:
+    mgr = _manager()
+    try:
+        spec = mgr.get(account_id)
+        broker = mgr.get_broker(account_id)
+    except AccountNotFound as exc:
+        raise APIError(str(exc), code=Code.NOT_FOUND) from exc
+
+    cash = broker.get_cash()
+    portfolio_value = broker.get_portfolio_value({})
+    daily_pnl_pct = broker.get_daily_pnl_pct({})
+    positions_map = broker.get_positions({})
+
+    positions = [
+        {
+            "code": p.code,
+            "name": p.name or "",
+            "qty": p.qty,
+            "available_qty": getattr(p, "available_qty", p.qty),
+            "cost": p.cost,
+            "market_value": p.market_value,
+            "market": p.market,
+            "currency": p.currency,
+        }
+        for p in positions_map.values()
+    ]
+
+    return success(
+        {
+            "spec": _spec_to_dict(spec),
+            "snapshot": {
+                "cash": cash,
+                "portfolio_value": portfolio_value,
+                "daily_pnl_pct": daily_pnl_pct,
+                "positions_count": len(positions),
+            },
+            "positions": positions,
+            "metrics": _compute_metrics(broker),
+        }
+    )
+
+
+# ---------------------------------------------------------------------- #
+# PATCH /api/accounts/{id} —— 更新元信息
+# ---------------------------------------------------------------------- #
+@router.patch("/{account_id}", response_model=Envelope, summary="更新账户元信息")
+def patch_account(account_id: int, body: PatchAccountRequest) -> Envelope:
+    mgr = _manager()
+    try:
+        spec = mgr.update_meta(
+            account_id,
+            name=body.name,
+            strategy_id=body.strategy_id,
+            description=body.description,
+        )
+    except AccountNotFound as exc:
+        raise APIError(str(exc), code=Code.NOT_FOUND) from exc
+    except AccountError as exc:
+        raise APIError(str(exc), code=Code.UNPROCESSABLE) from exc
+    return success(_spec_to_dict(spec))
+
+
+# ---------------------------------------------------------------------- #
+# POST /api/accounts/{id}/reset
+# ---------------------------------------------------------------------- #
+@router.post("/{account_id}/reset", response_model=Envelope, summary="重置账户")
+def reset_account(account_id: int) -> Envelope:
+    mgr = _manager()
+    try:
+        spec = mgr.reset(account_id)
+    except AccountNotFound as exc:
+        raise APIError(str(exc), code=Code.NOT_FOUND) from exc
+    return success(_spec_to_dict(spec))
+
+
+# ---------------------------------------------------------------------- #
+# POST /api/accounts/{id}/archive
+# ---------------------------------------------------------------------- #
+@router.post("/{account_id}/archive", response_model=Envelope, summary="归档账户")
+def archive_account(account_id: int) -> Envelope:
+    mgr = _manager()
+    try:
+        spec = mgr.archive(account_id)
+    except AccountNotFound as exc:
+        raise APIError(str(exc), code=Code.NOT_FOUND) from exc
+    return success(_spec_to_dict(spec))
+
+
+# ---------------------------------------------------------------------- #
+# DELETE /api/accounts/{id}
+# ---------------------------------------------------------------------- #
+@router.delete("/{account_id}", response_model=Envelope, summary="删除账户")
+def delete_account(account_id: int) -> Envelope:
+    mgr = _manager()
+    try:
+        mgr.delete(account_id)
+    except AccountNotFound as exc:
+        raise APIError(str(exc), code=Code.NOT_FOUND) from exc
+    return success({"deleted": account_id})
+
+
+# ---------------------------------------------------------------------- #
+# Seed：默认 4 个账户（供 main.py 启动时调用一次）
+# ---------------------------------------------------------------------- #
+DEFAULT_SEED: tuple[dict[str, Any], ...] = (
+    {
+        "name": "保守组合",
+        "initial_cash": 500_000.0,
+        "strategy_id": "sma_cross",
+        "description": "保守趋势跟随",
+    },
+    {
+        "name": "进攻组合",
+        "initial_cash": 500_000.0,
+        "strategy_id": "macd",
+        "description": "MACD 突破",
+    },
+    {
+        "name": "HS300 基准",
+        "initial_cash": 500_000.0,
+        "strategy_id": "benchmark_hs300",
+        "description": "持有 510300 ETF",
+    },
+    {
+        "name": "手动账户",
+        "initial_cash": 500_000.0,
+        "strategy_id": "manual",
+        "description": "人工决策记录",
+    },
+)
+
+
+def seed_default_accounts(mgr: AccountManager | None = None) -> int:
+    """若账户为空，则种入 4 个默认账户.
+
+    返回新建账户数；已存在则返回 0。
+    """
+    manager = mgr or _manager()
+    if manager.list(include_archived=True):
+        return 0
+    created = 0
+    for spec in DEFAULT_SEED:
+        try:
+            manager.create(**spec)
+            created += 1
+        except AccountError as exc:
+            logger.warning("seed 账户 %r 失败: %s", spec.get("name"), exc)
+    if created:
+        logger.info("已种入 %d 个默认账户", created)
+    return created

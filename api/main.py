@@ -35,6 +35,7 @@ from api.errors import (
 )
 from api.routers import (
     account,
+    accounts,
     backtest,
     dashboard,
     data as data_router,
@@ -102,6 +103,15 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     """应用启动 / 关闭钩子（替代 deprecated 的 on_event）."""
     cors_origins = app.state.cors_origins
     get_or_create_token()
+    # 首次启动：若 accounts 表为空，种入 4 个默认账户
+    try:
+        from api.routers.accounts import seed_default_accounts
+
+        seed_default_accounts()
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "seed_default_accounts 失败（不影响 API 启动）: %s", exc
+        )
     logging.getLogger(__name__).info(
         "Quant Trading API 启动 · CORS=%s · docs at /docs",
         cors_origins,
@@ -160,6 +170,7 @@ def create_app() -> FastAPI:
     # ---- 路由 --------------------------------------------------------- #
     app.include_router(health.router)
     app.include_router(account.router)
+    app.include_router(accounts.router)
     app.include_router(dashboard.router)
     app.include_router(settings_router.router)
     app.include_router(risk.router)

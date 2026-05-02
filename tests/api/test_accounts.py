@@ -1,0 +1,242 @@
+"""tests/api/test_accounts.py —— 多账户 API 集成测试.
+
+用现成的 ``client`` / ``auth_headers`` fixture（见 ``tests/api/conftest.py``）。
+``client`` fixture 已经把 ``broker.accounts._DEFAULT`` monkeypatch 到 tmp_path，
+并且 lifespan 启动时会跑 ``seed_default_accounts`` —— 所以测试启动时已有 4 个
+默认账户。
+"""
+
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+
+pytestmark = pytest.mark.integration
+
+
+SEED_NAMES = {"保守组合", "进攻组合", "HS300 基准", "手动账户"}
+
+
+def test_list_seeded(client: TestClient, auth_headers: dict) -> None:
+    """启动后默认 4 账户已写入."""
+    resp = client.get("/api/accounts", headers=auth_headers)
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["total"] == 4
+    names = {it["name"] for it in data["items"]}
+    assert names == SEED_NAMES
+
+
+def test_list_include_archived(client: TestClient, auth_headers: dict) -> None:
+    # 归档第一个账户，默认 list 应少 1 条
+    resp = client.get("/api/accounts", headers=auth_headers)
+    first_id = resp.json()["data"]["items"][0]["id"]
+
+    arch = client.post(
+        f"/api/accounts/{first_id}/archive", headers=auth_headers
+    )
+    assert arch.status_code == 200
+    assert arch.json()["data"]["archived"] is True
+
+    resp = client.get("/api/accounts", headers=auth_headers)
+    assert resp.json()["data"]["total"] == 3
+
+    resp = client.get(
+        "/api/accounts?include_archived=true", headers=auth_headers
+    )
+    assert resp.json()["data"]["total"] == 4
+
+
+def test_create_account(client: TestClient, auth_headers: dict) -> None:
+    resp = client.post(
+        "/api/accounts",
+        json={
+            "name": "新账户",
+            "initial_cash": 200_000,
+            "strategy_id": "rsi",
+            "description": "测试创建",
+        },
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    spec = resp.json()["data"]
+    assert spec["name"] == "新账户"
+    assert spec["initial_cash"] == 200_000
+    assert spec["strategy_id"] == "rsi"
+    assert spec["archived"] is False
+    assert spec["id"] >= 1
+
+    # list 应多 1 条
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    assert listing["total"] == 5
+
+
+def test_create_invalid_cash(client: TestClient, auth_headers: dict) -> None:
+    resp = client.post(
+        "/api/accounts",
+        json={"name": "X", "initial_cash": -1},
+        headers=auth_headers,
+    )
+    # Pydantic Field(ge=0) 会先拦截 → 400 BAD_REQUEST
+    assert resp.status_code == 400
+
+
+def test_get_detail(client: TestClient, auth_headers: dict) -> None:
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    target = listing["items"][0]
+    resp = client.get(
+        f"/api/accounts/{target['id']}", headers=auth_headers
+    )
+    assert resp.status_code == 200
+    payload = resp.json()["data"]
+    assert payload["spec"]["id"] == target["id"]
+    assert payload["spec"]["name"] == target["name"]
+    snapshot = payload["snapshot"]
+    assert snapshot["cash"] == pytest.approx(target["initial_cash"])
+    assert snapshot["portfolio_value"] == pytest.approx(target["initial_cash"])
+    assert snapshot["positions_count"] == 0
+    assert payload["positions"] == []
+    metrics = payload["metrics"]
+    assert "total_return_pct" in metrics
+    assert "max_drawdown_pct" in metrics
+
+
+def test_get_detail_with_positions(
+    client: TestClient, auth_headers: dict
+) -> None:
+    """下单后详情应反映 cash 减少 + positions 出现 1 条."""
+    from broker.accounts import get_default_manager
+
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    target = listing["items"][0]
+    mgr = get_default_manager()
+    broker = mgr.get_broker(target["id"])
+    broker.submit_order(
+        "000001",
+        "平安银行",
+        "BUY",
+        10.0,
+        100,
+        enforce_ashare_rules=False,
+    )
+
+    resp = client.get(
+        f"/api/accounts/{target['id']}", headers=auth_headers
+    )
+    assert resp.status_code == 200
+    payload = resp.json()["data"]
+    assert payload["snapshot"]["cash"] < target["initial_cash"]
+    assert payload["snapshot"]["positions_count"] == 1
+    assert len(payload["positions"]) == 1
+    pos = payload["positions"][0]
+    assert pos["code"] == "000001"
+    assert pos["qty"] == 100
+
+
+def test_patch_meta(client: TestClient, auth_headers: dict) -> None:
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    target = listing["items"][0]
+    resp = client.patch(
+        f"/api/accounts/{target['id']}",
+        json={"name": "改名", "description": "新描述"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    spec = resp.json()["data"]
+    assert spec["name"] == "改名"
+    assert spec["description"] == "新描述"
+    # strategy_id 未传应保留
+    assert spec["strategy_id"] == target["strategy_id"]
+
+
+def test_reset_account(client: TestClient, auth_headers: dict) -> None:
+    """reset 后现金回到初始值 + 持仓清空."""
+    from broker.accounts import get_default_manager
+
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    target = listing["items"][0]
+    mgr = get_default_manager()
+    broker = mgr.get_broker(target["id"])
+    broker.submit_order(
+        "000001", "平安", "BUY", 10.0, 100, enforce_ashare_rules=False
+    )
+    assert broker.get_cash() < target["initial_cash"]
+
+    resp = client.post(
+        f"/api/accounts/{target['id']}/reset", headers=auth_headers
+    )
+    assert resp.status_code == 200
+
+    detail = client.get(
+        f"/api/accounts/{target['id']}", headers=auth_headers
+    ).json()["data"]
+    assert detail["snapshot"]["cash"] == pytest.approx(target["initial_cash"])
+    assert detail["snapshot"]["positions_count"] == 0
+
+
+def test_archive_account(client: TestClient, auth_headers: dict) -> None:
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    target = listing["items"][1]
+    resp = client.post(
+        f"/api/accounts/{target['id']}/archive", headers=auth_headers
+    )
+    assert resp.status_code == 200
+    assert resp.json()["data"]["archived"] is True
+
+
+def test_delete_account(client: TestClient, auth_headers: dict) -> None:
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    target = listing["items"][-1]
+    resp = client.delete(
+        f"/api/accounts/{target['id']}", headers=auth_headers
+    )
+    assert resp.status_code == 200
+    assert resp.json()["ok"] is True
+    # 再 GET → 404
+    resp2 = client.get(
+        f"/api/accounts/{target['id']}", headers=auth_headers
+    )
+    assert resp2.status_code == 404
+    assert resp2.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_get_404(client: TestClient, auth_headers: dict) -> None:
+    resp = client.get("/api/accounts/99999", headers=auth_headers)
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "NOT_FOUND"
+
+
+def test_patch_404(client: TestClient, auth_headers: dict) -> None:
+    resp = client.patch(
+        "/api/accounts/99999",
+        json={"name": "x"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 404
+
+
+def test_reset_404(client: TestClient, auth_headers: dict) -> None:
+    resp = client.post(
+        "/api/accounts/99999/reset", headers=auth_headers
+    )
+    assert resp.status_code == 404
+
+
+def test_archive_404(client: TestClient, auth_headers: dict) -> None:
+    resp = client.post(
+        "/api/accounts/99999/archive", headers=auth_headers
+    )
+    assert resp.status_code == 404
+
+
+def test_delete_404(client: TestClient, auth_headers: dict) -> None:
+    resp = client.delete(
+        "/api/accounts/99999", headers=auth_headers
+    )
+    assert resp.status_code == 404
+
+
+def test_unauthorized_requires_token(client: TestClient) -> None:
+    resp = client.get("/api/accounts")
+    assert resp.status_code == 401

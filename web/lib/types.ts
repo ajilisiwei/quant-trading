@@ -537,3 +537,38 @@ export interface Playbook {
   risks: string[];
   backtest_id: string;
 }
+
+// ─────────────────────────────────────────────────────────── //
+// Accounts (multi-account hub) — /api/accounts
+// 与 api/routers/accounts.py 字段对齐
+// ─────────────────────────────────────────────────────────── //
+export interface AccountSpec {
+  id: number;
+  name: string;
+  initial_cash: number;
+  commission: number;
+  strategy_id: string;
+  description: string;
+  archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AccountSnapshot {
+  cash: number;
+  portfolio_value: number;
+  daily_pnl_pct: number;
+  positions_count: number;
+}
+
+export interface AccountMetrics {
+  total_return_pct: number;
+  max_drawdown_pct: number;
+}
+
+export interface AccountDetail {
+  spec: AccountSpec;
+  snapshot: AccountSnapshot;
+  positions: PositionItem[];
+  metrics: AccountMetrics;
+}
