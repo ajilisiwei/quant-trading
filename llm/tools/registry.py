@@ -204,6 +204,127 @@ ALL_TOOLS: dict[str, ToolEntry] = {
         },
         handler=h.compare_accounts,
     ),
+    # ─── Sprint 15 M3 —— 5 个分析 / 对比类工具 ────────────────────────── #
+    "compare_stocks": make_tool(
+        id="compare_stocks",
+        description=(
+            "对比 2~10 只股票同区间表现（return / vol / max_dd / sharpe，按收益排序）。"
+            "用户问「A 和 B 哪个更稳 / 谁回撤大 / 表现更好」时**必须**调，不要猜。"
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "codes": {
+                    "type": "array",
+                    "items": {"type": "string", "pattern": "^[0-9]{6}$"},
+                    "minItems": 2,
+                    "maxItems": 10,
+                    "description": "≥2 只 6 位 A 股代码",
+                },
+                "days": {
+                    "type": "integer",
+                    "minimum": 20,
+                    "maximum": 500,
+                    "default": 60,
+                    "description": "回看天数；默认 60",
+                },
+            },
+            "required": ["codes"],
+            "additionalProperties": False,
+        },
+        handler=h.compare_stocks,
+    ),
+    "get_sector_overview": make_tool(
+        id="get_sector_overview",
+        description=(
+            "watchlist 里各行业近 N 日表现汇总（avg return + 龙头 / 落后股）。"
+            "用户问「白酒板块怎么样 / 哪个行业最强 / xx 板块龙头是谁」时调。"
+            "传入 ``sector`` 可只看该行业；不传则全部行业按平均收益降序。"
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "days": {"type": "integer", "minimum": 5, "maximum": 250, "default": 30},
+                "sector": {"type": "string", "description": "可选：仅看该行业（如「电池」「白酒」）"},
+            },
+            "additionalProperties": False,
+        },
+        handler=h.get_sector_overview,
+    ),
+    "query_ic_history": make_tool(
+        id="query_ic_history",
+        description=(
+            "查单个因子的 IC 历史时序，回答「这个因子最近还灵不灵」。"
+            "verdict 直接给「有效 / 边际 / 失效」结论。"
+            "用户问「rsi 因子还能用吗 / 趋势因子最近表现」时必须调，不要凭印象。"
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "factor": {
+                    "type": "string",
+                    "description": "因子名（trend / rsi / macd / volume / bias / structure 等）",
+                },
+                "last_n_periods": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 24,
+                    "default": 6,
+                    "description": "看最近 N 期（默认 6 期 ≈ 半年）",
+                },
+            },
+            "required": ["factor"],
+            "additionalProperties": False,
+        },
+        handler=h.query_ic_history,
+    ),
+    "get_correlation": make_tool(
+        id="get_correlation",
+        description=(
+            "两只股票最近 N 天日收益的相关系数 + beta_a_on_b（A 对 B 的回归系数）。"
+            "verdict 给「高度相关 / 中度 / 低 / 无关 / 负相关」分级。"
+            "用户问「A 和 B 走势像不像 / 加 B 能分散风险吗 / 对冲价值」时调。"
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "code_a": {"type": "string", "pattern": "^[0-9]{6}$"},
+                "code_b": {"type": "string", "pattern": "^[0-9]{6}$"},
+                "days": {"type": "integer", "minimum": 20, "maximum": 500, "default": 60},
+            },
+            "required": ["code_a", "code_b"],
+            "additionalProperties": False,
+        },
+        handler=h.get_correlation,
+    ),
+    "replay_strategy": make_tool(
+        id="replay_strategy",
+        description=(
+            "对话里直接跑一段 mini-backtest：``code × strategy_id × [start, end]``，"
+            "返回 total_return / vs Buy&Hold alpha / 胜率 / 前后各 5 笔成交。"
+            "用户问「sma_cross 在 600519 上 2025 年表现」「dsl_5 在 002245 跑过吗」时调，"
+            "不要凭训练数据回答。strategy_id 可用 ``/api/strategies`` 取（含 sma_cross / mean_reversion / "
+            "rsi_reversal / macd / donchian / dsl_<id>）。"
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "code": {"type": "string", "pattern": "^[0-9]{6}$"},
+                "strategy_id": {"type": "string"},
+                "start_date": {"type": "string", "description": "YYYY-MM-DD"},
+                "end_date": {"type": "string", "description": "YYYY-MM-DD"},
+                "initial_cash": {
+                    "type": "integer",
+                    "minimum": 10000,
+                    "maximum": 10000000,
+                    "default": 100000,
+                },
+            },
+            "required": ["code", "strategy_id", "start_date", "end_date"],
+            "additionalProperties": False,
+        },
+        handler=h.replay_strategy,
+    ),
 }
 
 

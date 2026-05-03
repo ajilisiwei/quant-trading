@@ -25,7 +25,8 @@ INDICATOR_WHITELIST = {
     "atr",
     "bollinger_upper",
     "bollinger_lower",
-    "bias_ma5",
+    "bias_ma5",   # close 相对 5 日均线的偏离百分比（保留兼容）
+    "bias_ma",    # close 相对 N 日均线的偏离百分比（period 可调，跨股票通用）
     "volume_ratio",
     "n_day_high",
     "n_day_low",

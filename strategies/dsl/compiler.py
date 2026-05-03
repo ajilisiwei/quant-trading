@@ -213,6 +213,12 @@ def _ensure_indicator(strat: bt.Strategy, pred: IndicatorPredicate) -> Any:
     elif name == "bias_ma5":
         sma5 = bt.indicators.SMA(data, period=5)
         ind = (data.close - sma5) / sma5 * 100.0
+    elif name == "bias_ma":
+        # 通用版偏离率：(close - SMA(period)) / SMA(period) × 100
+        # period 可指定任意值；常用 20 / 30 / 60
+        # 用于跨股票场景：同一阈值（如 -10%）对不同价位股票都适用
+        smaN = bt.indicators.SMA(data, period=int(period or 20))
+        ind = (data.close - smaN) / smaN * 100.0
     elif name == "volume_ratio":
         avg = bt.indicators.SMA(data.volume, period=int(period or 5))
         ind = data.volume / avg

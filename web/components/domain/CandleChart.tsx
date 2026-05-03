@@ -11,6 +11,10 @@ interface Props {
   /** 整体高度（含 K 线 + volume 副图） */
   height?: number;
   className?: string;
+  /** 在指定日期画一根竖线 marker（如标注信号触发日 / 成交日） */
+  highlightDate?: string | null;
+  /** highlight marker 的标签文字（出现在 marker 顶部） */
+  highlightLabel?: string;
 }
 
 /**
@@ -25,10 +29,30 @@ export function CandleChart({
   tail = 90,
   height = 320,
   className,
+  highlightDate,
+  highlightLabel,
 }: Props) {
-  // 取最近 tail 根
-  const data = useMemo(() => rows.slice(-tail), [rows, tail]);
+  // 取数据窗口：默认尾部 tail 根；highlight 时改为以 highlight 为中心 ±45 根
+  // —— 防止 highlight 在很久以前时整张图变成长史窗、密度过高
+  const data = useMemo(() => {
+    if (highlightDate) {
+      const idx = rows.findIndex((r) => r.date === highlightDate);
+      if (idx >= 0) {
+        const before = 45;
+        const after = 45;
+        const start = Math.max(0, idx - before);
+        const end = Math.min(rows.length, idx + after + 1);
+        return rows.slice(start, end);
+      }
+    }
+    return rows.slice(-tail);
+  }, [rows, tail, highlightDate]);
   const [hover, setHover] = useState<number | null>(null);
+  // 在 data 内查 highlight 的索引
+  const highlightIdx = useMemo(() => {
+    if (!highlightDate) return -1;
+    return data.findIndex((r) => r.date === highlightDate);
+  }, [data, highlightDate]);
 
   if (data.length === 0) {
     return (
@@ -193,6 +217,44 @@ export function CandleChart({
             </g>
           );
         })}
+
+        {/* highlight marker — 信号 / 成交触发日 */}
+        {highlightIdx >= 0 && (
+          <g>
+            <line
+              x1={padL + highlightIdx * stepX + stepX / 2}
+              x2={padL + highlightIdx * stepX + stepX / 2}
+              y1={padT}
+              y2={padT + priceH + gap + volH}
+              stroke="#10B981"
+              strokeWidth={1.25}
+              strokeDasharray="4 3"
+              opacity={0.85}
+            />
+            <text
+              x={padL + highlightIdx * stepX + stepX / 2}
+              y={padT + 10}
+              fontSize={10}
+              fill="#10B981"
+              textAnchor="middle"
+              fontFamily="Geist Mono, monospace"
+              style={{ paintOrder: "stroke", stroke: "#08090A", strokeWidth: 3 }}
+            >
+              {highlightLabel ?? "▼"}
+            </text>
+            <text
+              x={padL + highlightIdx * stepX + stepX / 2}
+              y={H - 18}
+              fontSize={9.5}
+              fill="#10B981"
+              textAnchor="middle"
+              fontFamily="Geist Mono, monospace"
+              style={{ paintOrder: "stroke", stroke: "#08090A", strokeWidth: 3 }}
+            >
+              {data[highlightIdx]?.date}
+            </text>
+          </g>
+        )}
 
         {/* 起止日期标签 */}
         <text

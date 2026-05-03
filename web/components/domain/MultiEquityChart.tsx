@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CartesianGrid,
   Line,
@@ -10,6 +10,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { cn } from "@/lib/cn";
 
 export interface SeriesPoint {
   date: string;
@@ -31,6 +32,11 @@ interface Props {
   height?: number;
   /** Y 轴 tick 格式化；缺省按 K/M 缩写 */
   yAxisFormat?: (v: number) => string;
+  /**
+   * 图例可见性记忆 key —— 设了之后，用户切换显示 / 隐藏会写到 localStorage。
+   * 缺省时图例可见但状态不持久化（重渲染会重置）。
+   */
+  legendStateKey?: string;
 }
 
 /**
@@ -41,7 +47,52 @@ interface Props {
  * - 不画填充面积（叠加场景下面积会互相遮挡）
  * - 多条线在 join 时会用日期对齐（缺失点 connectNulls）
  */
-export function MultiEquityChart({ series, height = 280, yAxisFormat }: Props) {
+export function MultiEquityChart({
+  series,
+  height = 280,
+  yAxisFormat,
+  legendStateKey,
+}: Props) {
+  // 隐藏的 series 名称集合 —— 持久化到 localStorage（按 legendStateKey 命名空间）
+  const [hidden, setHidden] = useState<Set<string>>(() => {
+    if (typeof window === "undefined" || !legendStateKey) return new Set();
+    try {
+      const raw = window.localStorage.getItem(`qt:chart-hidden:${legendStateKey}`);
+      if (!raw) return new Set();
+      return new Set(JSON.parse(raw) as string[]);
+    } catch {
+      return new Set();
+    }
+  });
+
+  // 状态变化时写回（仅有 key 时）
+  useEffect(() => {
+    if (typeof window === "undefined" || !legendStateKey) return;
+    try {
+      window.localStorage.setItem(
+        `qt:chart-hidden:${legendStateKey}`,
+        JSON.stringify(Array.from(hidden)),
+      );
+    } catch {
+      /* 配额满 / 隐私模式 — 忽略 */
+    }
+  }, [hidden, legendStateKey]);
+
+  const toggleHidden = (name: string) => {
+    setHidden((prev) => {
+      const next = new Set(prev);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
+  };
+
+  // 显示中的 series（计算 Y 轴范围 + 渲染线）
+  const visibleSeries = useMemo(
+    () => series.filter((s) => !hidden.has(s.name)),
+    [series, hidden],
+  );
+
   // 合并所有日期为唯一时间轴
   const merged = useMemo(() => {
     const dates = new Set<string>();
@@ -60,7 +111,9 @@ export function MultiEquityChart({ series, height = 280, yAxisFormat }: Props) {
   }, [series]);
 
   const allValues = merged.flatMap((row) =>
-    series.map((s) => row[s.name]).filter((v): v is number => typeof v === "number"),
+    visibleSeries
+      .map((s) => row[s.name])
+      .filter((v): v is number => typeof v === "number"),
   );
   const yMin = allValues.length ? Math.min(...allValues) : 0;
   const yMax = allValues.length ? Math.max(...allValues) : 1;
@@ -76,7 +129,45 @@ export function MultiEquityChart({ series, height = 280, yAxisFormat }: Props) {
           : v.toFixed(0));
 
   return (
-    <ResponsiveContainer width="100%" height={height}>
+    <div className="flex flex-col gap-2">
+      {/* 自定义图例 —— 点击切换显示 / 隐藏 */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mono text-[10.5px] tracking-wide">
+        {series.map((s) => {
+          const isHidden = hidden.has(s.name);
+          return (
+            <button
+              key={s.name}
+              type="button"
+              onClick={() => toggleHidden(s.name)}
+              title={isHidden ? `显示 ${s.name}` : `隐藏 ${s.name}`}
+              className={cn(
+                "inline-flex items-center gap-1.5 transition-opacity",
+                isHidden ? "opacity-40 line-through" : "opacity-100",
+              )}
+            >
+              <span
+                className="inline-block w-3 h-[2px]"
+                style={{
+                  background: s.color,
+                  borderTop: s.dashed ? `1px dashed ${s.color}` : undefined,
+                }}
+              />
+              <span className="text-ink-secondary">{s.name}</span>
+            </button>
+          );
+        })}
+        {hidden.size > 0 && (
+          <button
+            type="button"
+            onClick={() => setHidden(new Set())}
+            className="ml-auto text-ink-tertiary hover:text-ink-secondary"
+          >
+            全部显示 ↺
+          </button>
+        )}
+      </div>
+
+      <ResponsiveContainer width="100%" height={height}>
       <LineChart
         data={merged}
         margin={{ top: 10, right: 12, left: 12, bottom: 0 }}
@@ -117,7 +208,7 @@ export function MultiEquityChart({ series, height = 280, yAxisFormat }: Props) {
             />
           )}
         />
-        {series.map((s) => (
+        {visibleSeries.map((s) => (
           <Line
             key={s.name}
             type="monotone"
@@ -133,7 +224,8 @@ export function MultiEquityChart({ series, height = 280, yAxisFormat }: Props) {
           />
         ))}
       </LineChart>
-    </ResponsiveContainer>
+      </ResponsiveContainer>
+    </div>
   );
 }
 

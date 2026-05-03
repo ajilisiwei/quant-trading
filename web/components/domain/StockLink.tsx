@@ -15,6 +15,10 @@ interface Props {
   children?: React.ReactNode;
   /** 关闭点击行为，纯展示（用于「自己已是股票详情页」时避免循环） */
   disabled?: boolean;
+  /** K 线高亮日期 ``YYYY-MM-DD``（从信号 / 成交流水跳过来时标注触发日） */
+  highlightDate?: string | null;
+  /** highlight marker 的标签（如 ``BUY`` / ``SELL``） */
+  highlightLabel?: string;
 }
 
 /**
@@ -32,6 +36,8 @@ export function StockLink({
   className,
   children,
   disabled = false,
+  highlightDate,
+  highlightLabel,
 }: Props) {
   const text =
     children ??
@@ -41,15 +47,21 @@ export function StockLink({
     return <span className={className}>{text}</span>;
   }
 
+  const params = new URLSearchParams({ code, tab });
+  if (highlightDate) {
+    params.set("highlight", highlightDate);
+    if (highlightLabel) params.set("hl_label", highlightLabel);
+  }
+
   return (
     <Link
-      href={`/market?code=${encodeURIComponent(code)}&tab=${tab}`}
+      href={`/market?${params.toString()}`}
       prefetch={false}
       className={cn(
         "hover:text-accent hover:underline underline-offset-2 decoration-dotted decoration-line-strong transition-colors",
         className,
       )}
-      aria-label={`查看 ${code} ${name || ""} K 线`}
+      aria-label={`查看 ${code} ${name || ""} K 线${highlightDate ? `（${highlightDate}）` : ""}`}
     >
       {text}
     </Link>

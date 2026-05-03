@@ -317,10 +317,13 @@ def test_tool_arg_validation_fails_gracefully():
 
 
 @pytest.mark.unit
-def test_all_10_tools_registered():
+def test_all_15_tools_registered():
+    """Sprint 12 (10) + Sprint 15 M3 (5)."""
+
     from llm.tools.registry import ALL_TOOLS
 
     expected = {
+        # Sprint 12
         "get_quote",
         "get_kline",
         "score_stock",
@@ -331,5 +334,46 @@ def test_all_10_tools_registered():
         "list_trades",
         "get_watchlist",
         "compare_accounts",
+        # Sprint 15 M3
+        "compare_stocks",
+        "get_sector_overview",
+        "query_ic_history",
+        "get_correlation",
+        "replay_strategy",
     }
     assert set(ALL_TOOLS) == expected
+
+
+@pytest.mark.unit
+def test_compare_stocks_handler():
+    """compare_stocks 在缺数据时不抛异常."""
+
+    from llm.tools.handlers import compare_stocks
+
+    r = compare_stocks({"codes": ["999999", "888888"], "days": 30})
+    # 结构正确：要么 items 全是 error，要么有有效项
+    assert "items" in r or "error" in r
+
+
+@pytest.mark.unit
+def test_get_correlation_rejects_same_code():
+    from llm.tools.handlers import get_correlation
+
+    r = get_correlation({"code_a": "600519", "code_b": "600519"})
+    assert "error" in r and "不能相同" in r["error"]
+
+
+@pytest.mark.unit
+def test_query_ic_history_requires_factor():
+    from llm.tools.handlers import query_ic_history
+
+    r = query_ic_history({})
+    assert "error" in r and "factor" in r["error"]
+
+
+@pytest.mark.unit
+def test_replay_strategy_requires_all_args():
+    from llm.tools.handlers import replay_strategy
+
+    r = replay_strategy({"code": "600519"})
+    assert "error" in r

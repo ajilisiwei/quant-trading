@@ -25,6 +25,7 @@ import { Tabs } from "@/components/domain/Tabs";
 import { TabPanel } from "@/components/ui/TabPanel";
 import { AllocationBar } from "@/components/domain/AllocationBar";
 import { EquityChart } from "@/components/domain/EquityChart";
+import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { ManualOrderDialog } from "@/components/domain/ManualOrderDialog";
 import { StockLink } from "@/components/domain/StockLink";
 import {
@@ -222,7 +223,7 @@ export default function AccountPage() {
           {trades.data && trades.data.items.length > 0 && (
             <>
               <TradesTable items={trades.data.items} />
-              <div className="px-3">
+              <div className="px-3 flex items-center justify-between">
                 <Pagination
                   pageIndex={tradePage}
                   pageSize={tradeSize}
@@ -235,6 +236,20 @@ export default function AccountPage() {
                     setTradePage(0);
                   }}
                 />
+                <ExportCsvButton
+                  rows={trades.data.items.map((t) => ({
+                    submitted_at: t.submitted_at,
+                    code: t.code,
+                    name: t.name,
+                    side: t.side,
+                    qty: t.qty,
+                    price: t.price,
+                    commission: t.commission,
+                    notional: (t.qty * t.price).toFixed(2),
+                  }))}
+                  filename={`trades_paper_page${tradePage + 1}`}
+                  columns={["submitted_at", "code", "name", "side", "qty", "price", "commission", "notional"]}
+                />
               </div>
             </>
           )}
@@ -243,7 +258,24 @@ export default function AccountPage() {
 
       <TabPanel active={tab === "equity"}>
         <Frame title="净值曲线" meta="60d snapshots">
-          <div className="px-3 pb-4">
+          <div className="px-3 pb-4 flex flex-col gap-2">
+            {snapshots.data && snapshots.data.items.length > 0 && (
+              <div className="flex justify-end">
+                <ExportCsvButton
+                  rows={snapshots.data.items.map((s) => ({
+                    date: s.date,
+                    portfolio_value: s.portfolio_value,
+                    cash: s.cash,
+                    positions_value: s.positions_value,
+                    currency: s.currency,
+                  }))}
+                  filename={`equity_paper_${snapshots.data.items[0].date}_${
+                    snapshots.data.items[snapshots.data.items.length - 1].date
+                  }`}
+                  columns={["date", "portfolio_value", "cash", "positions_value", "currency"]}
+                />
+              </div>
+            )}
             {snapshots.isLoading && (
               <div className="h-[280px] bg-elevated/30 animate-pulse" />
             )}
@@ -493,9 +525,17 @@ function TradesTable({ items }: { items: TradeItem[] }) {
                 <StockLink
                   code={t.code}
                   className="text-ink-tertiary"
+                  highlightDate={t.submitted_at?.slice(0, 10)}
+                  highlightLabel={t.side}
                 />
                 <span className="ml-1.5">
-                  <StockLink code={t.code} name={t.name} show="name" />
+                  <StockLink
+                    code={t.code}
+                    name={t.name}
+                    show="name"
+                    highlightDate={t.submitted_at?.slice(0, 10)}
+                    highlightLabel={t.side}
+                  />
                 </span>
               </td>
               <td className="mono text-right">{t.price.toFixed(2)}</td>

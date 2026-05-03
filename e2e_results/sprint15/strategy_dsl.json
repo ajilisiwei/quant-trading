@@ -1,0 +1,106 @@
+{
+  "id": 5,
+  "runtime_id": "dsl_5",
+  "dsl": {
+    "name": "AI 通用金字塔加仓 v1",
+    "description": "原 dsl_2 的通用化版本：把固定阈值「< 21 元」改为「相对 30 日均线偏离 ≤ -10%」（即 close ≤ SMA30 × 0.9），让同一策略在不同价位股票上都能触发。保持金字塔加仓 + 分级止盈止损的核心结构。",
+    "version": 1,
+    "parent_id": null,
+    "params": {
+      "ma_period": 30,
+      "leg1_bias_pct": -10.0,
+      "leg2_drawdown": -0.05,
+      "leg3_drawdown": -0.1,
+      "half_loss": -0.1,
+      "half_profit": 0.1,
+      "full_profit": 0.15
+    },
+    "entries": [
+      {
+        "when": {
+          "indicator": "bias_ma",
+          "op": "<=",
+          "value": "$leg1_bias_pct",
+          "period": "$ma_period",
+          "fast": null,
+          "slow": null,
+          "signal": null
+        },
+        "size_pct": 0.2,
+        "label": "leg1_initial_-10pct_from_ma30"
+      },
+      {
+        "when": {
+          "event": "drawdown_from_avg_cost_pct",
+          "days": null,
+          "op": "<=",
+          "threshold": "$leg2_drawdown",
+          "leg": null
+        },
+        "size_pct": 0.2,
+        "label": "leg2_pyramid_-5pct_from_cost"
+      },
+      {
+        "when": {
+          "event": "drawdown_from_avg_cost_pct",
+          "days": null,
+          "op": "<=",
+          "threshold": "$leg3_drawdown",
+          "leg": null
+        },
+        "size_pct": 0.6,
+        "label": "leg3_pyramid_-10pct_from_cost"
+      }
+    ],
+    "exits": [
+      {
+        "when": {
+          "event": "total_pnl_pct",
+          "days": null,
+          "op": "<=",
+          "threshold": "$half_loss",
+          "leg": null
+        },
+        "fraction": 0.5,
+        "label": "cut_half_on_-10pct"
+      },
+      {
+        "when": {
+          "event": "total_pnl_pct",
+          "days": null,
+          "op": ">=",
+          "threshold": "$half_profit",
+          "leg": null
+        },
+        "fraction": 0.5,
+        "label": "tp_half_on_+10pct"
+      },
+      {
+        "when": {
+          "event": "total_pnl_pct",
+          "days": null,
+          "op": ">=",
+          "threshold": "$full_profit",
+          "leg": null
+        },
+        "fraction": 1.0,
+        "label": "lock_all_on_+15pct"
+      }
+    ],
+    "position_sizing": {
+      "type": "pct_of_cash",
+      "size": 1.0
+    },
+    "stop_loss": {
+      "type": "none",
+      "multiplier": null,
+      "pct": null
+    },
+    "take_profit": {
+      "type": "none",
+      "multiplier": null,
+      "pct": null
+    }
+  },
+  "explanation": "通用版金字塔策略：bias_ma30 ≤ -10% 入场，分级加仓 / 止盈 / 止损"
+}

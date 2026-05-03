@@ -8,6 +8,8 @@ import type {
 } from "@/lib/types";
 import { MultiEquityChart, type EquitySeries } from "./MultiEquityChart";
 import { EmptyState, SectionSkeleton } from "./States";
+import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
+import type { CsvRow } from "@/lib/csv";
 
 // 统一颜色映射（与 dashboard / replay 协调）
 const STRATEGY_COLORS: Record<string, string> = {
@@ -107,5 +109,49 @@ export function MultiAccountEquityChart({
     );
   }
 
-  return <MultiEquityChart series={series} height={height} />;
+  // 把多 series 合并成 wide-format CSV（date, acct1, acct2, ...）
+  const csvRows: CsvRow[] = _seriesToWideRows(series);
+  const today = new Date().toISOString().slice(0, 10);
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex justify-end">
+        <ExportCsvButton
+          rows={csvRows}
+          filename={`multi_account_equity_${today}`}
+          label="导出净值 CSV"
+        />
+      </div>
+      <MultiEquityChart series={series} height={height} legendStateKey="dashboard" />
+    </div>
+  );
+}
+
+
+/**
+ * 把 N 条 series 合并成宽表：每行一个 date，每条 series 一列.
+ *
+ * 用 union 的所有 dates 作为索引；某 series 在某 date 没数据则空字符串.
+ */
+function _seriesToWideRows(series: EquitySeries[]): CsvRow[] {
+  const allDates = new Set<string>();
+  const byName: Record<string, Map<string, number>> = {};
+  for (const s of series) {
+    byName[s.name] = new Map();
+    for (const p of s.points) {
+      allDates.add(p.date);
+      byName[s.name].set(p.date, p.value);
+    }
+  }
+  const sortedDates = Array.from(allDates).sort();
+  const rows: CsvRow[] = [];
+  for (const d of sortedDates) {
+    const row: CsvRow = { date: d };
+    for (const s of series) {
+      const v = byName[s.name].get(d);
+      row[s.name] = v != null ? v.toFixed(2) : "";
+    }
+    rows.push(row);
+  }
+  return rows;
 }

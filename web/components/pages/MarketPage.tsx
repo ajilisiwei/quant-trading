@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Eye, GripVertical } from "lucide-react";
@@ -506,11 +506,26 @@ function DetailTab({ code }: { code: string | null }) {
 }
 
 function DetailContent({ code }: { code: string }) {
-  // 1) 图表数据：尾部 120 根，asc，绘 K 线
+  // URL 里的 ``?highlight=YYYY-MM-DD`` —— 用于在 K 线上画一根 marker
+  // （从信号 / 成交流水点 StockLink 跳过来时使用）
+  const searchParamsForHL = useSearchParams();
+  const highlightDate = searchParamsForHL?.get("highlight") ?? null;
+  const highlightLabel = searchParamsForHL?.get("hl_label") ?? undefined;
+
+  // 1) 图表数据：默认 120 根；highlight 在更早时段时扩展窗口让 marker 落在图里
+  const chartLimit = useMemo(() => {
+    if (!highlightDate) return 120;
+    const today = new Date();
+    const hl = new Date(highlightDate);
+    const days = Math.floor((today.getTime() - hl.getTime()) / 86400_000);
+    if (days < 100) return 120;
+    return Math.min(720, days + 30);
+  }, [highlightDate]);
+
   const chartData = useQuery({
-    queryKey: ["market", "daily", code, "chart"],
+    queryKey: ["market", "daily", code, "chart", chartLimit],
     queryFn: () =>
-      api<DailyData>(`/api/market/stocks/${code}/daily?limit=120&order=asc`),
+      api<DailyData>(`/api/market/stocks/${code}/daily?limit=${chartLimit}&order=asc`),
   });
 
   // 2) 表格数据：单独分页 query（desc，最新在前）
@@ -559,7 +574,13 @@ function DetailContent({ code }: { code: string }) {
 
           {/* SVG K 线 */}
           <div className="border border-line-subtle bg-base mb-4">
-            <CandleChart rows={chartData.data.rows} tail={90} height={320} />
+            <CandleChart
+              rows={chartData.data.rows}
+              tail={90}
+              height={320}
+              highlightDate={highlightDate}
+              highlightLabel={highlightLabel}
+            />
           </div>
 
           {/* 分页表 */}

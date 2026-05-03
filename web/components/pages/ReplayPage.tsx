@@ -37,6 +37,7 @@ import {
   SectionSkeleton,
 } from "@/components/domain/States";
 import { Pagination, type PageSize } from "@/components/domain/Pagination";
+import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 
 // ─────────────────────────────────────────────────────────── //
 // 默认账户预设
@@ -782,7 +783,42 @@ function ReplayEquityChart({ report }: { report: ReplayReport }) {
     );
   }
 
-  return <MultiEquityChart series={series} height={260} />;
+  // 把 N 条 series 转 wide-format CSV：date + 各账户列
+  const csvRows = useMemo(() => {
+    const allDates = new Set<string>();
+    const byName: Record<string, Map<string, number>> = {};
+    for (const s of series) {
+      byName[s.name] = new Map();
+      for (const p of s.points) {
+        allDates.add(p.date);
+        byName[s.name].set(p.date, p.value);
+      }
+    }
+    const sorted = Array.from(allDates).sort();
+    return sorted.map((d) => {
+      const row: Record<string, string> = { date: d };
+      for (const s of series) {
+        const v = byName[s.name].get(d);
+        row[s.name] = v != null ? v.toFixed(2) : "";
+      }
+      return row;
+    });
+  }, [series]);
+
+  const startDate = csvRows[0]?.date ?? "";
+  const endDate = csvRows[csvRows.length - 1]?.date ?? "";
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex justify-end">
+        <ExportCsvButton
+          rows={csvRows}
+          filename={`replay_${startDate}_${endDate}_equity`}
+        />
+      </div>
+      <MultiEquityChart series={series} height={260} legendStateKey="replay" />
+    </div>
+  );
 }
 
 
@@ -818,7 +854,23 @@ function MetricsTable({
   }
 
   return (
-    <div className="overflow-x-auto border border-line-subtle">
+    <div className="flex flex-col gap-2">
+      <div className="flex justify-end">
+        <ExportCsvButton
+          rows={rows.map((r) => ({
+            account_id: r.aid,
+            name: r.name,
+            strategy: r.strategy,
+            total_return_pct: r.total_return_pct?.toFixed(4) ?? "",
+            annual_return_pct: r.annual_return_pct?.toFixed(4) ?? "",
+            max_drawdown_pct: r.max_drawdown_pct?.toFixed(4) ?? "",
+            sharpe_ratio: Number.isFinite(r.sharpe_ratio) ? r.sharpe_ratio.toFixed(4) : "",
+          }))}
+          filename="replay_metrics_summary"
+          columns={["account_id", "name", "strategy", "total_return_pct", "annual_return_pct", "max_drawdown_pct", "sharpe_ratio"]}
+        />
+      </div>
+      <div className="overflow-x-auto border border-line-subtle">
       <table className="w-full text-[12px] min-w-[640px]">
         <thead className="bg-base/40">
           <tr className="border-b border-line-subtle">
@@ -868,6 +920,7 @@ function MetricsTable({
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

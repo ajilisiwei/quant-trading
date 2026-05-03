@@ -496,11 +496,21 @@ function PendingTab() {
                     {r.run_at.replace("T", " ")}
                   </td>
                   <td className="mono text-ink-secondary">
-                    <StockLink code={r.code} />
+                    <StockLink
+                      code={r.code}
+                      highlightDate={r.run_at?.slice(0, 10)}
+                      highlightLabel={r.type}
+                    />
                   </td>
                   <td className="truncate max-w-[120px]">
                     {r.name ? (
-                      <StockLink code={r.code} name={r.name} show="name" />
+                      <StockLink
+                        code={r.code}
+                        name={r.name}
+                        show="name"
+                        highlightDate={r.run_at?.slice(0, 10)}
+                        highlightLabel={r.type}
+                      />
                     ) : (
                       "—"
                     )}
@@ -631,11 +641,21 @@ function HistoryTable({ rows }: { rows: SignalHistoryRow[] }) {
                 </span>
               </td>
               <td className="mono text-ink-secondary">
-                <StockLink code={r.code} />
+                <StockLink
+                  code={r.code}
+                  highlightDate={r.run_at?.slice(0, 10)}
+                  highlightLabel={r.type}
+                />
               </td>
               <td className="truncate max-w-[120px]">
                 {r.name ? (
-                  <StockLink code={r.code} name={r.name} show="name" />
+                  <StockLink
+                    code={r.code}
+                    name={r.name}
+                    show="name"
+                    highlightDate={r.run_at?.slice(0, 10)}
+                    highlightLabel={r.type}
+                  />
                 ) : (
                   "—"
                 )}

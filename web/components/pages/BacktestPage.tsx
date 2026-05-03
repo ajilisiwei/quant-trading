@@ -31,6 +31,7 @@ import {
 } from "@/components/domain/States";
 import { EquityChart } from "@/components/domain/EquityChart";
 import { StockLink } from "@/components/domain/StockLink";
+import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 
 type TabId = "single" | "portfolio" | "optimize" | "sweep";
 
@@ -327,7 +328,19 @@ function BacktestResultView({ data }: { data: SingleBacktestResult }) {
               : `${data.equity.length} bars`
           }
         >
-          <div className="px-3 pb-4">
+          <div className="px-3 pb-4 flex flex-col gap-2">
+            <div className="flex justify-end">
+              <ExportCsvButton
+                rows={data.equity.map((p, i) => ({
+                  date: p.date,
+                  value: p.value.toFixed(2),
+                  baseline: data.baseline_equity?.[i]?.value?.toFixed(2) ?? "",
+                  index: data.index_equity?.[i]?.value?.toFixed(2) ?? "",
+                }))}
+                filename={`backtest_${data.code}_${data.equity[0].date}_${data.equity[data.equity.length - 1].date}_equity`}
+                columns={["date", "value", "baseline", "index"]}
+              />
+            </div>
             <EquityChart
               data={data.equity.map((p) => ({
                 date: p.date,
@@ -383,7 +396,14 @@ function BacktestResultView({ data }: { data: SingleBacktestResult }) {
                       className="h-7 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
                     >
                       <td className="mono text-ink-secondary pl-3">
-                        {t.date}
+                        <StockLink
+                          code={data.code}
+                          highlightDate={t.date}
+                          highlightLabel={t.side}
+                          className="text-ink-secondary"
+                        >
+                          {t.date}
+                        </StockLink>
                       </td>
                       <td>
                         <span
@@ -407,14 +427,29 @@ function BacktestResultView({ data }: { data: SingleBacktestResult }) {
                 </tbody>
               </table>
             </div>
-            <Pagination
-              pageIndex={tradesPager.pageIndex}
-              pageSize={tradesPager.pageSize}
-              total={data.trades.length}
-              totalPages={tradesPager.totalPages}
-              onPageChange={tradesPager.setPageIndex}
-              onPageSizeChange={tradesPager.setPageSize}
-            />
+            <div className="flex items-center justify-between">
+              <Pagination
+                pageIndex={tradesPager.pageIndex}
+                pageSize={tradesPager.pageSize}
+                total={data.trades.length}
+                totalPages={tradesPager.totalPages}
+                onPageChange={tradesPager.setPageIndex}
+                onPageSizeChange={tradesPager.setPageSize}
+              />
+              <ExportCsvButton
+                rows={data.trades.map((t) => ({
+                  date: t.date,
+                  code: data.code,
+                  side: t.side,
+                  price: t.price.toFixed(4),
+                  size: t.size,
+                  commission: t.commission.toFixed(4),
+                  notional: (t.price * t.size).toFixed(2),
+                }))}
+                filename={`backtest_${data.code}_trades`}
+                columns={["date", "code", "side", "price", "size", "commission", "notional"]}
+              />
+            </div>
           </div>
         )}
       </Frame>
@@ -874,7 +909,19 @@ function PortfolioResultView({ data }: { data: PortfolioBacktestResult }) {
               : `${data.equity.length} bars`
           }
         >
-          <div className="px-3 pb-4">
+          <div className="px-3 pb-4 flex flex-col gap-2">
+            <div className="flex justify-end">
+              <ExportCsvButton
+                rows={data.equity.map((p, i) => ({
+                  date: p.date,
+                  portfolio: p.value.toFixed(2),
+                  baseline: data.baseline_equity?.[i]?.value?.toFixed(2) ?? "",
+                  index: data.index_equity?.[i]?.value?.toFixed(2) ?? "",
+                }))}
+                filename={`backtest_portfolio_${data.equity[0].date}_${data.equity[data.equity.length - 1].date}_equity`}
+                columns={["date", "portfolio", "baseline", "index"]}
+              />
+            </div>
             <EquityChart
               data={data.equity.map((p) => ({
                 date: p.date,
