@@ -80,7 +80,23 @@
 | 因子研究 + 因子库 | ❌ | Alpha 因子工程 |
 | 机器学习选股（XGBoost/LightGBM） | ❌ | |
 | 回测过拟合检测 | ❌ | Walk-Forward 分析 |
-| Web 管理界面 | ❌ | 查看持仓、交易记录、绩效 |
+| Web 管理界面 | ✅ | Sprint 0–10 已完成（Next.js + FastAPI）|
+
+## 阶段八：AI 策略生态完善 🔄
+
+> Sprint 12 上线后发现 LLM 经常把多腿仓位管理（金字塔加仓 / 分批止盈）简化为最小 DSL，
+> 导致跑出来的策略与用户自然语言描述不符。详见 `docs/sprints/sprint-13-plan.md`。
+
+| 任务 | 状态 | 说明 |
+|------|:----:|------|
+| DSL 扩展 — partial_close（卖半仓） | ❌ | 表达「盈利 10% 卖半仓、再盈 5% 清仓」 |
+| DSL 扩展 — pyramid_add（金字塔加仓） | ❌ | 表达「跌 5% 加仓 2 成，再跌 5% 加 6 成」 |
+| DSL 扩展 — total_pnl_reached event | ❌ | 持仓累计盈亏触发器（vs entry-price-only）|
+| Build 后 dry-run + 异常告警 | ❌ | promote 前自动跑历史，胜率 / 交易频次异常弹 warning |
+| Iterate UI 智能模板 | ❌ | 输入框默认带 dry-run 发现的问题 + 修改建议 |
+| LLM 流式输出（SSE） | ❌ | `/api/llm/chat/stream` 已留位 |
+| LLM 多 provider（OpenAI / Qwen 备份） | ❌ | 当前仅 DeepSeek + Mock |
+| LLM 工具结果数字脱敏（多租户准备） | ❌ | tool 出参里的账户余额 / 持仓数对 LLM 上下文做脱敏 |
 
 ---
 

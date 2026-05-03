@@ -220,6 +220,91 @@ STRATEGY_DISPATCH: dict[str, Any] = {
 }
 
 
+def _signals_for_dsl(
+    research_bundle: dict[str, Any],
+    held_codes: set[str],
+    *,
+    strategy_id: str,
+) -> list[dict[str, Any]]:
+    """AI / DSL 策略的信号生成器.
+
+    思路：
+    - DSL 策略不像内置策略那样依赖多因子分；而是用 backtrader 的指标 / 事件谓词
+    - 每只 code 跑一个 mini-cerebro（数据来自 ``data["df"]``，bundle 里已是当日为止的窗口）
+    - 抓取 cerebro 在最后一根 bar 触发的订单作为信号
+
+    与内置策略的兼容点：
+    - BUY 信号过滤已持仓（``code in held_codes`` 跳过）
+    - SELL 信号只对已持仓发出
+    - 失败兜底：单只 code 异常不影响其它 code
+    """
+
+    from api.routers import backtest as backtest_router  # noqa: PLC0415
+
+    klass = backtest_router._STRATEGY_REGISTRY.get(strategy_id)  # noqa: SLF001
+    if klass is None:
+        logger.warning("DSL 策略 %s 未注册，返回空信号", strategy_id)
+        return []
+
+    out: list[dict[str, Any]] = []
+    for code, data in research_bundle.items():
+        df = data.get("df")
+        if df is None or len(df) < 5:
+            continue
+        try:
+            order_today_side = _run_dsl_eval(klass, df)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("DSL 策略 %s × %s 评估失败: %s", strategy_id, code, exc)
+            continue
+        if order_today_side is None:
+            continue
+        if order_today_side == "BUY" and code in held_codes:
+            continue
+        if order_today_side == "SELL" and code not in held_codes:
+            continue
+        out.append(
+            _build_signal(code, data, side=order_today_side, strategy=strategy_id),
+        )
+    return out
+
+
+def _run_dsl_eval(klass: Any, df: Any) -> str | None:
+    """跑一遍策略，返回最后一个 bar 上发生的订单方向 ('BUY' / 'SELL') 或 None.
+
+    ``klass`` 必须是 ``bt.Strategy`` 子类。``df`` 是当日为止的 OHLCV DataFrame.
+    """
+
+    import backtrader as bt  # 局部 import，避免顶层模块加载耗时
+
+    captured: dict[str, str] = {}
+
+    class _Capture(klass):  # type: ignore[misc, valid-type]
+        def notify_order(self, order: Any) -> None:
+            if order.status != order.Completed:
+                return
+            # data._dataname.index 末尾就是 today；用 len(self) 判断是否最后一根
+            try:
+                bar_pos = len(self.data) - 1
+                last_pos = self.data.buflen() - 1
+                if bar_pos != last_pos:
+                    return
+            except Exception:  # noqa: BLE001
+                return
+            captured["side"] = "BUY" if order.isbuy() else "SELL"
+
+    df_indexed = df.copy()
+    if "date" in df_indexed.columns:
+        df_indexed = df_indexed.set_index("date")
+
+    cerebro = bt.Cerebro(stdstats=False, runonce=True)
+    feed = bt.feeds.PandasData(dataname=df_indexed)
+    cerebro.adddata(feed)
+    cerebro.broker.setcash(1_000_000)  # 仅用于评估，不代表真实账户
+    cerebro.addstrategy(_Capture)
+    cerebro.run()
+    return captured.get("side")
+
+
 def _build_signal(
     code: str,
     data: dict[str, Any],
@@ -325,6 +410,11 @@ def _process_account(
         breakdown["advisory"] = True
 
     dispatcher = STRATEGY_DISPATCH.get(strategy_id)
+    if dispatcher is None and strategy_id.startswith("dsl_"):
+        # AI / DSL 策略：闭包绑定 strategy_id
+        dispatcher = lambda bundle, held, sid=strategy_id: _signals_for_dsl(  # noqa: E731
+            bundle, held, strategy_id=sid,
+        )
     if dispatcher is None and not is_advisory:
         breakdown["skipped"] = True
         breakdown["skip_reason"] = f"未知 strategy_id='{strategy_id}'"

@@ -1,11 +1,24 @@
-"""``/api/strategies`` —— 已注册策略元信息（用于动态生成参数表单）."""
+"""``/api/strategies`` —— 已注册策略元信息（用于动态生成参数表单）.
+
+返回内容由两部分合并：
+
+1. 静态内置策略（``_STRATEGIES`` 5 条）—— 这一文件维护
+2. 已 promote 的 AI 策略（``llm.strategy.store``，promoted=True 的最新版本）
+   每个 promote 的 DSL 暴露 ``params`` 字段（不暴露 entry/exit 结构，
+   因为前端表单不去编辑 DSL 树，只调参数 + 跑回测）。
+"""
 
 from __future__ import annotations
+
+import logging
+from typing import Any
 
 from fastapi import APIRouter, Depends
 
 from api.auth import require_token
 from api.envelope import Envelope, success
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/strategies",
@@ -71,6 +84,46 @@ _STRATEGIES = [
 ]
 
 
-@router.get("", response_model=Envelope, summary="可用策略列表")
+def _list_promoted_dsl_strategies() -> list[dict[str, Any]]:
+    """把已 promote 的 AI 策略转成与 ``_STRATEGIES`` 相同的形状.
+
+    注意：DSL 的 params 是 ``{name: float|int}``，没有 min / max / label 元数据。
+    这里给所有参数填默认 ``type: "float"`` 让前端表单仍可渲染（用户也可以
+    直接到 ``/strategies`` 页面迭代修改）。失败兜底空数组，永远不抛.
+    """
+
+    try:
+        from llm.strategy.store import get_strategy_store
+
+        items: list[dict[str, Any]] = []
+        for s in get_strategy_store().list(latest_per_name=True):
+            if not s.promoted:
+                continue
+            params: list[dict[str, Any]] = []
+            for k, v in (s.dsl.get("params") or {}).items():
+                params.append(
+                    {
+                        "name": k,
+                        "type": "float" if isinstance(v, float) else "int",
+                        "default": v,
+                        "label": k,
+                    }
+                )
+            items.append(
+                {
+                    "id": s.runtime_id(),  # ``dsl_<id>``
+                    "name": f"AI · {s.name} v{s.version}",
+                    "description": s.explanation or s.description or "AI 生成策略",
+                    "params": params,
+                }
+            )
+        return items
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("加载 promoted DSL 策略失败: %s", exc)
+        return []
+
+
+@router.get("", response_model=Envelope, summary="可用策略列表（含 AI 策略）")
 def list_strategies() -> Envelope:
-    return success({"items": _STRATEGIES, "total": len(_STRATEGIES)})
+    items = list(_STRATEGIES) + _list_promoted_dsl_strategies()
+    return success({"items": items, "total": len(items)})

@@ -41,6 +41,8 @@ from api.routers import (
     data as data_router,
     eod,
     health,
+    llm_chat,
+    llm_strategy,
     market,
     replay,
     reports,
@@ -115,6 +117,35 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         logging.getLogger(__name__).warning(
             "seed_default_accounts 失败（不影响 API 启动）: %s", exc
         )
+
+    # 重新注册已 promote 的 AI 策略（_STRATEGY_REGISTRY 是进程级 dict，
+    # 重启后丢失；从数据库重建）
+    try:
+        from llm.strategy.store import get_strategy_store
+        from strategies.dsl.compiler import compile_dsl
+        from strategies.dsl.registry import promote_dsl
+        from strategies.dsl.spec import validate_dsl_payload
+
+        restored = 0
+        for s in get_strategy_store().list(latest_per_name=True):
+            if not s.promoted:
+                continue
+            try:
+                dsl = validate_dsl_payload(s.dsl)
+                klass = compile_dsl(dsl)
+                promote_dsl(s.runtime_id(), klass)
+                restored += 1
+            except Exception as inner:  # noqa: BLE001
+                logging.getLogger(__name__).warning(
+                    "重新注册 AI 策略 %s 失败: %s", s.runtime_id(), inner
+                )
+        if restored:
+            logging.getLogger(__name__).info("已重建 %d 个 AI 策略到 registry", restored)
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning(
+            "AI 策略重建跳过（不影响 API 启动）: %s", exc
+        )
+
     logging.getLogger(__name__).info(
         "Quant Trading API 启动 · CORS=%s · docs at /docs",
         cors_origins,
@@ -186,6 +217,8 @@ def create_app() -> FastAPI:
     app.include_router(eod.router)
     app.include_router(replay.router)
     app.include_router(reports.router)
+    app.include_router(llm_chat.router)
+    app.include_router(llm_strategy.router)
 
     return app
 

@@ -8,13 +8,14 @@ import {
   TrendingUp,
   Activity,
   Radio,
-  Wallet,
   Briefcase,
   Shield,
   Settings,
   Microscope,
   History,
   ChevronsUpDown,
+  MessageSquare,
+  Wand2,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
@@ -31,11 +32,12 @@ const NAV: NavItem[] = [
   { label: "控制台", href: "/dashboard", icon: LayoutDashboard },
   { label: "行情", href: "/market", icon: TrendingUp },
   { label: "研究", href: "/research", icon: Microscope },
+  { label: "AI 策略", href: "/strategies", icon: Wand2 },
+  { label: "AI 问股", href: "/chat", icon: MessageSquare },
   { label: "回测", href: "/backtest", icon: Activity },
   { label: "回放", href: "/replay", icon: History },
   { label: "信号", href: "/signals", icon: Radio },
-  { label: "账户管理", href: "/accounts", icon: Briefcase },
-  { label: "账户", href: "/account", icon: Wallet },
+  { label: "账户", href: "/accounts", icon: Briefcase },
   { label: "风控", href: "/risk", icon: Shield },
   { label: "设置", href: "/settings", icon: Settings },
 ];
@@ -108,7 +110,7 @@ export function Sidebar({ mobileOpen = false, onMobileClose }: SidebarProps) {
 
         {/* Workspace */}
         <div className="px-3 pt-3 pb-1">
-          <span className="label-caps">Workspace</span>
+          <span className="label-caps">工作区</span>
         </div>
         <nav className="px-1.5 space-y-px">
           {NAV.map((item) => {

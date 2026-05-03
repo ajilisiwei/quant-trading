@@ -1,0 +1,177 @@
+"""``/api/llm/chat`` —— 自然语言问股 + 会话管理.
+
+端点：
+
+- ``POST /api/llm/chat/ask``         单次问答（同步，可能多轮工具调用）
+- ``GET  /api/llm/chat/sessions``    会话列表
+- ``GET  /api/llm/chat/sessions/{id}`` 单会话 + 消息历史
+- ``POST /api/llm/chat/sessions/{id}/archive``
+- ``DELETE /api/llm/chat/sessions/{id}``
+- ``GET  /api/llm/usage/today``      今日 token / 成本 / 预算
+- ``GET  /api/llm/tools``            工具白名单（管理员调试 / 前端用于显示）
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
+
+from api.auth import require_token
+from api.envelope import Envelope, success
+from api.errors import APIError, Code
+from llm.cost import BudgetExceeded, usage_today
+from llm.provider.base import ProviderError
+from llm.qa import QAContext, ask
+from llm.session import get_session_store
+from llm.tools.registry import ALL_TOOLS
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(
+    prefix="/api/llm",
+    tags=["llm"],
+    dependencies=[Depends(require_token)],
+)
+
+
+# ---------------------------------------------------------------------- #
+# /chat/ask
+# ---------------------------------------------------------------------- #
+class AskBody(BaseModel):
+    question: str = Field(..., min_length=1, max_length=4000)
+    session_id: int | None = None
+    context: dict[str, Any] = Field(default_factory=dict)
+    title: str | None = Field(default=None, max_length=64)
+
+
+@router.post("/chat/ask", response_model=Envelope, summary="自然语言问股（同步多轮）")
+def chat_ask(body: AskBody) -> Envelope:
+    ctx = QAContext(
+        current_code=str(body.context.get("current_code"))
+        if body.context.get("current_code")
+        else None,
+        current_account_id=int(body.context["current_account_id"])
+        if body.context.get("current_account_id") is not None
+        else None,
+        current_date=str(body.context.get("current_date"))
+        if body.context.get("current_date")
+        else None,
+        user_persona=str(body.context.get("user_persona") or "散户"),
+    )
+    try:
+        resp = ask(
+            question=body.question,
+            session_id=body.session_id,
+            context=ctx,
+            title=body.title,
+        )
+    except BudgetExceeded as exc:
+        raise APIError(
+            f"今日 LLM 预算已耗尽 ({exc.used:.3f} / {exc.limit:.3f} 元)",
+            code=Code.UNPROCESSABLE,
+        ) from exc
+    except ProviderError as exc:
+        raise APIError(f"LLM provider 错误: {exc}", code=Code.TASK_FAILED) from exc
+    except ValueError as exc:
+        raise APIError(str(exc), code=Code.BAD_REQUEST) from exc
+    return success(resp.to_dict())
+
+
+# ---------------------------------------------------------------------- #
+# /chat/sessions
+# ---------------------------------------------------------------------- #
+@router.get("/chat/sessions", response_model=Envelope, summary="会话列表")
+def list_sessions(
+    kind: str | None = Query(None),
+    archived: bool = Query(False),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> Envelope:
+    items, total = get_session_store().list_sessions(
+        kind=kind,
+        archived=archived,
+        limit=limit,
+        offset=offset,
+    )
+    return success(
+        {
+            "items": [s.to_dict() for s in items],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        }
+    )
+
+
+@router.get("/chat/sessions/{session_id}", response_model=Envelope, summary="会话详情 + 消息")
+def get_session_detail(session_id: int) -> Envelope:
+    store = get_session_store()
+    sess = store.get_session(session_id)
+    if sess is None:
+        raise APIError(f"session {session_id} 不存在", code=Code.NOT_FOUND)
+    msgs = store.list_messages(session_id)
+    return success(
+        {
+            "session": sess.to_dict(),
+            "messages": [m.to_dict() for m in msgs],
+        }
+    )
+
+
+@router.post(
+    "/chat/sessions/{session_id}/archive",
+    response_model=Envelope,
+    summary="归档会话（前端列表默认隐藏）",
+)
+def archive_session(session_id: int) -> Envelope:
+    store = get_session_store()
+    if store.get_session(session_id) is None:
+        raise APIError("session 不存在", code=Code.NOT_FOUND)
+    store.archive(session_id)
+    return success({"id": session_id, "archived": True})
+
+
+@router.delete("/chat/sessions/{session_id}", response_model=Envelope, summary="删除会话")
+def delete_session(session_id: int) -> Envelope:
+    store = get_session_store()
+    if store.get_session(session_id) is None:
+        raise APIError("session 不存在", code=Code.NOT_FOUND)
+    store.delete(session_id)
+    return success({"id": session_id, "deleted": True})
+
+
+class RenameBody(BaseModel):
+    title: str = Field(..., min_length=1, max_length=64)
+
+
+@router.post("/chat/sessions/{session_id}/rename", response_model=Envelope, summary="重命名会话")
+def rename_session(session_id: int, body: RenameBody) -> Envelope:
+    store = get_session_store()
+    if store.get_session(session_id) is None:
+        raise APIError("session 不存在", code=Code.NOT_FOUND)
+    store.rename(session_id, body.title)
+    return success({"id": session_id, "title": body.title})
+
+
+# ---------------------------------------------------------------------- #
+# /usage/today, /tools
+# ---------------------------------------------------------------------- #
+@router.get("/usage/today", response_model=Envelope, summary="今日 token / 成本 / 预算")
+def get_usage_today() -> Envelope:
+    return success(usage_today())
+
+
+@router.get("/tools", response_model=Envelope, summary="可用工具白名单")
+def list_tools() -> Envelope:
+    items = [
+        {
+            "id": t.definition.id,
+            "description": t.definition.description,
+            "schema": t.definition.schema,
+        }
+        for t in ALL_TOOLS.values()
+    ]
+    return success({"items": items, "total": len(items)})

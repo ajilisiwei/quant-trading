@@ -759,3 +759,112 @@ export interface ICHistoryResponse {
   items: ICHistoryEntry[];
   total: number;
 }
+
+
+// ─────────────────────────────────────────────────────────── //
+// Sprint 12 — LLM
+// ─────────────────────────────────────────────────────────── //
+export interface ChatSession {
+  id: number;
+  title: string;
+  kind: "qa" | "strategy_build" | string;
+  related_id: number | null;
+  archived: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatStoredMessage {
+  id: number;
+  session_id: number;
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  tool_calls: { id: string; name: string; arguments: Record<string, unknown> }[];
+  tool_call_id: string | null;
+  tool_name: string | null;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  cost_yuan: number | null;
+  created_at: string;
+}
+
+export interface ToolInvocation {
+  name: string;
+  args: Record<string, unknown>;
+  result: Record<string, unknown>;
+  source: string | null;
+}
+
+export interface QAResponse {
+  session_id: number;
+  answer: string;
+  sources: ToolInvocation[];
+  warnings: string[];
+  tokens_in: number;
+  tokens_out: number;
+  cost_yuan: number;
+  finish_reason: string;
+}
+
+export interface LLMUsage {
+  tokens_in: number;
+  tokens_out: number;
+  cost_yuan: number;
+  calls: number;
+  budget_yuan: number;
+  budget_remaining_yuan: number;
+}
+
+export interface NLStrategyDryRun {
+  sample_code: string;
+  sample_name: string;
+  start_date: string;
+  end_date: string;
+  total_trades: number;
+  win_rate: number | null;
+  avg_holding_days: number | null;
+  total_return_pct: number | null;
+  max_drawdown_pct: number | null;
+  trades_per_day: number | null;
+  trading_days: number;
+  error: string | null;
+  warnings: string[];
+}
+
+export interface NLStrategy {
+  id: number;
+  name: string;
+  description: string;
+  version: number;
+  parent_id: number | null;
+  dsl: Record<string, unknown>;
+  explanation: string | null;
+  llm_session_id: number | null;
+  promoted: boolean;
+  archived: boolean;
+  created_at: string;
+  strategy_id: string; // 形如 "dsl_{id}"
+  warnings?: string[];
+  /** Sprint 13 —— promote 之前的快速健康检查 */
+  dry_run?: NLStrategyDryRun | null;
+}
+
+export interface NLStrategyReplay {
+  id: number;
+  strategy_id: number;
+  start_date: string;
+  end_date: string;
+  annual_return: number | null;
+  max_drawdown: number | null;
+  sharpe: number | null;
+  total_trades: number | null;
+  win_rate: number | null;
+  artifacts_path: string | null;
+  created_at: string;
+}
+
+export interface LLMTool {
+  id: string;
+  description: string;
+  schema: Record<string, unknown>;
+}

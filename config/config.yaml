@@ -103,7 +103,7 @@ risk:
   # 单股最大仓位占比（占组合净值），0~1；当前没有真实账户时仅作为占位
   max_position_pct: 0.3
   # 日亏损熔断阈值（负百分比），低于此值拒绝任何 BUY 信号；null 表示不启用
-  daily_loss_limit_pct: -3.0
+  daily_loss_limit_pct: -6.0
   # 单行业最大集中度（占组合净值），0~1；1 = 不限制
   # 行业映射默认从 portfolio.watchlist[*].sector 读取，下面 sectors 字段可补充
   max_sector_pct: 0.4
@@ -118,3 +118,4 @@ risk:
     #   reason: "停牌中"
   # 代码 → 行业 额外映射（watchlist 之外的代码）
   sectors: {}
+  max_daily_trades:

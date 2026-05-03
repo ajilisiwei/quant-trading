@@ -4,13 +4,18 @@ import { usePathname } from "next/navigation";
 import { Search, Bell, RefreshCw, Menu } from "lucide-react";
 
 const PAGE_LABELS: Record<string, string> = {
-  dashboard: "dashboard",
-  market: "market",
-  backtest: "backtest",
-  signals: "signals",
-  account: "account",
-  risk: "risk",
-  settings: "settings",
+  dashboard: "控制台",
+  market: "行情",
+  research: "研究",
+  strategies: "AI 策略",
+  chat: "AI 问股",
+  backtest: "回测",
+  replay: "历史回放",
+  signals: "信号",
+  accounts: "账户",
+  account: "账户",
+  risk: "风控",
+  settings: "设置",
 };
 
 interface TopBarProps {

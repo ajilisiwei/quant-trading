@@ -19,7 +19,8 @@ dependencies = [
     "ruamel.yaml>=0.18.0",
     "python-dotenv>=1.0.0",
     "requests>=2.31.0",
-    "httpx>=0.27.0",
+    # ``[socks]`` 提供 socksio：开发机走 SOCKS5 代理时（all_proxy=socks5://...）必须
+    "httpx[socks]>=0.27.0",
     "tqdm>=4.66.0",
     # Web API (Sprint 0)
     "fastapi>=0.115.0",

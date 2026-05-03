@@ -62,7 +62,7 @@ export function Pagination({
           {from}–{to} / {total.toLocaleString()}
         </span>
         {isFetching && (
-          <span className="text-accent pulse-soft">syncing…</span>
+          <span className="text-accent pulse-soft">同步中…</span>
         )}
       </div>
       <div className="flex items-center gap-2">
