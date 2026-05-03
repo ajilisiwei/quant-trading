@@ -36,6 +36,7 @@ from api.errors import (
 from api.routers import (
     account,
     accounts,
+    auth as auth_router,
     backtest,
     dashboard,
     data as data_router,
@@ -203,6 +204,7 @@ def create_app() -> FastAPI:
 
     # ---- 路由 --------------------------------------------------------- #
     app.include_router(health.router)
+    app.include_router(auth_router.router)
     app.include_router(account.router)
     app.include_router(accounts.router)
     app.include_router(dashboard.router)

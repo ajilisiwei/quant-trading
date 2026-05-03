@@ -23,6 +23,7 @@ import type {
 import { Frame } from "@/components/domain/Frame";
 import { Tabs } from "@/components/domain/Tabs";
 import { TabPanel } from "@/components/ui/TabPanel";
+import { Button } from "@/components/ui/Button";
 import { AllocationBar } from "@/components/domain/AllocationBar";
 import { EquityChart } from "@/components/domain/EquityChart";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
@@ -124,14 +125,14 @@ export default function AccountPage() {
             <Camera className="w-3.5 h-3.5" strokeWidth={1.5} />
             {takeSnapshot.isPending ? "写入中…" : "立即快照"}
           </button>
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            leftIcon={<Plus strokeWidth={2} />}
             onClick={() => setOrderOpen(true)}
-            className="h-8 px-3 bg-accent hover:bg-accent-hover text-base text-[12px] font-medium flex items-center gap-1.5 whitespace-nowrap"
+            className="whitespace-nowrap"
           >
-            <Plus className="w-3.5 h-3.5" strokeWidth={2} />
             手动模拟买入
-          </button>
+          </Button>
         </div>
       </header>
 

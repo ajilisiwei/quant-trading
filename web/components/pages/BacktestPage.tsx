@@ -32,6 +32,7 @@ import {
 import { EquityChart } from "@/components/domain/EquityChart";
 import { StockLink } from "@/components/domain/StockLink";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
+import { Button } from "@/components/ui/Button";
 
 type TabId = "single" | "portfolio" | "optimize" | "sweep";
 
@@ -223,15 +224,15 @@ function SingleTab() {
               />
             </Field>
 
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              leftIcon={<Play strokeWidth={2} fill="currentColor" />}
               onClick={submit}
               disabled={run.isPending || !code.trim()}
-              className="w-full h-8 mt-2 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium disabled:opacity-60 flex items-center justify-center gap-1.5"
+              className="w-full mt-2"
             >
-              <Play className="w-3.5 h-3.5" strokeWidth={2} fill="currentColor" />
               {run.isPending ? "运行中…" : "运行回测"}
-            </button>
+            </Button>
           </div>
         </Frame>
       </div>
@@ -705,19 +706,15 @@ function PortfolioTab() {
               </button>
             </div>
 
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              leftIcon={<Play strokeWidth={2} fill="currentColor" />}
               onClick={submit}
               disabled={run.isPending || stocks.every((s) => !s.code.trim())}
-              className="w-full h-8 mt-2 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium disabled:opacity-60 flex items-center justify-center gap-1.5"
+              className="w-full mt-2"
             >
-              <Play
-                className="w-3.5 h-3.5"
-                strokeWidth={2}
-                fill="currentColor"
-              />
               {run.isPending ? "运行中…" : "运行组合回测"}
-            </button>
+            </Button>
             {run.error && <ErrorBanner error={run.error} />}
           </div>
         </Frame>
@@ -1244,15 +1241,15 @@ function OptimizeTab() {
               </Select>
             </Field>
             <div className="flex gap-2 pt-1">
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                leftIcon={<Play strokeWidth={2} fill="currentColor" />}
                 onClick={start_run}
                 disabled={isRunning || !code.trim()}
-                className="flex-1 h-8 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium disabled:opacity-60 flex items-center justify-center gap-1.5"
+                className="flex-1"
               >
-                <Play className="w-3.5 h-3.5" strokeWidth={2} fill="currentColor" />
                 {isRunning ? "运行中…" : "运行网格"}
-              </button>
+              </Button>
               {isRunning && (
                 <button
                   type="button"
@@ -1787,15 +1784,15 @@ function SweepTab() {
                 className="w-full h-8 px-2.5 mono text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
               />
             </Field>
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              leftIcon={<Play strokeWidth={2} fill="currentColor" />}
               onClick={submit}
               disabled={run.isPending}
-              className="w-full h-8 mt-2 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium disabled:opacity-60 flex items-center justify-center gap-1.5"
+              className="w-full mt-2"
             >
-              <Play className="w-3.5 h-3.5" strokeWidth={2} fill="currentColor" />
               {run.isPending ? "运行中…" : "扫描 Watchlist"}
-            </button>
+            </Button>
             {run.error && <ErrorBanner error={run.error} />}
             <p className="mono text-[10px] text-ink-tertiary">
               对当前 watchlist 全量逐只跑同一策略，对比筛选最适合的标的。

@@ -20,6 +20,7 @@ import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
 import { Tabs } from "@/components/domain/Tabs";
 import { TabPanel } from "@/components/ui/TabPanel";
+import { Button } from "@/components/ui/Button";
 import { Select } from "@/components/domain/Select";
 import { Pagination } from "@/components/domain/Pagination";
 import { usePagination } from "@/lib/usePagination";
@@ -211,15 +212,15 @@ function ScanTab() {
               ]}
             />
           </Field>
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            leftIcon={<Play strokeWidth={2} fill="currentColor" />}
             onClick={submit}
             disabled={scan.isPending}
-            className="h-8 px-4 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium disabled:opacity-60 flex items-center justify-center gap-1.5 self-end"
+            className="self-end"
           >
-            <Play className="w-3.5 h-3.5" strokeWidth={2} fill="currentColor" />
             {scan.isPending ? "扫描中…" : "运行扫描"}
-          </button>
+          </Button>
         </div>
       </Frame>
 
@@ -404,15 +405,14 @@ function StockTab() {
               className="h-7 w-32 px-2 mono text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
             />
           </Field>
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            leftIcon={<Microscope strokeWidth={2} />}
             onClick={() => setSubmitted(code.trim())}
             disabled={score.isFetching || !code.trim()}
-            className="h-8 px-4 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium disabled:opacity-60 flex items-center justify-center gap-1.5"
           >
-            <Microscope className="w-3.5 h-3.5" strokeWidth={2} />
             {score.isFetching ? "计算中…" : "运行研究"}
-          </button>
+          </Button>
         </div>
       </Frame>
 

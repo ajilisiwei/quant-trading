@@ -219,6 +219,44 @@ calendar / date-picker / progress / skeleton
 - 排序仅单列，不支持多列嵌套
 - 行 hover：左侧出 4px accent 色边条
 
+#### 股票代码 / 名称必须可点击跳转 K 线（强制）
+
+> **任何渲染股票代码或股票名称的位置（表格 cell、卡片、tooltip、流水、信号、持仓…）
+> 必须使用 `<StockLink>` 包裹**，点击后跳转 `/market?code=<code>&tab=detail` 直接打开
+> K 线详情。
+
+不允许：
+
+- 用 `<span className="mono">{code}</span>` / `<td>{name}</td>` 平铺纯文本
+- 自己拼 `Link` —— 会丢失 ``highlight``/``hl_label`` 等约定 query 参数
+
+正确写法：
+
+```tsx
+import { StockLink } from "@/components/domain/StockLink";
+
+// 仅展示代码
+<StockLink code={s.code} />
+
+// 仅展示名称
+<StockLink code={s.code} name={s.name} show="name" />
+
+// 信号 / 成交流水跳转：把触发日期带过去高亮 K 线
+<StockLink code={t.code} highlightDate={t.filled_at} highlightLabel="BUY" />
+
+// 自己已是 K 线详情页 —— 避免循环跳转
+<StockLink code={code} disabled />
+```
+
+视觉：默认色继承父级、hover 转 accent 绿、底部 dotted underline 提示可点。
+URL 参数同步由 `MarketPage.useEffect([searchParams])` 完成，无需 next/navigation 路由。
+
+适用对象（强制）：
+
+- 自选 / 已缓存表格、持仓表、成交流水、信号列表、回测明细、信号扫描、研究评分
+- AI 问股答复中的引用、Risk 黑名单、回放轨迹、所有报表 / CSV 渲染前的 cell
+- **新增任何展示股票 code / name 的页面或组件，必须使用 `<StockLink>`**
+
 #### 顶部栏 — 永不被滚出（强制）
 
 > **TickerTape + TopBar 必须放在 `<main>` 滚动容器之外**。这两条信息条是用户随时

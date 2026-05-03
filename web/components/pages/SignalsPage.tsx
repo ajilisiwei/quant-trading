@@ -20,6 +20,7 @@ import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
 import { Tabs } from "@/components/domain/Tabs";
 import { TabPanel } from "@/components/ui/TabPanel";
+import { Button } from "@/components/ui/Button";
 import { KPI, KPIStrip } from "@/components/domain/KPI";
 import { SignalGrid } from "@/components/domain/SignalCard";
 import {
@@ -125,15 +126,14 @@ export default function SignalsPage() {
                 断开
               </button>
             )}
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              leftIcon={<Play strokeWidth={2} fill="currentColor" />}
               onClick={startScan}
               disabled={isScanning}
-              className="h-8 px-3.5 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium flex items-center gap-1.5 disabled:opacity-60"
             >
-              <Play className="w-3.5 h-3.5" strokeWidth={2} fill="currentColor" />
               {isScanning ? "扫描中…" : "立即扫描"}
-            </button>
+            </Button>
           </div>
         }
       />

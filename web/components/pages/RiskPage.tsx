@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
 import { Tabs } from "@/components/domain/Tabs";
 import { TabPanel } from "@/components/ui/TabPanel";
+import { Button } from "@/components/ui/Button";
 import { Pagination, type PageSize } from "@/components/domain/Pagination";
 import { ErrorBanner, SectionSkeleton, EmptyState } from "@/components/domain/States";
 
@@ -431,15 +432,14 @@ function BlacklistTab() {
               placeholder="原因 (可选)"
               className="h-8 px-2.5 text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent flex-1"
             />
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              leftIcon={<Plus strokeWidth={2} />}
               onClick={() => code.trim() && add.mutate({ code: code.trim(), reason: reason.trim() })}
               disabled={!code.trim() || add.isPending}
-              className="h-8 px-3 bg-accent hover:bg-accent-hover text-base text-[12px] font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
             >
-              <Plus className="w-3.5 h-3.5" strokeWidth={2} />
               添加
-            </button>
+            </Button>
           </div>
 
           {add.error && (

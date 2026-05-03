@@ -304,6 +304,68 @@ def get_ticker() -> Envelope:
 
 
 @router.get(
+    "/stocks/search",
+    response_model=Envelope,
+    summary="股票模糊搜索（自动补全用）",
+)
+def search_stocks(
+    q: str = Query(..., min_length=1, max_length=32, description="代码 6 位前缀或名称片段"),
+    limit: int = Query(20, ge=1, le=100),
+) -> Envelope:
+    """按 ``code`` 前缀 或 ``name`` 子串匹配，返回建议列表.
+
+    数据源：``data/stock_names.py`` 的全 A 名册（24h 缓存 + AKShare 远端）。
+    返回顺序：code 前缀匹配优先 → name 包含匹配。
+    """
+
+    from data.stock_names import get_name_map
+
+    raw = q.strip()
+    if not raw:
+        return success({"items": [], "total": 0})
+
+    name_map = get_name_map() or {}
+    is_digit = raw.isdigit()
+
+    code_hits: list[dict[str, str]] = []
+    name_hits: list[dict[str, str]] = []
+    for code, name in name_map.items():
+        if is_digit:
+            if code.startswith(raw):
+                code_hits.append({"code": code, "name": name or ""})
+        else:
+            if raw in (name or ""):
+                name_hits.append({"code": code, "name": name or ""})
+        if len(code_hits) + len(name_hits) >= limit * 4:
+            break
+
+    code_hits.sort(key=lambda x: x["code"])
+    name_hits.sort(key=lambda x: x["name"])
+    merged = (code_hits + name_hits)[:limit]
+    return success({"items": merged, "total": len(merged)})
+
+
+@router.get(
+    "/stocks/lookup",
+    response_model=Envelope,
+    summary="按 code 精确查名称（添加自选自动补全用）",
+)
+def lookup_stock(
+    code: str = Query(..., min_length=1, max_length=10),
+) -> Envelope:
+    """精确匹配 ``code`` 返回 ``{code, name}``；找不到时 ``name`` 为空."""
+
+    from data.stock_names import get_name, get_name_map
+
+    code = code.strip()
+    if not code.isdigit() or len(code) != 6:
+        raise APIError("code 需为 6 位数字", code=Code.INVALID_INPUT)
+
+    name = get_name(code) or get_name_map().get(code) or ""
+    return success({"code": code, "name": name})
+
+
+@router.get(
     "/stocks/cached", response_model=Envelope, summary="本地已缓存股票列表"
 )
 def list_cached_stocks(
@@ -363,6 +425,32 @@ def list_cached_stocks(
     return success(
         {"items": items, "total": total, "limit": limit, "offset": offset}
     )
+
+
+@router.delete(
+    "/stocks/cached/{code}",
+    response_model=Envelope,
+    summary="删除单只本地缓存（``data/daily/<code>.parquet``）",
+)
+def delete_cached_stock(code: str) -> Envelope:
+    """删除 ``data/daily/<code>.parquet``；不存在时返回 404.
+
+    仅删除本地缓存文件，不影响 watchlist；下次需要数据时通过 ``/api/data/refresh``
+    重新拉取即可。
+    """
+
+    if not code.isdigit() or len(code) != 6:
+        raise APIError("code 需为 6 位数字", code=Code.INVALID_INPUT)
+    target = DAILY_DIR / f"{code}.parquet"
+    if not target.exists():
+        raise APIError(f"未找到本地缓存 {code}", code=Code.NOT_FOUND)
+    try:
+        target.unlink()
+    except OSError as exc:
+        logger.warning("删除缓存文件失败 %s: %s", target, exc)
+        raise APIError(f"删除失败: {exc!s}", code=Code.INTERNAL_ERROR) from exc
+    logger.info("已删除本地缓存 %s", target)
+    return success({"code": code, "deleted": True})
 
 
 # ---------------------------------------------------------------------- #

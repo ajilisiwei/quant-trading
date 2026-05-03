@@ -17,6 +17,7 @@ import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
 import { ErrorBanner, EmptyState, SectionSkeleton } from "@/components/domain/States";
 import { Markdown } from "@/components/ui/Markdown";
+import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmProvider";
 
 /**
@@ -194,15 +195,15 @@ export default function ChatPage() {
                 }}
                 className="flex-1 resize-y px-3 py-2 mono text-[12.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-muted"
               />
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                leftIcon={<Send strokeWidth={2} />}
                 onClick={submit}
                 disabled={!input.trim() || ask.isPending}
-                className="h-9 px-3.5 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium flex items-center gap-1.5 disabled:opacity-50 self-end"
+                className="self-end"
               >
-                <Send className="w-3.5 h-3.5" strokeWidth={2} />
                 {ask.isPending ? "推理中…" : "发送"}
-              </button>
+              </Button>
             </div>
             <div className="mono text-[10.5px] text-ink-muted">
               ⌘+Enter 发送

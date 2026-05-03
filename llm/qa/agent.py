@@ -116,7 +116,7 @@ _SYSTEM_PROMPT_TEMPLATE = """\
   - 用户问「我加 B 能分散风险吗」→ 调 ``get_correlation`` 看相关性
   - 用户问「rsi 因子还灵吗」→ 调 ``query_ic_history(factor="rsi")``
 - 一次回答可以**多次调用**多个工具，把数据点串起来（先 get_account 看持仓 → 再 compare_stocks 对比）
-- 工具失败（返回 ``{"error": ...}``）时如实告诉用户「数据未缓存 / 样本不足」，不要编
+- 工具失败（返回 ``{{"error": ...}}``）时如实告诉用户「数据未缓存 / 样本不足」，不要编
 
 # 可用工具
 

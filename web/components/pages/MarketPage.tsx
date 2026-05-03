@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Eye, GripVertical } from "lucide-react";
@@ -40,6 +40,9 @@ import {
   EmptyState,
 } from "@/components/domain/States";
 import { CandleChart } from "@/components/domain/CandleChart";
+import { StockLink } from "@/components/domain/StockLink";
+import { useConfirm } from "@/components/ui/ConfirmProvider";
+import { Button } from "@/components/ui/Button";
 import {
   Pagination,
   type PageSize,
@@ -184,15 +187,14 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
     queryFn: () => api<ListResult<WatchlistItem>>("/api/market/watchlist"),
   });
 
-  const [code, setCode] = useState("");
-  const [name, setName] = useState("");
+  // 分页状态（仅本地客户端分页，watchlist 数据量小）
+  const [page, setPage] = useState(0);
+  const [pageSize, setPageSize] = useState<PageSize>(20);
 
   const add = useMutation({
     mutationFn: (body: { code: string; name: string; market: string }) =>
       api("/api/market/watchlist", { method: "POST", body }),
     onSuccess: () => {
-      setCode("");
-      setName("");
       queryClient.invalidateQueries({ queryKey: ["market"] });
     },
   });
@@ -238,8 +240,15 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
     reorder.mutate(next.map((w) => w.code));
   };
 
+  // 分页越界保护
+  const total = localOrder.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(page, totalPages - 1);
+  const start = safePage * pageSize;
+  const pageItems = localOrder.slice(start, start + pageSize);
+
   return (
-    <Frame title="自选列表" meta="config.yaml · portfolio.watchlist">
+    <Frame title="自选列表" meta="data/watchlist.db · portfolio.watchlist">
       {list.isLoading && <SectionSkeleton height={200} />}
       {list.error && <ErrorBanner error={list.error} />}
       {list.data && (
@@ -250,69 +259,78 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
               description="下方添加股票后会出现在 daily_signal_scan 的扫描范围"
             />
           ) : (
-            <DndContext
-              sensors={sensors}
-              collisionDetection={closestCenter}
-              onDragEnd={handleDragEnd}
-            >
-              <SortableContext
-                items={localOrder.map(keyOf)}
-                strategy={verticalListSortingStrategy}
+            <>
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                onDragEnd={handleDragEnd}
               >
-                <div className="overflow-y-auto border border-line-subtle max-h-[calc(100vh-420px)] min-h-[300px]">
-                  <div className="sticky top-0 z-[1] bg-surface grid grid-cols-[24px_80px_1fr_80px_auto] items-center text-[10.5px] label-caps py-2 pl-2 pr-3 border-b border-line-subtle">
-                    <span></span>
-                    <span>code</span>
-                    <span>名称</span>
-                    <span>market</span>
-                    <span className="text-right">操作</span>
+                <SortableContext
+                  items={pageItems.map(keyOf)}
+                  strategy={verticalListSortingStrategy}
+                >
+                  <div className="overflow-x-auto overflow-y-auto border border-line-subtle max-h-[calc(100vh-460px)] min-h-[260px]">
+                    <table className="w-full text-[12px] min-w-[560px]">
+                      <thead className="sticky top-0 z-[1] bg-surface">
+                        <tr className="border-b border-line-subtle">
+                          <th className="w-7" aria-label="拖动" />
+                          <th className="label-caps text-left py-2 font-medium w-[100px]">
+                            code
+                          </th>
+                          <th className="label-caps text-left py-2 font-medium">
+                            名称
+                          </th>
+                          <th className="label-caps text-left py-2 font-medium w-[110px]">
+                            market
+                          </th>
+                          <th className="label-caps text-right py-2 pr-3 font-medium w-[80px]">
+                            操作
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {pageItems.map((w) => (
+                          <SortableWatchRow
+                            key={keyOf(w)}
+                            id={keyOf(w)}
+                            item={w}
+                            onView={onView}
+                            onRemove={() => remove.mutate(w.code)}
+                            removing={remove.isPending}
+                          />
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
-                  {localOrder.map((w) => (
-                    <SortableWatchRow
-                      key={keyOf(w)}
-                      id={keyOf(w)}
-                      item={w}
-                      onView={onView}
-                      onRemove={() => remove.mutate(w.code)}
-                      removing={remove.isPending}
-                    />
-                  ))}
-                </div>
-              </SortableContext>
-            </DndContext>
+                </SortableContext>
+              </DndContext>
+              <Pagination
+                pageIndex={safePage}
+                pageSize={pageSize}
+                total={total}
+                totalPages={totalPages}
+                onPageChange={setPage}
+                onPageSizeChange={(s) => {
+                  setPageSize(s);
+                  setPage(0);
+                }}
+                className="mt-2"
+              />
+            </>
           )}
 
-          <div className="mt-4 pt-4 border-t border-line-subtle flex items-center gap-2">
-            <input
-              type="text"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              placeholder="代码 (如 600519)"
-              className="h-8 px-2.5 mono text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent w-40"
+          <div className="mt-4 pt-4 border-t border-line-subtle">
+            <WatchlistAddForm
+              onSubmit={(picked) => add.mutate({ ...picked, market: "ASHARE" })}
+              submitting={add.isPending}
+              disabledCodes={new Set(localOrder.map((w) => w.code))}
             />
-            <input
-              type="text"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="名称 (如 贵州茅台)"
-              className="h-8 px-2.5 text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent flex-1"
-            />
-            <button
-              type="button"
-              onClick={() => code.trim() && add.mutate({ code: code.trim(), name: name.trim(), market: "ASHARE" })}
-              disabled={!code.trim() || add.isPending}
-              className="h-8 px-3 bg-accent hover:bg-accent-hover text-base text-[12px] font-medium disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
-            >
-              <Plus className="w-3.5 h-3.5" strokeWidth={2} />
-              添加
-            </button>
+            {add.error && (
+              <div className="mt-2">
+                <ErrorBanner error={add.error} />
+              </div>
+            )}
           </div>
-
-          {add.error && (
-            <div className="mt-2">
-              <ErrorBanner error={add.error} />
-            </div>
-          )}
         </div>
       )}
     </Frame>
@@ -351,51 +369,263 @@ function SortableWatchRow({
   };
 
   return (
-    <div
+    <tr
       ref={setNodeRef}
       style={style}
       className={cn(
-        "grid grid-cols-[24px_80px_1fr_80px_auto] items-center h-9 pl-2 pr-3 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30",
+        "h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30",
         isDragging && "bg-elevated/60 opacity-90 relative z-10",
       )}
     >
-      <button
-        type="button"
-        aria-label="拖动重排"
-        {...attributes}
-        {...listeners}
-        className="flex items-center justify-center text-ink-muted hover:text-ink-primary cursor-grab active:cursor-grabbing"
-      >
-        <GripVertical className="w-3.5 h-3.5" strokeWidth={1.5} />
-      </button>
-      <span className="mono text-ink-primary">{item.code}</span>
-      <span className="truncate">{item.name || "—"}</span>
-      <span className="mono text-[10px] text-ink-tertiary">{item.market}</span>
-      <div className="text-right inline-flex items-center gap-2 justify-end">
+      <td className="w-7 align-middle">
         <button
           type="button"
-          onClick={() => onView(item.code)}
-          className="text-ink-tertiary hover:text-accent"
-          aria-label={`查看 ${item.code} K 线`}
+          aria-label="拖动重排"
+          {...attributes}
+          {...listeners}
+          className="w-7 h-9 flex items-center justify-center text-ink-muted hover:text-ink-primary cursor-grab active:cursor-grabbing"
         >
-          <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
+          <GripVertical className="w-3.5 h-3.5" strokeWidth={1.5} />
         </button>
-        <button
-          type="button"
-          onClick={onRemove}
-          disabled={removing}
-          className="text-ink-tertiary hover:text-down disabled:opacity-50"
-          aria-label={`移除 ${item.code}`}
-        >
-          <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-        </button>
-      </div>
-    </div>
+      </td>
+      <td className="mono text-ink-primary">
+        <StockLink code={item.code} />
+      </td>
+      <td className="text-ink-primary truncate max-w-[1px] pr-2">
+        {item.name ? (
+          <StockLink code={item.code} name={item.name} show="name" />
+        ) : (
+          "—"
+        )}
+      </td>
+      <td className="mono text-[10.5px] text-ink-tertiary">{item.market}</td>
+      <td className="pr-3">
+        <div className="inline-flex items-center gap-2 justify-end w-full">
+          <button
+            type="button"
+            onClick={() => onView(item.code)}
+            className="text-ink-tertiary hover:text-accent"
+            aria-label={`查看 ${item.code} K 线`}
+          >
+            <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            onClick={onRemove}
+            disabled={removing}
+            className="text-ink-tertiary hover:text-down disabled:opacity-50"
+            aria-label={`移除 ${item.code}`}
+          >
+            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+          </button>
+        </div>
+      </td>
+    </tr>
   );
 }
 
 // ─────────────────────────────────────────────────────────── //
+// 自选添加：单输入框 + 自动补全（代码 / 名称两通）
+// ─────────────────────────────────────────────────────────── //
+interface StockSuggestion {
+  code: string;
+  name: string;
+}
+
+function WatchlistAddForm({
+  onSubmit,
+  submitting,
+  disabledCodes,
+}: {
+  onSubmit: (picked: { code: string; name: string }) => void;
+  submitting: boolean;
+  disabledCodes: Set<string>;
+}) {
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState<StockSuggestion | null>(null);
+  const [open, setOpen] = useState(false);
+  const [highlight, setHighlight] = useState(0);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  // 输入 debounce
+  const debouncedQ = useDebounced(query, 200);
+
+  const search = useQuery({
+    queryKey: ["market", "stocks", "search", debouncedQ],
+    queryFn: () =>
+      api<ListResult<StockSuggestion>>(
+        `/api/market/stocks/search?q=${encodeURIComponent(debouncedQ)}&limit=12`,
+      ),
+    enabled: open && debouncedQ.trim().length >= 1,
+    staleTime: 60_000,
+  });
+
+  const suggestions = search.data?.items ?? [];
+
+  // 点外部 / Esc 关闭
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const choose = (s: StockSuggestion) => {
+    setPicked(s);
+    setQuery(`${s.code}  ${s.name}`);
+    setOpen(false);
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!open || suggestions.length === 0) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        void doSubmit();
+      }
+      return;
+    }
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setHighlight((h) => Math.min(suggestions.length - 1, h + 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setHighlight((h) => Math.max(0, h - 1));
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const s = suggestions[highlight];
+      if (s) choose(s);
+    }
+  };
+
+  const doSubmit = async () => {
+    if (submitting) return;
+    let target = picked;
+    // 用户输入了 6 位纯数字但没选 suggestion → 用 lookup 补全 name
+    if (!target) {
+      const raw = query.trim();
+      if (/^\d{6}$/.test(raw)) {
+        try {
+          const r = await api<StockSuggestion>(
+            `/api/market/stocks/lookup?code=${raw}`,
+          );
+          target = { code: r.code, name: r.name || "" };
+        } catch {
+          target = { code: raw, name: "" };
+        }
+      }
+    }
+    if (!target || !target.code) return;
+    if (disabledCodes.has(target.code)) {
+      // 已存在 — 不重复添加
+      return;
+    }
+    onSubmit({ code: target.code, name: target.name });
+    setQuery("");
+    setPicked(null);
+    setOpen(false);
+  };
+
+  const showDropdown = open && debouncedQ.trim().length >= 1;
+
+  return (
+    <div ref={wrapRef} className="relative flex items-stretch gap-2">
+      <div className="relative flex-1 min-w-0">
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setPicked(null);
+            setOpen(true);
+            setHighlight(0);
+          }}
+          onFocus={() => setOpen(true)}
+          onKeyDown={onKeyDown}
+          placeholder="输入代码或名称（如 600519 / 贵州茅台）"
+          className="w-full h-8 px-2.5 text-[12px] mono bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
+          autoComplete="off"
+        />
+        {showDropdown && (
+          <div className="absolute z-30 left-0 right-0 top-full mt-1 max-h-[260px] overflow-y-auto bg-elevated border border-line-subtle shadow-[0_6px_20px_rgba(0,0,0,0.45)]">
+            {search.isLoading && (
+              <div className="px-3 py-2 text-[11px] text-ink-tertiary">
+                搜索中…
+              </div>
+            )}
+            {!search.isLoading && suggestions.length === 0 && (
+              <div className="px-3 py-2 text-[11px] text-ink-tertiary">
+                未找到匹配，可直接键入 6 位代码后回车
+              </div>
+            )}
+            {suggestions.map((s, i) => {
+              const already = disabledCodes.has(s.code);
+              return (
+                <button
+                  type="button"
+                  key={s.code}
+                  onMouseEnter={() => setHighlight(i)}
+                  onClick={() => !already && choose(s)}
+                  disabled={already}
+                  className={cn(
+                    "w-full text-left px-3 h-8 flex items-center gap-3 text-[12px]",
+                    i === highlight && !already && "bg-base",
+                    already && "opacity-50 cursor-not-allowed",
+                  )}
+                >
+                  <span className="mono text-ink-primary w-[64px]">
+                    {s.code}
+                  </span>
+                  <span className="text-ink-secondary truncate flex-1">
+                    {s.name || "—"}
+                  </span>
+                  {already && (
+                    <span className="mono text-[9.5px] text-ink-tertiary">
+                      已添加
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      <Button
+        variant="primary"
+        leftIcon={<Plus strokeWidth={2} />}
+        onClick={doSubmit}
+        disabled={submitting || (!picked && !/^\d{6}/.test(query.trim()))}
+        className="flex-shrink-0"
+      >
+        添加
+      </Button>
+    </div>
+  );
+}
+
+function useDebounced<T>(value: T, delay = 200): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setV(value), delay);
+    return () => clearTimeout(t);
+  }, [value, delay]);
+  return v;
+}
+
+// ─────────────────────────────────────────────────────────── //
 function CachedTab({ onView }: { onView: (code: string) => void }) {
+  const queryClient = useQueryClient();
+  const confirm = useConfirm();
   const [page, setPage] = useState(0);
   const [size, setSize] = useState<PageSize>(20);
   const list = useQuery({
@@ -406,6 +636,27 @@ function CachedTab({ onView }: { onView: (code: string) => void }) {
       ),
     placeholderData: (prev) => prev,
   });
+
+  const remove = useMutation({
+    mutationFn: (code: string) =>
+      api(`/api/market/stocks/cached/${code}`, { method: "DELETE" }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["market", "cached"] });
+      queryClient.invalidateQueries({ queryKey: ["data", "health"] });
+    },
+  });
+
+  const askDelete = async (c: CachedStock) => {
+    const ok = await confirm({
+      title: "删除本地缓存",
+      description: `将删除 data/daily/${c.code}.parquet${
+        c.name ? `（${c.name}）` : ""
+      }，下次需要数据时通过"数据补全"重新拉取即可。`,
+      confirmLabel: "删除",
+      tone: "danger",
+    });
+    if (ok) remove.mutate(c.code);
+  };
 
   return (
     <Frame title="已缓存" meta="data/daily/*.parquet">
@@ -439,9 +690,15 @@ function CachedTab({ onView }: { onView: (code: string) => void }) {
                       key={c.code}
                       className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
                     >
-                      <td className="mono text-ink-primary pl-3">{c.code}</td>
+                      <td className="mono text-ink-primary pl-3">
+                        <StockLink code={c.code} />
+                      </td>
                       <td className="truncate max-w-[140px]">
-                        {c.name || <span className="text-ink-tertiary">—</span>}
+                        {c.name ? (
+                          <StockLink code={c.code} name={c.name} show="name" />
+                        ) : (
+                          <span className="text-ink-tertiary">—</span>
+                        )}
                       </td>
                       <td className="mono text-right">{c.rows.toLocaleString()}</td>
                       <td className="mono text-right">
@@ -454,14 +711,25 @@ function CachedTab({ onView }: { onView: (code: string) => void }) {
                         {(c.size_bytes / 1024).toFixed(1)} KB
                       </td>
                       <td className="text-right pr-3">
-                        <button
-                          type="button"
-                          onClick={() => onView(c.code)}
-                          className="text-ink-tertiary hover:text-accent"
-                          aria-label={`查看 ${c.code} K 线`}
-                        >
-                          <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
-                        </button>
+                        <div className="inline-flex items-center gap-2 justify-end">
+                          <button
+                            type="button"
+                            onClick={() => onView(c.code)}
+                            className="text-ink-tertiary hover:text-accent"
+                            aria-label={`查看 ${c.code} K 线`}
+                          >
+                            <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => askDelete(c)}
+                            disabled={remove.isPending}
+                            className="text-ink-tertiary hover:text-down disabled:opacity-50"
+                            aria-label={`删除 ${c.code} 本地缓存`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}

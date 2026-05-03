@@ -4,6 +4,7 @@ import { ChevronDown, Check } from "lucide-react";
 import {
   Children,
   isValidElement,
+  useCallback,
   useEffect,
   useId,
   useMemo,
@@ -78,6 +79,7 @@ export function Select<V extends string = string>({
 }: SelectProps<V>): ReactNode {
   const [open, setOpen] = useState(false);
   const [highlight, setHighlight] = useState(-1);
+  const [placement, setPlacement] = useState<"bottom" | "top">("bottom");
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const listId = useId();
@@ -119,6 +121,39 @@ export function Select<V extends string = string>({
     document.addEventListener("mousedown", onMouseDown);
     return () => document.removeEventListener("mousedown", onMouseDown);
   }, [open]);
+
+  // 自动选择 placement —— 下方空间不足则向上展开
+  const computePlacement = useCallback(() => {
+    const t = triggerRef.current;
+    if (!t) return;
+    const r = t.getBoundingClientRect();
+    // 估算弹层高度：每条 ~28px + 上下 padding（8px），上限 max-h-60 = 240px
+    const estimated = Math.min(240, options.length * 28 + 16);
+    const margin = 8;
+    const below = window.innerHeight - r.bottom - margin;
+    const above = r.top - margin;
+    // 下方装得下 → bottom；装不下且上方更宽敞 → top
+    if (below >= estimated) {
+      setPlacement("bottom");
+    } else if (above > below) {
+      setPlacement("top");
+    } else {
+      setPlacement("bottom");
+    }
+  }, [options.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    computePlacement();
+    const onChange = () => computePlacement();
+    window.addEventListener("resize", onChange);
+    // 捕获阶段监听 scroll —— 弹层在内层滚动容器里也能跟随
+    window.addEventListener("scroll", onChange, true);
+    return () => {
+      window.removeEventListener("resize", onChange);
+      window.removeEventListener("scroll", onChange, true);
+    };
+  }, [open, computePlacement]);
 
   // 打开时 highlight 选中项；高亮项始终保持在视图内
   useEffect(() => {
@@ -268,7 +303,9 @@ export function Select<V extends string = string>({
           className={cn(
             // 至少与触发器同宽（min-w-full），但允许内容更长时按需撑（w-max）
             // 兼容超长 label：max-w 兜底
-            "absolute z-50 left-0 top-full mt-1 min-w-full w-max max-w-[20rem]",
+            "absolute z-50 left-0 min-w-full w-max max-w-[20rem]",
+            // 自动 flip：下方空间不足时向上展开
+            placement === "bottom" ? "top-full mt-1" : "bottom-full mb-1",
             "bg-elevated border border-line py-1",
             "max-h-60 overflow-y-auto",
             "shadow-[0_8px_24px_rgba(0,0,0,0.5)]",

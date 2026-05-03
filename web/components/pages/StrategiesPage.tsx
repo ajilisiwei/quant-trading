@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Wand2, Rocket, Trash2, History, GitBranch } from "lucide-react";
 import { api } from "@/lib/api";
@@ -16,6 +16,7 @@ import { Frame } from "@/components/domain/Frame";
 import { ErrorBanner, EmptyState, SectionSkeleton } from "@/components/domain/States";
 import { Markdown } from "@/components/ui/Markdown";
 import { useConfirm } from "@/components/ui/ConfirmProvider";
+import { Button } from "@/components/ui/Button";
 
 /**
  * 「AI 策略」三栏页面：左 列表 / 中 编辑器 / 右 版本树.
@@ -30,6 +31,9 @@ export default function StrategiesPage() {
   const confirm = useConfirm();
   const [activeId, setActiveId] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
+  const draftRef = useRef<HTMLTextAreaElement | null>(null);
+  // 仅首次加载时自动选中第一个策略；用户主动点"新建策略"清空后不再自动跳回
+  const initialAutoSelectDone = useRef(false);
 
   const list = useQuery({
     queryKey: ["llm", "strategies"],
@@ -37,8 +41,13 @@ export default function StrategiesPage() {
   });
 
   useEffect(() => {
-    if (activeId == null && list.data?.items.length) {
+    if (
+      !initialAutoSelectDone.current &&
+      activeId == null &&
+      list.data?.items.length
+    ) {
       setActiveId(list.data.items[0].id);
+      initialAutoSelectDone.current = true;
     }
   }, [list.data, activeId]);
 
@@ -130,17 +139,24 @@ export default function StrategiesPage() {
           </span>
         }
         actions={
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            leftIcon={<Plus strokeWidth={1.5} />}
             onClick={() => {
               setActiveId(null);
               setDraft("");
+              initialAutoSelectDone.current = true;
+              requestAnimationFrame(() => {
+                draftRef.current?.focus();
+                draftRef.current?.scrollIntoView({
+                  behavior: "smooth",
+                  block: "center",
+                });
+              });
             }}
-            className="h-8 px-3 border border-line-subtle hover:border-line text-[12px] text-ink-secondary flex items-center gap-1.5"
           >
-            <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
             新建策略
-          </button>
+          </Button>
         }
       />
 
@@ -173,6 +189,7 @@ export default function StrategiesPage() {
           >
             <div className="px-3 pb-3 flex flex-col gap-3">
               <textarea
+                ref={draftRef}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 rows={5}
@@ -199,21 +216,20 @@ export default function StrategiesPage() {
                 <span className="mono text-[10.5px] text-ink-muted">
                   {draft.length} 字 · ⌘+Enter 提交
                 </span>
-                <button
-                  type="button"
+                <Button
+                  variant="primary"
+                  leftIcon={<Wand2 strokeWidth={2} />}
                   onClick={submit}
                   disabled={
                     !draft.trim() || buildMut.isPending || iterateMut.isPending
                   }
-                  className="h-8 px-3.5 bg-accent hover:bg-accent-hover text-base text-[12.5px] font-medium flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  <Wand2 className="w-3.5 h-3.5" strokeWidth={2} />
                   {buildMut.isPending || iterateMut.isPending
                     ? "推理中…"
                     : activeId
                     ? "迭代生成"
                     : "生成 DSL"}
-                </button>
+                </Button>
               </div>
               {(buildMut.error || iterateMut.error) && (
                 <ErrorBanner
@@ -371,22 +387,44 @@ function StrategyDetail({
           )}
         </div>
 
-        <div className="flex items-center gap-2 pt-2 border-t border-line-subtle">
-          <button
-            type="button"
-            onClick={onPromote}
-            disabled={strategy.promoted || promoting}
-            className="h-8 px-3 bg-accent hover:bg-accent-hover text-base text-[12px] font-medium flex items-center gap-1.5 disabled:opacity-50"
-          >
-            <Rocket className="w-3.5 h-3.5" strokeWidth={2} />
-            {strategy.promoted
-              ? "已注册到主策略表"
-              : promoting
-              ? "注册中…"
-              : "Promote 到主策略表"}
-          </button>
-          <span className="mono text-[10.5px] text-ink-tertiary">
-            promote 后即可在 /backtest /signals 中用 strategy_id={strategy.strategy_id} 调用
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2 border-t border-line-subtle">
+          {strategy.promoted ? (
+            <span
+              className="h-8 px-2.5 inline-flex items-center gap-1.5 mono text-[11.5px] text-up bg-up/10 border border-up/40 whitespace-nowrap flex-shrink-0"
+              title="已注册到主策略表，可在 /backtest /signals 中调用"
+            >
+              <Rocket className="w-3.5 h-3.5" strokeWidth={2} />
+              已注册 ✓
+            </span>
+          ) : (
+            <Button
+              variant="primary"
+              leftIcon={<Rocket strokeWidth={2} />}
+              onClick={onPromote}
+              disabled={promoting}
+              className="flex-shrink-0"
+            >
+              {promoting ? "注册中…" : "Promote 注册"}
+            </Button>
+          )}
+          <span className="mono text-[10.5px] text-ink-tertiary min-w-0 break-all">
+            {strategy.promoted ? (
+              <>
+                可在 /backtest /signals 中用{" "}
+                <span className="text-ink-secondary">
+                  strategy_id={strategy.strategy_id}
+                </span>{" "}
+                调用
+              </>
+            ) : (
+              <>
+                Promote 后即可在 /backtest /signals 中用{" "}
+                <span className="text-ink-secondary">
+                  strategy_id={strategy.strategy_id}
+                </span>{" "}
+                调用
+              </>
+            )}
           </span>
         </div>
       </div>

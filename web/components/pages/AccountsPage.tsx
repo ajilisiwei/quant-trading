@@ -35,6 +35,7 @@ import {
   EmptyState,
 } from "@/components/domain/States";
 import { useConfirm } from "@/components/ui/ConfirmProvider";
+import { Button } from "@/components/ui/Button";
 
 // ─────────────────────────────────────────────────────────── //
 // 顶层页面：左 240 / 中 flex / 右 320
@@ -69,14 +70,13 @@ export default function AccountsPage() {
         }
         meta={<span>{total} 个活跃账户 · 物理隔离的 PaperBroker 实例</span>}
         actions={
-          <button
-            type="button"
+          <Button
+            variant="primary"
+            leftIcon={<Plus strokeWidth={2} />}
             onClick={() => setCreateOpen(true)}
-            className="h-8 px-3 bg-accent hover:bg-accent-hover text-base text-[12px] font-medium flex items-center gap-1.5"
           >
-            <Plus className="w-3.5 h-3.5" strokeWidth={2} />
             新建账户
-          </button>
+          </Button>
         }
       />
 

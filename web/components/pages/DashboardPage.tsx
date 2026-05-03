@@ -21,6 +21,7 @@ import type {
 import { Frame } from "@/components/domain/Frame";
 import { MultiAccountEquityChart } from "@/components/domain/MultiAccountEquityChart";
 import { StockLink } from "@/components/domain/StockLink";
+import { ResizableSplit } from "@/components/ui/ResizableSplit";
 import {
   EmptyState,
   ErrorBanner,
@@ -89,7 +90,7 @@ export default function DashboardPage() {
     queryKey: ["dashboard", "pending-signals"],
     queryFn: () =>
       api<ListResult<SignalHistoryRow>>(
-        "/api/signals/pending?type=BUY&limit=20",
+        "/api/signals/pending?type=BUY&limit=200",
       ),
     refetchInterval: 60_000,
   });
@@ -151,7 +152,7 @@ export default function DashboardPage() {
 
       {/* 中部：净值曲线叠加 */}
       <Frame title="多账户净值" meta="叠加 · 归一化">
-        <div className="px-4 pb-4 pt-2">
+        <div className="px-4 pb-4 pt-2 max-h-[480px] overflow-y-auto">
           {accounts.data && accounts.data.items.length > 0 ? (
             <MultiAccountEquityChart
               accounts={accounts.data.items}
@@ -167,13 +168,13 @@ export default function DashboardPage() {
         </div>
       </Frame>
 
-      {/* 底部：左 pending、右 EOD */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      {/* 底部：左 pending、右 EOD（lg+ 可拖动调整宽度，双击 handle 重置） */}
+      <ResizableSplit storageKey="dashboard.split.bottom" defaultRatio={50}>
         <Frame
           title="待审核信号"
           meta={`${pendingSignals.data?.total ?? 0} 待审`}
         >
-          <div className="pb-0">
+          <div className="pb-0 max-h-[420px] overflow-y-auto">
             {pendingSignals.isLoading && <SectionSkeleton height={120} />}
             {pendingSignals.error && <ErrorBanner error={pendingSignals.error} />}
             {pendingSignals.data && pendingSignals.data.items.length === 0 && (
@@ -196,7 +197,7 @@ export default function DashboardPage() {
               : "no log"
           }
         >
-          <div className="pb-0">
+          <div className="pb-0 max-h-[420px] overflow-y-auto">
             {eodLast.isLoading && <SectionSkeleton height={120} />}
             {eodLast.error && (
               <EmptyState
@@ -207,7 +208,7 @@ export default function DashboardPage() {
             {eodLast.data && <EODSummary data={eodLast.data} />}
           </div>
         </Frame>
-      </div>
+      </ResizableSplit>
     </div>
   );
 }
@@ -343,55 +344,95 @@ function KPISkeleton() {
 }
 
 // ─────────────────────────────────────────────────────────── //
+const PENDING_PAGE_SIZE = 5;
+
 function PendingSignalsTable({ items }: { items: SignalHistoryRow[] }) {
+  const [page, setPage] = useState(1);
+  const totalPages = Math.max(1, Math.ceil(items.length / PENDING_PAGE_SIZE));
+  // 列表更新（如新增 / 刷新）后页码越界 → 钳制
+  const safePage = Math.min(page, totalPages);
+  const startIdx = (safePage - 1) * PENDING_PAGE_SIZE;
+  const pageItems = items.slice(startIdx, startIdx + PENDING_PAGE_SIZE);
+
   return (
-    <div className="overflow-x-auto border-t border-line-subtle">
-      <table className="w-full text-[12px] min-w-[560px]">
-        <thead className="bg-base/40">
-          <tr className="border-b border-line-subtle">
-            <th className="label-caps text-left py-2 pl-4 font-medium">code</th>
-            <th className="label-caps text-left py-2 font-medium">name</th>
-            <th className="label-caps text-left py-2 font-medium">strategy</th>
-            <th className="label-caps text-left py-2 font-medium">side</th>
-            <th className="label-caps text-right py-2 pr-4 font-medium">price</th>
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((s) => (
-            <tr
-              key={s.id}
-              className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
-            >
-              <td className="mono text-ink-secondary pl-4">
-                <StockLink code={s.code} />
-              </td>
-              <td>
-                <StockLink code={s.code} name={s.name ?? ""} show="name" />
-              </td>
-              <td className="mono text-[10.5px] text-ink-tertiary">
-                {s.strategy ?? "—"}
-              </td>
-              <td>
-                <span
-                  className={cn(
-                    "mono text-[10.5px] px-1.5 h-4 inline-flex items-center border tracking-wider",
-                    s.type === "BUY"
-                      ? "bg-up/10 border-up/40 text-up"
-                      : s.type === "SELL"
-                        ? "bg-down/10 border-down/40 text-down"
-                        : "bg-elevated border-line-subtle text-ink-secondary",
-                  )}
-                >
-                  {s.type}
-                </span>
-              </td>
-              <td className="mono text-right pr-4">
-                {s.price != null ? s.price.toFixed(2) : "—"}
-              </td>
+    <div className="border-t border-line-subtle">
+      <div className="overflow-x-auto">
+        <table className="w-full text-[12px] min-w-[560px]">
+          <thead className="bg-base/40">
+            <tr className="border-b border-line-subtle">
+              <th className="label-caps text-left py-2 pl-4 font-medium">code</th>
+              <th className="label-caps text-left py-2 font-medium">name</th>
+              <th className="label-caps text-left py-2 font-medium">strategy</th>
+              <th className="label-caps text-left py-2 font-medium">side</th>
+              <th className="label-caps text-right py-2 pr-4 font-medium">price</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {pageItems.map((s) => (
+              <tr
+                key={s.id}
+                className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
+              >
+                <td className="mono text-ink-secondary pl-4">
+                  <StockLink code={s.code} />
+                </td>
+                <td>
+                  <StockLink code={s.code} name={s.name ?? ""} show="name" />
+                </td>
+                <td className="mono text-[10.5px] text-ink-tertiary">
+                  {s.strategy ?? "—"}
+                </td>
+                <td>
+                  <span
+                    className={cn(
+                      "mono text-[10.5px] px-1.5 h-4 inline-flex items-center border tracking-wider",
+                      s.type === "BUY"
+                        ? "bg-up/10 border-up/40 text-up"
+                        : s.type === "SELL"
+                          ? "bg-down/10 border-down/40 text-down"
+                          : "bg-elevated border-line-subtle text-ink-secondary",
+                    )}
+                  >
+                    {s.type}
+                  </span>
+                </td>
+                <td className="mono text-right pr-4">
+                  {s.price != null ? s.price.toFixed(2) : "—"}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between gap-2 px-4 h-8 border-t border-line-subtle text-[10.5px] mono text-ink-tertiary">
+          <span>
+            {startIdx + 1}–{Math.min(startIdx + PENDING_PAGE_SIZE, items.length)} /{" "}
+            <span className="text-ink-secondary">{items.length}</span>
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={safePage <= 1}
+              className="px-2 h-5 border border-line-subtle hover:bg-elevated/40 disabled:opacity-40 disabled:hover:bg-transparent"
+            >
+              ←
+            </button>
+            <span className="px-1.5 text-ink-secondary">
+              {safePage} / {totalPages}
+            </span>
+            <button
+              type="button"
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={safePage >= totalPages}
+              className="px-2 h-5 border border-line-subtle hover:bg-elevated/40 disabled:opacity-40 disabled:hover:bg-transparent"
+            >
+              →
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
