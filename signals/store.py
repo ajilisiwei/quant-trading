@@ -69,7 +69,10 @@ CREATE TABLE IF NOT EXISTS signals (
     -- Sprint 3 · P1-12 半自动审核
     decision        TEXT,      -- 'approve' / 'reject' / NULL（待审核）
     decided_at      TEXT,
-    decision_note   TEXT
+    decision_note   TEXT,
+    -- Sprint 16 · 区分日线 EOD vs 盘中 intraday 信号
+    kind            TEXT NOT NULL DEFAULT 'eod',
+    granularity     TEXT  -- 仅 intraday 写入，记录粒度（5min/15min/...）
 );
 CREATE INDEX IF NOT EXISTS ix_signals_run_at ON signals (run_at DESC);
 CREATE INDEX IF NOT EXISTS ix_signals_code   ON signals (code);
@@ -128,8 +131,13 @@ class SignalStore:
             ("decision", "TEXT"),
             ("decided_at", "TEXT"),
             ("decision_note", "TEXT"),
+            # Sprint 16
+            ("kind", "TEXT NOT NULL DEFAULT 'eod'"),
+            ("granularity", "TEXT"),
         ):
             if col not in cols:
+                # NOT NULL DEFAULT 在 SQLite ALTER TABLE 里需要 default 字面量；
+                # 这里 'eod' 字面量已带在 ddl 里，可直接执行
                 conn.execute(f"ALTER TABLE signals ADD COLUMN {col} {ddl}")
 
     # --------------------------- 写入 --------------------------- #
@@ -140,11 +148,15 @@ class SignalStore:
         run_id: str | None = None,
         run_at: str | None = None,
         dedup_window_days: int = 0,
+        kind: str = "eod",
+        granularity: str | None = None,
     ) -> str:
         """落库一次扫描结果。返回 ``run_id``（UUID4）。
 
         :param dedup_window_days: > 0 时启用去重 — 若 ``window`` 天内同 code/type/strategy
             已落过，本次跳过该信号（防止连续 N 天金叉重复推送）。0 = 不去重。
+        :param kind: ``"eod"`` 日线 EOD / ``"intraday"`` 盘中分钟级
+        :param granularity: 仅 ``kind="intraday"`` 时填，``"5min"`` / ``"15min"`` 等
 
         失败时记 warning 但不抛 — store 是辅助路径，不阻断主流程。
         """
@@ -166,8 +178,9 @@ class SignalStore:
                     INSERT INTO signals
                         (run_id, run_at, type, code, name, price, date,
                          strategy, reason, risk_rule, risk_reason, blocked,
-                         stop_loss, take_profit, suggested_qty)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         stop_loss, take_profit, suggested_qty,
+                         kind, granularity)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     [
                         (
@@ -186,6 +199,8 @@ class SignalStore:
                             _to_float(sig.get("stop_loss")),
                             _to_float(sig.get("take_profit")),
                             _to_int(sig.get("suggested_qty")),
+                            kind,
+                            granularity,
                         )
                         for (rid, ts, sig, blocked_flag) in rows
                     ],
@@ -251,6 +266,7 @@ class SignalStore:
         code: str | None = None,
         blocked: bool | None = None,
         since: str | None = None,
+        kind: str | None = None,
     ) -> list[dict[str, Any]]:
         """查询历史信号，按 ``run_at`` 倒序.
 
@@ -258,6 +274,7 @@ class SignalStore:
         :param code: 精确匹配
         :param blocked: True/False/None
         :param since: ``YYYY-MM-DD`` 起始日（含）
+        :param kind: ``"eod"`` / ``"intraday"`` / ``None``（全部）
         """
         conds: list[str] = []
         params: list[Any] = []
@@ -273,6 +290,9 @@ class SignalStore:
         if since:
             conds.append("run_at >= ?")
             params.append(since)
+        if kind:
+            conds.append("kind = ?")
+            params.append(kind)
         where = (" WHERE " + " AND ".join(conds)) if conds else ""
         sql = f"""
             SELECT * FROM signals

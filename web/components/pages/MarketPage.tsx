@@ -26,7 +26,11 @@ import { cn } from "@/lib/cn";
 import { formatAmount } from "@/lib/format";
 import type {
   CachedStock,
+  ChartGranularity,
   DailyData,
+  DailyKLine,
+  IntradayData,
+  IntradayPeriod,
   ListResult,
   WatchlistItem,
 } from "@/lib/types";
@@ -720,12 +724,52 @@ function DetailTab({ code }: { code: string | null }) {
   return <DetailContent code={code} />;
 }
 
+// Sprint 16 — 粒度切换 chip
+const GRANULARITIES: { id: ChartGranularity; label: string }[] = [
+  { id: "daily", label: "日" },
+  { id: "5min", label: "5分" },
+  { id: "15min", label: "15分" },
+  { id: "30min", label: "30分" },
+  { id: "60min", label: "60分" },
+];
+
+const INTRADAY_DAYS: Record<IntradayPeriod, number> = {
+  "5min": 10,
+  "15min": 15,
+  "30min": 20,
+  "60min": 30,
+};
+
+const GRANULARITY_STORAGE_KEY = "market.detail.granularity";
+
 function DetailContent({ code }: { code: string }) {
   // URL 里的 ``?highlight=YYYY-MM-DD`` —— 用于在 K 线上画一根 marker
   // （从信号 / 成交流水点 StockLink 跳过来时使用）
   const searchParamsForHL = useSearchParams();
   const highlightDate = searchParamsForHL?.get("highlight") ?? null;
   const highlightLabel = searchParamsForHL?.get("hl_label") ?? undefined;
+
+  // 粒度切换：localStorage 持久化（不入 URL，避免污染深链）
+  const [granularity, setGranularityState] = useState<ChartGranularity>("daily");
+  useEffect(() => {
+    try {
+      const v = window.localStorage.getItem(GRANULARITY_STORAGE_KEY);
+      if (v && GRANULARITIES.some((g) => g.id === v)) {
+        setGranularityState(v as ChartGranularity);
+      }
+    } catch {
+      // SSR / 无 storage 环境
+    }
+  }, []);
+  const setGranularity = (g: ChartGranularity) => {
+    setGranularityState(g);
+    try {
+      window.localStorage.setItem(GRANULARITY_STORAGE_KEY, g);
+    } catch {
+      // ignore
+    }
+  };
+  const isIntraday = granularity !== "daily";
 
   // 1) 图表数据：默认 120 根；highlight 在更早时段时扩展窗口让 marker 落在图里
   const chartLimit = useMemo(() => {
@@ -741,7 +785,36 @@ function DetailContent({ code }: { code: string }) {
     queryKey: ["market", "daily", code, "chart", chartLimit],
     queryFn: () =>
       api<DailyData>(`/api/market/stocks/${code}/daily?limit=${chartLimit}&order=asc`),
+    enabled: !isIntraday,
   });
+
+  // 分钟 K：仅在 isIntraday 时拉
+  const intradayPeriod = isIntraday ? (granularity as IntradayPeriod) : null;
+  const intradayDays = intradayPeriod ? INTRADAY_DAYS[intradayPeriod] : 10;
+  const intradayData = useQuery({
+    queryKey: ["market", "intraday", code, intradayPeriod, intradayDays],
+    queryFn: () =>
+      api<IntradayData>(
+        `/api/market/stocks/${code}/intraday?period=${intradayPeriod}&days=${intradayDays}`,
+      ),
+    enabled: isIntraday && !!intradayPeriod,
+  });
+
+  // 把 IntradayBar 适配成 DailyKLine 的形状（CandleChart 类型只接 DailyKLine[]，
+  // 但实际只读 date/open/high/low/close/volume/change_pct —— 字段同名兼容）
+  const intradayRows: DailyKLine[] = useMemo(() => {
+    if (!intradayData.data) return [];
+    return intradayData.data.items.map((b) => ({
+      date: b.date,
+      open: b.open,
+      high: b.high,
+      low: b.low,
+      close: b.close,
+      volume: b.volume,
+      amount: b.amount,
+      change_pct: b.change_pct,
+    }));
+  }, [intradayData.data]);
 
   // 2) 表格数据：单独分页 query（desc，最新在前）
   const [pageSize, setPageSize] = useState<PageSize>(20);
@@ -765,12 +838,45 @@ function DetailContent({ code }: { code: string }) {
   const fullFirst = tableData.data?.meta.full_first_date ?? "";
   const fullLast = tableData.data?.meta.full_last_date ?? "";
 
+  // 渲染粒度切换 chip
+  const granularityChips = (
+    <div className="flex items-center gap-1.5">
+      {GRANULARITIES.map((g) => (
+        <button
+          key={g.id}
+          type="button"
+          onClick={() => setGranularity(g.id)}
+          className={cn(
+            "h-6 px-2 text-[11px] border",
+            granularity === g.id
+              ? "border-accent text-accent bg-accent/[0.08]"
+              : "border-line-subtle text-ink-tertiary hover:text-ink-secondary hover:border-line",
+          )}
+        >
+          {g.label}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <Frame title="K 线详情" meta={code}>
-      {chartData.isLoading && <SectionSkeleton height={300} />}
-      {chartData.error && <ErrorBanner error={chartData.error} />}
-      {chartData.data && (
-        <div className="px-3 pb-4">
+      <div className="px-3 pt-2 pb-2 flex items-center justify-between border-b border-line-subtle">
+        {granularityChips}
+        <span className="mono text-[10.5px] text-ink-tertiary">
+          {isIntraday
+            ? `分钟 K · 最近 ${intradayDays} 天`
+            : "日线 · 复权"}
+        </span>
+      </div>
+
+      {/* —— 日线模式 —— */}
+      {!isIntraday && chartData.isLoading && <SectionSkeleton height={300} />}
+      {!isIntraday && chartData.error && (
+        <ErrorBanner error={chartData.error} />
+      )}
+      {!isIntraday && chartData.data && (
+        <div className="px-3 pb-4 pt-3">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-line-subtle border border-line-subtle mb-4">
             <Stat
               label="区间"
@@ -795,6 +901,7 @@ function DetailContent({ code }: { code: string }) {
               height={320}
               highlightDate={highlightDate}
               highlightLabel={highlightLabel}
+              xAxisFormat="date"
             />
           </div>
 
@@ -876,6 +983,46 @@ function DetailContent({ code }: { code: string }) {
               />
             </>
           )}
+        </div>
+      )}
+
+      {/* —— 分钟 K 模式 —— */}
+      {isIntraday && intradayData.isLoading && <SectionSkeleton height={300} />}
+      {isIntraday && intradayData.error && (
+        <ErrorBanner error={intradayData.error} />
+      )}
+      {isIntraday && intradayData.data && (
+        <div className="px-3 pb-4 pt-3">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-px bg-line-subtle border border-line-subtle mb-4">
+            <Stat label="粒度" value={intradayData.data.period} />
+            <Stat label="样本数" value={String(intradayData.data.total)} />
+            <Stat
+              label="最新收盘"
+              value={formatAmount(
+                intradayRows.at(-1)?.close ?? 0,
+                "RMB",
+              )}
+            />
+            <Stat
+              label="最近涨跌"
+              value={`${(intradayRows.at(-1)?.change_pct ?? 0).toFixed(2)}%`}
+            />
+          </div>
+          <div className="border border-line-subtle bg-base mb-4">
+            {intradayRows.length === 0 ? (
+              <EmptyState
+                title="无分钟 K 数据"
+                description="可在后端调 /api/data/refresh-intraday 拉取"
+              />
+            ) : (
+              <CandleChart
+                rows={intradayRows}
+                tail={Math.min(intradayRows.length, 240)}
+                height={320}
+                xAxisFormat="datetime"
+              />
+            )}
+          </div>
         </div>
       )}
     </Frame>

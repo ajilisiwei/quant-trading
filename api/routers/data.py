@@ -193,4 +193,50 @@ def data_refresh(body: RefreshRequest) -> Envelope:
     )
 
 
+class RefreshIntradayRequest(BaseModel):
+    """指定 codes 时仅刷新这些代码；为空时刷新整个 watchlist."""
+
+    codes: list[str] = Field(default_factory=list)
+    period: str = Field("5min", description="粒度：1min/5min/15min/30min/60min")
+    lookback_days: int = Field(30, ge=1, le=180)
+
+
+@router.post(
+    "/refresh-intraday",
+    response_model=Envelope,
+    summary="补全 / 刷新分钟级行情数据（Sprint 16 Task 88）",
+)
+def data_refresh_intraday(body: RefreshIntradayRequest) -> Envelope:
+    """同步调用 ``scripts.intraday_data_pipeline.run`` 拉取分钟级数据.
+
+    分钟级回看推荐 30 天（约 1500 根 5min bar）。AKShare 1min 数据仅回溯
+    近 5 个交易日，调用方应自己控制 ``lookback_days``。
+    """
+    from api.errors import APIError, Code
+    from data.granularity import Granularity
+    from scripts.intraday_data_pipeline import run as run_pipeline
+
+    try:
+        gran = Granularity.from_str(body.period)
+    except (ValueError, KeyError) as exc:
+        raise APIError(f"非法 period: {body.period}", code=Code.INVALID_INPUT) from exc
+    if gran == Granularity.DAILY:
+        raise APIError("此端点仅用于分钟级；日线请走 /api/data/refresh", code=Code.INVALID_INPUT)
+
+    codes = list(body.codes) if body.codes else None
+    try:
+        stats = run_pipeline(
+            granularity=gran,
+            codes=codes,
+            lookback_days=body.lookback_days,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("intraday refresh 失败")
+        raise APIError(f"intraday refresh failed: {exc!s}", code=Code.INTERNAL_ERROR) from exc
+
+    payload = stats.as_dict()
+    payload["success"] = stats.failed == 0
+    return success(payload)
+
+
 __all__ = ["router"]

@@ -11,6 +11,8 @@ import { api, subscribeSSE } from "@/lib/api";
 import { formatAmount, formatRelativeTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import type {
+  IntradayScanResult,
+  IntradaySignalRow,
   ListResult,
   ScanResult,
   ScanRunSummary,
@@ -34,7 +36,7 @@ import {
 } from "@/components/domain/States";
 import { StockLink } from "@/components/domain/StockLink";
 
-type TabId = "today" | "pending" | "history";
+type TabId = "today" | "pending" | "history" | "intraday";
 
 interface ScanProgressState {
   current: number;
@@ -76,6 +78,14 @@ export default function SignalsPage() {
   const today = useQuery({
     queryKey: ["signals", "today"],
     queryFn: () => api<ScanResult>("/api/signals/today"),
+  });
+
+  // Sprint 16 — 盘中信号（10s 自动刷新；只在盘中 tab 激活时频繁刷）
+  const intraday = useQuery({
+    queryKey: ["signals", "intraday", "today"],
+    queryFn: () => api<IntradayScanResult>("/api/signals/intraday/today"),
+    refetchInterval: tab === "intraday" ? 10_000 : 60_000,
+    staleTime: 5_000,
   });
 
   // 虚拟时钟 / 数据缓存最后日期 —— 用于扫描页 banner 提示数据滞后
@@ -217,7 +227,7 @@ export default function SignalsPage() {
 
       {/* KPI Strip */}
       {today.data && (
-        <KPIStrip cols={4}>
+        <KPIStrip cols={5}>
           <KPI
             label="今日信号"
             value={String(
@@ -235,6 +245,17 @@ export default function SignalsPage() {
             label="拦截"
             value={<span className="text-down">{today.data.blocked}</span>}
             hint="风控规则命中"
+          />
+          <KPI
+            label="盘中信号"
+            value={
+              <span className="text-accent">{intraday.data?.total ?? 0}</span>
+            }
+            hint={
+              intraday.data?.scan_at
+                ? `最近 ${formatRelativeTime(intraday.data.scan_at)}`
+                : "未运行"
+            }
           />
           <KPI
             label="上次扫描"
@@ -266,6 +287,11 @@ export default function SignalsPage() {
             },
             { id: "pending", label: "待审核" },
             { id: "history", label: "历史" },
+            {
+              id: "intraday",
+              label: "盘中",
+              badge: intraday.data?.total ?? 0,
+            },
           ]}
         />
       </div>
@@ -320,6 +346,14 @@ export default function SignalsPage() {
       </TabPanel>
 
       <TabPanel active={tab === "history"}><HistoryTab /></TabPanel>
+
+      <TabPanel active={tab === "intraday"}>
+        <IntradayTab
+          data={intraday.data}
+          isLoading={intraday.isLoading}
+          error={intraday.error}
+        />
+      </TabPanel>
     </div>
   );
 }
@@ -816,3 +850,175 @@ function HistoryTable({ rows }: { rows: SignalHistoryRow[] }) {
   );
 }
 
+// ─────────────────────────────────────────────────────────── //
+// Sprint 16 — 盘中信号 tab
+// ─────────────────────────────────────────────────────────── //
+function intradayCols(): ResizableColumn<IntradaySignalRow>[] {
+  return [
+    {
+      key: "run_at",
+      header: "扫描时间",
+      width: 150,
+      cell: (r) => (
+        <span className="mono text-ink-tertiary">
+          {r.run_at?.replace("T", " ") ?? "—"}
+        </span>
+      ),
+    },
+    {
+      key: "granularity",
+      header: "粒度",
+      width: 70,
+      cell: (r) => (
+        <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-accent tracking-wider">
+          {r.granularity ?? "—"}
+        </span>
+      ),
+    },
+    {
+      key: "type",
+      header: "方向",
+      width: 90,
+      cell: (r) => (
+        <span
+          className={cn(
+            "mono text-[10px] px-1.5 h-4 inline-flex items-center tracking-wider",
+            r.blocked
+              ? "border border-down/40 text-down bg-base"
+              : r.type === "BUY"
+                ? "bg-up/15 text-up"
+                : r.type === "SELL"
+                  ? "bg-down/15 text-down"
+                  : "bg-elevated text-ink-secondary",
+          )}
+        >
+          {r.blocked ? `BLK·${r.type}` : r.type}
+        </span>
+      ),
+    },
+    {
+      key: "code",
+      header: "代码",
+      width: 90,
+      cell: (r) => (
+        <StockLink
+          code={r.code}
+          highlightDate={r.run_at?.slice(0, 10)}
+          highlightLabel={r.type}
+        />
+      ),
+    },
+    {
+      key: "name",
+      header: "名称",
+      width: 130,
+      cell: (r) =>
+        r.name ? (
+          <StockLink
+            code={r.code}
+            name={r.name}
+            show="name"
+            highlightDate={r.run_at?.slice(0, 10)}
+            highlightLabel={r.type}
+          />
+        ) : (
+          <span className="text-ink-tertiary">—</span>
+        ),
+    },
+    {
+      key: "price",
+      header: "价格",
+      width: 90,
+      align: "right",
+      cell: (r) => (
+        <span className="mono">
+          {r.price == null ? "—" : formatAmount(r.price, "RMB")}
+        </span>
+      ),
+    },
+    {
+      key: "sltp",
+      header: "SL/TP",
+      width: 110,
+      align: "right",
+      cell: (r) =>
+        r.stop_loss != null || r.take_profit != null ? (
+          <span className="mono text-[10.5px] whitespace-nowrap">
+            <span className="text-down">
+              {r.stop_loss != null ? r.stop_loss.toFixed(2) : "—"}
+            </span>
+            <span className="text-ink-tertiary mx-0.5">/</span>
+            <span className="text-up">
+              {r.take_profit != null ? r.take_profit.toFixed(2) : "—"}
+            </span>
+          </span>
+        ) : (
+          <span className="text-ink-muted">—</span>
+        ),
+    },
+    {
+      key: "strategy",
+      header: "策略",
+      width: 130,
+      cell: (r) => (
+        <span className="mono text-ink-tertiary truncate">
+          {r.strategy ?? "—"}
+        </span>
+      ),
+    },
+    {
+      key: "reason",
+      header: "理由",
+      width: 220,
+      cell: (r) => (
+        <span className="text-ink-secondary truncate">
+          {r.blocked
+            ? `${r.risk_rule ?? "RISK"} · ${r.risk_reason ?? ""}`
+            : (r.reason ?? "—")}
+        </span>
+      ),
+    },
+  ];
+}
+
+function IntradayTab({
+  data,
+  isLoading,
+  error,
+}: {
+  data: IntradayScanResult | undefined;
+  isLoading: boolean;
+  error: unknown;
+}) {
+  return (
+    <Frame
+      title="盘中信号"
+      meta={
+        data
+          ? `${data.total} 条 · ${data.scan_at ? formatRelativeTime(data.scan_at) : "—"}`
+          : "10s 自动刷新"
+      }
+    >
+      {isLoading && <SectionSkeleton height={200} />}
+      {error ? <ErrorBanner error={error} /> : null}
+      {data && data.items.length === 0 && (
+        <EmptyState
+          title="无盘中信号"
+          description="盘中扫描尚未产生信号；可在后端调 /api/signals/scan-intraday 触发"
+        />
+      )}
+      {data && data.items.length > 0 && (
+        <div className="overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-440px)] min-h-[300px]">
+          <ResizableTable
+            storageKey="signals.intraday"
+            columns={intradayCols()}
+            rows={data.items}
+            rowKey={(r) => r.id}
+            rowHeightPx={28}
+            rowClassName={(r) => (r.blocked ? "hatch" : undefined)}
+          />
+        </div>
+      )}
+    </Frame>
+  );
+}

@@ -354,6 +354,73 @@ def runs(limit: int = Query(30, ge=1, le=200)) -> Envelope:
 
 
 # ---------------------------------------------------------------------- #
+# Sprint 16 Task 89 — Intraday signals
+# ---------------------------------------------------------------------- #
+@router.get(
+    "/intraday/today",
+    response_model=Envelope,
+    summary="今日盘中信号（kind=intraday，按 run_at 倒序）",
+)
+def intraday_today() -> Envelope:
+    """查 ``signals.db kind=intraday`` 中 today_str() 起的全部信号."""
+    items = get_default_store().list_signals(
+        kind="intraday",
+        since=today_str(),
+        limit=200,
+    )
+    return success(
+        {
+            "items": items,
+            "total": len(items),
+            "scan_at": today_str(),
+            "source": "signals.db kind=intraday",
+        }
+    )
+
+
+class ScanIntradayRequest(BaseModel):
+    period: str = Field("5min", description="粒度：1min/5min/15min/30min/60min")
+    push: bool = True
+    pull_data_first: bool = True
+
+
+@router.post(
+    "/scan-intraday",
+    response_model=Envelope,
+    summary="立即跑一次盘中信号扫描（同步）",
+)
+def scan_intraday(body: ScanIntradayRequest) -> Envelope:
+    """同步调用 ``scripts.intraday_signal_scan.run``.
+
+    ``pull_data_first=True`` 时会先内嵌一次数据拉取（``intraday_data_pipeline``
+    lookback 2 天）；若调用方刚刚 refresh 过，可置 False 节省 RTT。
+    """
+    from data.granularity import Granularity
+    from scripts.intraday_signal_scan import run as run_scan
+
+    try:
+        gran = Granularity.from_str(body.period)
+    except (ValueError, KeyError) as exc:
+        raise APIError(f"非法 period: {body.period}", code=Code.INVALID_INPUT) from exc
+    if gran == Granularity.DAILY:
+        raise APIError("此端点仅用于分钟级", code=Code.INVALID_INPUT)
+
+    try:
+        stats = run_scan(
+            granularity=gran,
+            push=body.push,
+            pull_data_first=body.pull_data_first,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("intraday scan 失败")
+        raise APIError(f"intraday scan failed: {exc!s}", code=Code.INTERNAL_ERROR) from exc
+
+    payload = stats.as_dict()
+    payload["success"] = stats.failed == 0
+    return success(payload)
+
+
+# ---------------------------------------------------------------------- #
 # Helpers
 # ---------------------------------------------------------------------- #
 def _serialize(sig: dict[str, Any]) -> dict[str, Any]:

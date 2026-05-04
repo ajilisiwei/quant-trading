@@ -15,6 +15,23 @@ interface Props {
   highlightDate?: string | null;
   /** highlight marker 的标签文字（出现在 marker 顶部） */
   highlightLabel?: string;
+  /**
+   * X 轴日期格式：
+   * - ``"date"`` (默认)：``r.date`` 视为 ``YYYY-MM-DD``，原样显示
+   * - ``"datetime"``：``r.date`` 视为 ISO datetime（如 ``2026-04-30T14:00:00``），
+   *   X 轴显示 ``MM-DD HH:mm`` 短格式 / tooltip 同上
+   */
+  xAxisFormat?: "date" | "datetime";
+}
+
+function formatTick(d: string, fmt: "date" | "datetime"): string {
+  if (fmt === "datetime") {
+    // "2026-04-30T14:00:00" -> "04-30 14:00"
+    const [date, time] = d.split("T");
+    if (!date || !time) return d;
+    return `${date.slice(5)} ${time.slice(0, 5)}`;
+  }
+  return d;
 }
 
 /**
@@ -31,6 +48,7 @@ export function CandleChart({
   className,
   highlightDate,
   highlightLabel,
+  xAxisFormat = "date",
 }: Props) {
   // 取数据窗口：默认尾部 tail 根；highlight 时改为以 highlight 为中心 ±45 根
   // —— 防止 highlight 在很久以前时整张图变成长史窗、密度过高
@@ -251,7 +269,9 @@ export function CandleChart({
               fontFamily="Geist Mono, monospace"
               style={{ paintOrder: "stroke", stroke: "#08090A", strokeWidth: 3 }}
             >
-              {data[highlightIdx]?.date}
+              {data[highlightIdx]
+                ? formatTick(data[highlightIdx].date, xAxisFormat)
+                : ""}
             </text>
           </g>
         )}
@@ -264,7 +284,7 @@ export function CandleChart({
           fill="#6B7280"
           fontFamily="Geist Mono, monospace"
         >
-          {data[0]?.date}
+          {data[0] ? formatTick(data[0].date, xAxisFormat) : ""}
         </text>
         <text
           x={W - padR}
@@ -274,14 +294,18 @@ export function CandleChart({
           textAnchor="end"
           fontFamily="Geist Mono, monospace"
         >
-          {data[data.length - 1]?.date}
+          {data[data.length - 1]
+            ? formatTick(data[data.length - 1].date, xAxisFormat)
+            : ""}
         </text>
       </svg>
 
       {/* tooltip */}
       {hover !== null && data[hover] && (
         <div className="pointer-events-none absolute top-2 right-2 bg-elevated border border-line-subtle px-2.5 py-1.5 mono text-[10.5px] leading-tight space-y-0.5 min-w-[160px]">
-          <div className="text-ink-tertiary">{data[hover].date}</div>
+          <div className="text-ink-tertiary">
+            {formatTick(data[hover].date, xAxisFormat)}
+          </div>
           <RowKv k="O" v={data[hover].open.toFixed(2)} />
           <RowKv k="H" v={data[hover].high.toFixed(2)} />
           <RowKv k="L" v={data[hover].low.toFixed(2)} />

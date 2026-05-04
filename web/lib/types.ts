@@ -875,3 +875,45 @@ export interface LLMTool {
   description: string;
   schema: Record<string, unknown>;
 }
+
+// ─────────────────────────────────────────────────────────── //
+// Sprint 16 — Intraday (minute-level)
+// ─────────────────────────────────────────────────────────── //
+export type IntradayPeriod = "5min" | "15min" | "30min" | "60min";
+/** 行情图粒度（含日线 + 分钟级）—— 用于 CandleChart 切换 */
+export type ChartGranularity = "daily" | IntradayPeriod;
+
+/** 单根分钟 K（与 /api/market/stocks/{code}/intraday 返回的 item 对齐） */
+export interface IntradayBar {
+  /** ISO datetime 字符串，含时分（如 "2026-04-30T14:00:00"） */
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+  amount: number;
+  change_pct: number;
+}
+
+export interface IntradayData {
+  code: string;
+  period: IntradayPeriod;
+  days: number;
+  total: number;
+  items: IntradayBar[];
+  source: string;
+}
+
+/** 盘中信号一行（/api/signals/intraday/today.items）—— SignalHistoryRow + intraday 标记 */
+export interface IntradaySignalRow extends SignalHistoryRow {
+  kind: "intraday";
+  granularity: IntradayPeriod;
+}
+
+export interface IntradayScanResult {
+  items: IntradaySignalRow[];
+  total: number;
+  scan_at?: string | null;
+  source?: string;
+}

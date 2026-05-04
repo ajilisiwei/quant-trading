@@ -190,6 +190,68 @@ def stock_daily(
     )
 
 
+@router.get(
+    "/stocks/{code}/intraday",
+    response_model=Envelope,
+    summary="单股分钟级 K 线（5min/15min/30min/60min/1min）",
+)
+def stock_intraday(
+    code: str,
+    period: str = Query("5min", description="粒度：1min/5min/15min/30min/60min"),
+    days: int = Query(10, ge=1, le=90, description="取最近 N 天"),
+) -> Envelope:
+    """读 ``data/intraday/<period>/<code>.parquet``，返回最近 ``days`` 天的全部 bar.
+
+    数据不存在时返回空 ``items``，不抛 404（与 daily 端点的"必须存在"语义不同：
+    intraday 是按需扩展的，前端可以发现"该股没有该粒度数据"再触发 refresh）。
+    """
+    from data.feed import get_default_feed
+    from data.granularity import Granularity
+    from utils.clock import now as clock_now
+
+    if not code.isdigit() or len(code) != 6:
+        raise APIError("code 需为 6 位数字", code=Code.INVALID_INPUT)
+    try:
+        gran = Granularity.from_str(period)
+    except (ValueError, KeyError) as exc:
+        raise APIError(f"非法 period: {period}", code=Code.INVALID_INPUT) from exc
+    if gran == Granularity.DAILY:
+        raise APIError("此端点仅用于分钟级；日线请走 /stocks/{code}/daily", code=Code.INVALID_INPUT)
+
+    feed = get_default_feed()
+    # 取一个足够大的 count 上限，由 days * bars_per_day 推导
+    count = days * gran.bars_per_day + 16  # 余量防止首尾不齐
+    df = feed.get_recent_bars(code, gran, count=count, end_time=clock_now())
+
+    items: list[dict[str, Any]] = []
+    if not df.empty:
+        # 二次按 days 截断（按真实日期窗口）
+        cutoff = pd.Timestamp(clock_now()).normalize() - pd.Timedelta(days=days)
+        df = df[df["date"] >= cutoff].reset_index(drop=True)
+        for _, r in df.iterrows():
+            items.append(
+                {
+                    "date": pd.Timestamp(r["date"]).isoformat(),
+                    "open": float(r["open"]),
+                    "high": float(r["high"]),
+                    "low": float(r["low"]),
+                    "close": float(r["close"]),
+                    "volume": float(r.get("volume", 0)),
+                    "amount": float(r.get("amount", 0)) if "amount" in df.columns else 0.0,
+                    "change_pct": float(r.get("change_pct", 0)) if "change_pct" in df.columns else 0.0,
+                }
+            )
+    return success(
+        {
+            "code": code,
+            "period": gran.value,
+            "items": items,
+            "total": len(items),
+            "source": "parquet",
+        }
+    )
+
+
 _INDEX_CACHE: dict[str, Any] = {"ts": 0.0, "items": []}
 _INDEX_TTL = 60.0  # 秒
 

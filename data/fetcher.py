@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
+from datetime import datetime
 from functools import wraps
 from typing import Any, TypeVar
 
@@ -16,6 +17,7 @@ import akshare as ak
 import pandas as pd
 
 from config.settings import get_settings
+from data.granularity import Granularity
 
 logger = logging.getLogger(__name__)
 
@@ -227,3 +229,134 @@ def fetch_daily(
 
     df = df[_DAILY_OUTPUT_COLUMNS].sort_values("date").reset_index(drop=True)
     return df
+
+
+# ---------------------------------------------------------------------- #
+# 多粒度（含分钟级）拉取 —— Sprint 16
+# ---------------------------------------------------------------------- #
+_INTRADAY_OUTPUT_COLUMNS: list[str] = [
+    "date",      # 时间戳（bar 起始时刻）
+    "open",
+    "high",
+    "low",
+    "close",
+    "volume",
+    "amount",
+    "change_pct",
+]
+
+_INTRADAY_COLUMN_MAP: dict[str, str] = {
+    "时间": "date",
+    "开盘": "open",
+    "收盘": "close",
+    "最高": "high",
+    "最低": "low",
+    "涨跌幅": "change_pct",
+    "成交量": "volume",
+    "成交额": "amount",
+}
+
+
+@_retry
+def _fetch_intraday(
+    stock_code: str,
+    granularity: Granularity,
+    start_datetime: str,
+    end_datetime: str,
+    adjust: str = "qfq",
+) -> pd.DataFrame:
+    """拉单只股票的分钟级 K 线（AKShare ``stock_zh_a_hist_min_em``）.
+
+    :param granularity: 必须是分钟级（``MIN_*``）
+    :param start_datetime / end_datetime: ``YYYY-MM-DD HH:MM:SS`` 格式
+    :returns: 标准化 DataFrame，列见 :data:`_INTRADAY_OUTPUT_COLUMNS`
+    """
+    if granularity == Granularity.DAILY:
+        raise ValueError("DAILY 请走 fetch_daily / fetch_kline(...,DAILY)")
+
+    raw = ak.stock_zh_a_hist_min_em(
+        symbol=stock_code,
+        period=granularity.akshare_period,
+        start_date=start_datetime,
+        end_date=end_datetime,
+        adjust=adjust,
+    )
+
+    if raw is None or raw.empty:
+        logger.warning(
+            "%s %s 在 %s ~ %s 区间无数据",
+            stock_code, granularity.value, start_datetime, end_datetime,
+        )
+        return pd.DataFrame(columns=_INTRADAY_OUTPUT_COLUMNS)
+
+    df = raw.rename(columns=_INTRADAY_COLUMN_MAP).copy()
+    df["date"] = pd.to_datetime(df["date"])
+    # 兜底：极少数情况 change_pct 为 NaN（首条 bar），填 0
+    if "change_pct" in df.columns:
+        df["change_pct"] = pd.to_numeric(
+            df["change_pct"], errors="coerce"
+        ).fillna(0.0).round(3)
+    else:
+        df["change_pct"] = 0.0
+
+    # 部分粒度 amount 字段可能缺失（极少见）—— 兜底
+    if "amount" not in df.columns:
+        df["amount"] = 0.0
+
+    df = (
+        df[_INTRADAY_OUTPUT_COLUMNS]
+        .sort_values("date")
+        .reset_index(drop=True)
+    )
+    return df
+
+
+def fetch_kline(
+    stock_code: str,
+    *,
+    granularity: Granularity = Granularity.DAILY,
+    start_date: str,
+    end_date: str,
+    adjust: str = "qfq",
+) -> pd.DataFrame:
+    """统一行情拉取入口（日线 + 分钟级），Sprint 16 替代旧 :func:`fetch_daily`.
+
+    :param stock_code: 6 位代码
+    :param granularity: ``Granularity.DAILY`` / ``MIN_5`` 等
+    :param start_date / end_date:
+        - DAILY: ``YYYYMMDD`` 格式
+        - 分钟级: ``YYYY-MM-DD`` 或 ``YYYY-MM-DD HH:MM:SS``（自动补 09:30:00 / 15:00:00）
+    :param adjust: ``qfq`` / ``hfq`` / ``""``
+    :returns: 标准化 DataFrame，列至少包含
+        ``[date, open, high, low, close, volume, amount, change_pct]``，按时间升序
+    """
+    if not stock_code or not stock_code.isdigit() or len(stock_code) != 6:
+        raise ValueError(f"非法的 A 股代码: {stock_code!r}")
+
+    if granularity == Granularity.DAILY:
+        return fetch_daily(
+            stock_code,
+            start_date=start_date,
+            end_date=end_date,
+            adjust=adjust,
+        )
+
+    # 分钟级：补全时分秒
+    def _ensure_dt(s: str, default_time: str) -> str:
+        if " " in s:
+            return s
+        # 用户传 "2026-05-04" → 补 09:30:00 / 15:00:00
+        if "-" not in s and len(s) == 8:
+            # YYYYMMDD → YYYY-MM-DD
+            s = f"{s[:4]}-{s[4:6]}-{s[6:]}"
+        return f"{s} {default_time}"
+
+    start_dt = _ensure_dt(start_date, "09:30:00")
+    end_dt = _ensure_dt(end_date, "15:00:00")
+    return _fetch_intraday(
+        stock_code,
+        granularity=granularity,
+        start_datetime=start_dt,
+        end_datetime=end_dt,
+        adjust=adjust,
+    )
