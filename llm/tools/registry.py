@@ -325,6 +325,131 @@ ALL_TOOLS: dict[str, ToolEntry] = {
         },
         handler=h.replay_strategy,
     ),
+    # ─── Sprint 16-B  消息面 / 财报类工具 (5 个) ──────────────────────── #
+    "get_company_financials": make_tool(
+        id="get_company_financials",
+        description=(
+            "获取一只 A 股最近 4 期财报核心指标（营收 / 净利润 / EPS / ROE / 毛利率 / 净利率 + 同比增速）。"
+            "用户问「茅台最近一份财报」「002594 的业绩」「ROE 多少」时**必须调用**，禁止凭训练记忆。"
+            "返回字段带 ``period`` (YYYY-MM-DD) + ``source``，回答时引用要标注期间."
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "pattern": "^[0-9]{6}$",
+                    "description": "6 位股票代码",
+                },
+            },
+            "required": ["code"],
+            "additionalProperties": False,
+        },
+        handler=h.get_company_financials,
+    ),
+    "get_company_info": make_tool(
+        id="get_company_info",
+        description=(
+            "获取一只 A 股的基本资料（行业 / 上市日 / 总市值 / 总股本）+ 所属概念板块列表。"
+            "用户问「002245 蔚蓝锂芯所属概念有哪些」「茅台属于什么行业」时调用，"
+            "不要凭训练记忆列举板块（板块名称 / 成分会变化）。"
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "pattern": "^[0-9]{6}$",
+                    "description": "6 位股票代码",
+                },
+            },
+            "required": ["code"],
+            "additionalProperties": False,
+        },
+        handler=h.get_company_info,
+    ),
+    "get_sector_news": make_tool(
+        id="get_sector_news",
+        description=(
+            "拉某个行业 / 板块 / 概念 最近 N 天的新闻资讯。"
+            "用户问「白酒板块最近怎么样」「电池板块有什么新闻」时**必须调用**。"
+            "结合 ``get_sector_overview``（价格表现）+ 本工具（消息面）一起回答，更全面。"
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "sector": {
+                    "type": "string",
+                    "description": "板块 / 概念名（如 \"白酒\" / \"锂电池\" / \"光伏\"）",
+                },
+                "days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 30,
+                    "default": 7,
+                    "description": "回看天数；默认 7 天",
+                },
+            },
+            "required": ["sector"],
+            "additionalProperties": False,
+        },
+        handler=h.get_sector_news,
+    ),
+    "get_macro_news": make_tool(
+        id="get_macro_news",
+        description=(
+            "拉宏观 / 政策 / 行业 类最近 N 天财经头条（财联社主流）。"
+            "category 取 ``policy`` / ``macro`` / ``industry``：政策（央行降准 / 财政刺激）/ "
+            "宏观数据（GDP / CPI / PMI）/ 行业政策（白皮书 / 规划）。"
+            "用户问「最近有什么新政」「央行最近怎么了」「最近 CPI 多少」时调用。"
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string",
+                    "enum": ["policy", "macro", "industry"],
+                    "default": "policy",
+                    "description": "类别：policy 政策 / macro 宏观数据 / industry 行业政策",
+                },
+                "days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 30,
+                    "default": 7,
+                },
+            },
+            "additionalProperties": False,
+        },
+        handler=h.get_macro_news,
+    ),
+    "get_stock_news": make_tool(
+        id="get_stock_news",
+        description=(
+            "拉某只 A 股最近 N 天的资讯 + 公告（个股新闻 + 巨潮公告）。"
+            "用户问「600519 最近怎么了」「002594 有什么新闻」「最近公告」时**必须调用**，"
+            "禁止凭训练记忆列举新闻 / 公告（时间会过期）。每条带 ``publish_at`` + ``source`` + 可选 ``url``。"
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "pattern": "^[0-9]{6}$",
+                    "description": "6 位股票代码",
+                },
+                "days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 30,
+                    "default": 7,
+                },
+            },
+            "required": ["code"],
+            "additionalProperties": False,
+        },
+        handler=h.get_stock_news,
+    ),
 }
 
 

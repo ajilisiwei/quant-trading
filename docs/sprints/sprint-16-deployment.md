@@ -16,6 +16,21 @@
 
 > **说明**：`9-11,13-14` 表示 9 点到 11 点的所有 5 分钟刻度（9:00、9:05、…11:55）和 13 点到 14 点（13:00…14:55）。这覆盖了 A 股 9:30-11:30 + 13:00-15:00 的交易时段，多扫几次没坏处（无新数据时空跑就跳过）。
 
+## 1.5 模块 B（AI 问股消息面）
+
+模块 B **不需要新 cron**——5 个工具按 LLM 调用即时拉数据 + 本地缓存：
+
+| 工具 | 缓存 TTL | AKShare 接口 |
+|---|---|---|
+| `get_company_financials(code)` | 4 小时 | `stock_financial_abstract` |
+| `get_company_info(code)` | 24 小时 | `stock_individual_info_em` + `stock_board_concept_*` |
+| `get_sector_news(sector, days)` | 30 分钟 | `stock_news_main_cx` + `stock_news_em` |
+| `get_macro_news(category, days)` | 1 小时 | `stock_news_main_cx`（关键字过滤） |
+| `get_stock_news(code, days)` | 1 小时 | `stock_news_em` + `stock_zh_a_disclosure_report_cninfo` |
+
+缓存路径：`data/cache/<namespace>/<key>.json`，详见 `data/cache.py`.
+失败兜底：每个工具异常时返回 `{"error": ..., "source": ...}`，LLM 看到会自然降级回复。
+
 ## 2. 新环境变量（已写入 `.env.example`）
 
 | Key | 默认 | 用途 |

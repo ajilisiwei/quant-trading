@@ -171,7 +171,7 @@ export default function ChatPage() {
             <div className="overflow-y-auto max-h-[calc(100vh-360px)] min-h-[300px] flex flex-col gap-3 pt-1">
               {detail.isLoading && activeId !== null && <SectionSkeleton height={120} />}
               {(!activeId || visibleMessages.length === 0) && !ask.isPending && (
-                <EmptyHint />
+                <EmptyHint onPick={(q) => setInput(q)} />
               )}
               {visibleMessages.map((m) => (
                 <MessageRow key={m.id} message={m} />
@@ -402,12 +402,41 @@ function PendingRow() {
   );
 }
 
-function EmptyHint() {
+const EXAMPLE_PROMPTS: { label: string; prompt: string }[] = [
+  { label: "价量", prompt: "600519 现在怎么样？" },
+  { label: "信号", prompt: "今天有什么 BUY 信号？" },
+  { label: "账户", prompt: "保守账户表现如何？" },
+  { label: "财报", prompt: "茅台最近一份财报怎么样？" },
+  { label: "板块", prompt: "白酒板块最近有什么消息和走势？" },
+  { label: "概念", prompt: "002245 蔚蓝锂芯 所属概念有哪些？" },
+  { label: "政策", prompt: "最近有什么宏观政策？" },
+  { label: "公告", prompt: "600519 最近有什么公告？" },
+];
+
+function EmptyHint({ onPick }: { onPick: (q: string) => void }) {
   return (
-    <EmptyState
-      title="发起一段对话"
-      description='例如「600519 现在怎么样？」「今天有什么 BUY 信号？」「保守账户表现如何？」'
-    />
+    <div className="flex flex-col items-center justify-center min-h-[280px] py-6 px-4 gap-4">
+      <EmptyState
+        title="发起一段对话"
+        description="点下方任意快捷问句，或直接键入。"
+      />
+      <div className="flex flex-wrap gap-1.5 max-w-[680px] justify-center">
+        {EXAMPLE_PROMPTS.map((ex) => (
+          <button
+            key={ex.prompt}
+            type="button"
+            onClick={() => onPick(ex.prompt)}
+            className="group flex items-center gap-1.5 h-7 px-2.5 mono text-[11px] border border-line-subtle hover:border-accent text-ink-secondary hover:text-accent transition-colors"
+            title={ex.prompt}
+          >
+            <span className="text-[9.5px] tracking-wider text-ink-muted group-hover:text-accent">
+              {ex.label.toUpperCase()}
+            </span>
+            <span className="truncate max-w-[260px]">{ex.prompt}</span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 

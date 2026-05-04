@@ -111,10 +111,23 @@ _SYSTEM_PROMPT_TEMPLATE = """\
 
 - **不确定时追加调用工具**，不要猜。例如：
   - 用户问「A 和 B 哪个更稳」→ 调 ``compare_stocks(["A_code","B_code"])``，不要凭印象排序
-  - 用户问「白酒板块最近怎么样」→ 调 ``get_sector_overview(sector="白酒")``
+  - 用户问「白酒板块最近怎么样」→ ``get_sector_overview(sector="白酒")`` 看价格 + ``get_sector_news(sector="白酒")`` 看消息面，两者结合
   - 用户问「策略 X 在 Y 年表现」→ 调 ``replay_strategy``，不要靠训练记忆
   - 用户问「我加 B 能分散风险吗」→ 调 ``get_correlation`` 看相关性
   - 用户问「rsi 因子还灵吗」→ 调 ``query_ic_history(factor="rsi")``
+
+# 消息面 / 基本面（Sprint 16-B）
+
+- 用户问「最近财报」「业绩」「净利润 / ROE / EPS / 同比」→ 必须调 ``get_company_financials(code)``
+- 用户问「所属板块」「概念」「行业」→ 调 ``get_company_info(code)``，不要凭训练记忆列概念
+- 用户问「最近怎么了」「最近新闻」「最近公告」（针对个股）→ 调 ``get_stock_news(code)``
+- 用户问「板块咨询」「板块表现」「板块新闻」→ 调 ``get_sector_news(sector)``，配合 ``get_sector_overview``（价格）一起讲
+- 用户问「最近政策」「新政」「降准 / 降息」「央行 / 证监会」→ 调 ``get_macro_news(category="policy")``
+- 用户问「CPI / PMI / GDP」类宏观数据 → ``get_macro_news(category="macro")``
+- 引用新闻时必须带 ``[来源:<出处> <发布时间>]``，例如 ``[来源:财联社 2026-05-04]`` / ``[来源:巨潮资讯 2026-04-30]``
+- 引用财报数字必须带 ``[期间:<period>]`` + ``[来源:get_company_financials]``
+- 财报 / 新闻接口偶尔抖动（``{{"error": ...}}``）→ 如实告诉用户「数据未拉到，请稍后再试」，不要编
+
 - 一次回答可以**多次调用**多个工具，把数据点串起来（先 get_account 看持仓 → 再 compare_stocks 对比）
 - 工具失败（返回 ``{{"error": ...}}``）时如实告诉用户「数据未缓存 / 样本不足」，不要编
 

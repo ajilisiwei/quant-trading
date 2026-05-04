@@ -834,3 +834,126 @@ def replay_strategy(args: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         logger.exception("replay_strategy 失败")
         return _err("replay_strategy", f"内部异常: {exc!s}")
+
+
+# ====================================================================== #
+# Sprint 16-B  消息面 / 财报类工具
+# ====================================================================== #
+from data.cache import JSONCache  # noqa: E402
+
+_FINANCIALS_CACHE = JSONCache("financials", ttl_seconds=4 * 3600)
+_INFO_CACHE = JSONCache("company_info", ttl_seconds=24 * 3600)
+_SECTOR_NEWS_CACHE = JSONCache("sector_news", ttl_seconds=30 * 60)
+_MACRO_NEWS_CACHE = JSONCache("macro_news", ttl_seconds=60 * 60)
+_STOCK_NEWS_CACHE = JSONCache("stock_news", ttl_seconds=60 * 60)
+
+
+def _validate_code(args: dict[str, Any], tool: str) -> tuple[str, dict[str, Any] | None]:
+    code = str(args.get("code", "")).strip()
+    if not code or not code.isdigit() or len(code) != 6:
+        return "", _err(tool, f"非法 code: {code!r}（需 6 位数字）")
+    return code, None
+
+
+def get_company_financials(args: dict[str, Any]) -> dict[str, Any]:
+    code, err = _validate_code(args, "get_company_financials")
+    if err:
+        return err
+    try:
+        from data import news_fetcher
+
+        return _FINANCIALS_CACHE.get_or_fetch(
+            code,
+            lambda: news_fetcher.fetch_company_financials(code),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("get_company_financials 失败")
+        return _err("get_company_financials", f"AKShare 调用失败: {exc!s}")
+
+
+def get_company_info(args: dict[str, Any]) -> dict[str, Any]:
+    code, err = _validate_code(args, "get_company_info")
+    if err:
+        return err
+    try:
+        from data import news_fetcher
+
+        return _INFO_CACHE.get_or_fetch(
+            code,
+            lambda: news_fetcher.fetch_company_info(code),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("get_company_info 失败")
+        return _err("get_company_info", f"AKShare 调用失败: {exc!s}")
+
+
+def get_sector_news(args: dict[str, Any]) -> dict[str, Any]:
+    sector = str(args.get("sector", "")).strip()
+    if not sector:
+        return _err("get_sector_news", "缺少 sector（板块名 / 概念名）")
+    try:
+        days = int(args.get("days", 7))
+    except (TypeError, ValueError):
+        days = 7
+    days = max(1, min(days, 30))
+
+    cache_key = f"{sector}__{days}"
+    try:
+        from data import news_fetcher
+
+        return _SECTOR_NEWS_CACHE.get_or_fetch(
+            cache_key,
+            lambda: news_fetcher.fetch_sector_news(sector, days=days),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("get_sector_news 失败")
+        return _err("get_sector_news", f"AKShare 调用失败: {exc!s}")
+
+
+def get_macro_news(args: dict[str, Any]) -> dict[str, Any]:
+    category = str(args.get("category", "policy")).strip().lower() or "policy"
+    if category not in {"policy", "macro", "industry"}:
+        return _err(
+            "get_macro_news",
+            f"非法 category: {category!r}，仅支持 policy / macro / industry",
+        )
+    try:
+        days = int(args.get("days", 7))
+    except (TypeError, ValueError):
+        days = 7
+    days = max(1, min(days, 30))
+
+    cache_key = f"{category}__{days}"
+    try:
+        from data import news_fetcher
+
+        return _MACRO_NEWS_CACHE.get_or_fetch(
+            cache_key,
+            lambda: news_fetcher.fetch_macro_news(category=category, days=days),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("get_macro_news 失败")
+        return _err("get_macro_news", f"AKShare 调用失败: {exc!s}")
+
+
+def get_stock_news(args: dict[str, Any]) -> dict[str, Any]:
+    code, err = _validate_code(args, "get_stock_news")
+    if err:
+        return err
+    try:
+        days = int(args.get("days", 7))
+    except (TypeError, ValueError):
+        days = 7
+    days = max(1, min(days, 30))
+
+    cache_key = f"{code}__{days}"
+    try:
+        from data import news_fetcher
+
+        return _STOCK_NEWS_CACHE.get_or_fetch(
+            cache_key,
+            lambda: news_fetcher.fetch_stock_news(code, days=days),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("get_stock_news 失败")
+        return _err("get_stock_news", f"AKShare 调用失败: {exc!s}")
