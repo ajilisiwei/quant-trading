@@ -172,14 +172,6 @@ function AccountList({
             ))}
           </ul>
         )}
-        <button
-          type="button"
-          onClick={onCreate}
-          className="mt-3 w-full h-8 border border-dashed border-line-subtle hover:border-accent text-[12px] text-ink-tertiary hover:text-accent flex items-center justify-center gap-1.5"
-        >
-          <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
-          新建账户
-        </button>
       </div>
     </Frame>
   );
