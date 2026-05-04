@@ -112,9 +112,10 @@ def evaluate_dsl(
     :param state: 真实 broker 当前 (account, code) 状态
     """
 
-    # 切片到今日（含）
+    # 切片到今日（含）—— 当日 23:59:59，确保盘中 5min bar 也被纳入
     if "date" in df.columns:
-        d = df[pd.to_datetime(df["date"]) <= pd.Timestamp(today)].reset_index(drop=True)
+        cutoff = pd.Timestamp(today) + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)
+        d = df[pd.to_datetime(df["date"]) <= cutoff].reset_index(drop=True)
     else:
         d = df.reset_index(drop=True)
 

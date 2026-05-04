@@ -383,3 +383,57 @@ def test_replay_strategy_requires_all_args():
 
     r = replay_strategy({"code": "600519"})
     assert "error" in r
+
+
+# ---------------------------------------------------------------------- #
+# Sprint 16-A 回归测试：evaluator 在分钟级 bar 上不应该把当日 bar 切掉
+# ---------------------------------------------------------------------- #
+@pytest.mark.unit
+def test_evaluator_includes_intraday_bars_for_today():
+    """evaluator 切片用 ``date <= today`` 时，今日 14:50 的盘中 bar
+    必须保留（之前把 today 解释为 00:00 → 全过滤掉）。
+    """
+    import pandas as pd
+    from datetime import date, datetime
+
+    from strategies.dsl.evaluator import BrokerState, evaluate_dsl
+    from strategies.dsl.spec import validate_dsl_payload
+
+    # 60 根 5min bar 起步 + 当日逐渐走高的 8 根
+    early = pd.date_range("2026-04-29 09:35", periods=60, freq="5min")
+    today_bars = pd.date_range("2026-04-30 14:25", periods=8, freq="5min")
+    df = pd.DataFrame(
+        {
+            "date": list(early) + list(today_bars),
+            "open": [22.5] * 60 + [22.6, 22.61, 22.62, 22.63, 22.66, 22.68, 22.71, 22.68],
+            "high": [22.6] * 60 + [22.65, 22.66, 22.67, 22.68, 22.71, 22.71, 22.72, 22.71],
+            "low":  [22.4] * 60 + [22.55, 22.56, 22.57, 22.58, 22.62, 22.66, 22.67, 22.64],
+            "close": [22.5] * 60 + [22.61, 22.62, 22.63, 22.66, 22.68, 22.71, 22.68, 22.64],
+            "volume": [1000] * 68,
+        }
+    )
+
+    dsl = validate_dsl_payload({
+        "name": "test_intra",
+        "version": 1,
+        "params": {},
+        "entry": {
+            "indicator": "ema",
+            "period": 5,
+            "op": ">",
+            "value": 22.65,
+        },
+        "exit": {
+            "indicator": "ema",
+            "period": 5,
+            "op": "<",
+            "value": 22.40,
+        },
+        "position_sizing": {"type": "fixed_stake", "size": 100},
+    })
+
+    res = evaluate_dsl(dsl, df, date(2026, 4, 30), BrokerState())
+    assert len(res.signals) == 1, (
+        f"应在当日盘中 ema>22.65 触发；实际 {len(res.signals)} 条 signals"
+    )
+    assert res.signals[0].side == "BUY"
