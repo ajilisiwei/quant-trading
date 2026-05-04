@@ -214,6 +214,23 @@ class TestFetchFinancials:
         assert len(result["items"]) == 4
         assert result["items"][0]["eps"] == 3.50
         assert result["items"][0]["revenue_yoy_pct"] == 15.2
+        # 营收 12345*e8 → 转亿后约 123.45
+        assert result["items"][0]["revenue_yi"] == 123.45
+
+    def test_handles_duplicate_indicator_rows(self) -> None:
+        """真实 AKShare 同一指标名可能在多 ``选项`` 分组里重复 → 应去重."""
+        df = _fake_fin_df()
+        # 模拟 AKShare 的常用指标 + 财务比率 双分组场景
+        dup = pd.concat([df, df.iloc[:3]], ignore_index=True)
+        with patch("akshare.stock_financial_abstract", return_value=dup):
+            result = news_fetcher.fetch_company_financials("600519")
+        # 字段是单值，不是 Series 字符串
+        for it in result["items"]:
+            for k in ("revenue_yi", "net_profit_yi", "eps"):
+                v = it[k]
+                assert v is None or isinstance(v, (int, float)), (
+                    f"{k}={v!r} 应该是数字而非 {type(v).__name__}"
+                )
 
     def test_empty_df(self) -> None:
         with patch("akshare.stock_financial_abstract", return_value=pd.DataFrame()):
@@ -275,16 +292,20 @@ class TestFetchCompanyInfo:
 # fetch_sector_news / fetch_macro_news
 # ---------------------------------------------------------------------- #
 def _fake_cx_df(today_titles: list[str]) -> pd.DataFrame:
-    now = pd.Timestamp.now()
+    """模拟 AKShare ``stock_news_main_cx`` 当前返回结构.
+
+    实际字段：``tag`` / ``summary`` / ``url``，没有 publish_time
+    （``url`` 形如 ``https://database.caixin.com/2026-05-04/xxx.html``，
+    fetcher 会从 url 解析日期）.
+    """
+    today = pd.Timestamp.now().strftime("%Y-%m-%d")
     rows = []
     for i, t in enumerate(today_titles):
         rows.append(
             {
-                "tag": t,
-                "content": f"{t} 详细内容...",
-                "pub_time": (now - pd.Timedelta(hours=i)).strftime(
-                    "%Y-%m-%d %H:%M:%S"
-                ),
+                "tag": "周刊提前读",
+                "summary": t,
+                "url": f"https://database.caixin.com/{today}/test{i}.html",
             }
         )
     return pd.DataFrame(rows)

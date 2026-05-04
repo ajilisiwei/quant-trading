@@ -17,6 +17,7 @@ AKShare 接口可能随时变结构 —— fetcher 内部对每个字段做 ``ge
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -40,6 +41,20 @@ def _truncate(text: str | None, n: int = SUMMARY_MAX_CHARS) -> str:
     if len(s) <= n:
         return s
     return s[: n - 1].rstrip() + "…"
+
+
+_CAIXIN_DATE_RE = re.compile(r"caixin\.com/(\d{4}-\d{2}-\d{2})")
+
+
+def _extract_cx_publish(url: str) -> str:
+    """财联社 URL 形如 ``database.caixin.com/2026-05-02/...``.
+
+    没有 publish_time 字段时，从 URL 拿日期作为兜底.
+    """
+    if not url:
+        return ""
+    m = _CAIXIN_DATE_RE.search(str(url))
+    return m.group(1) if m else ""
 
 
 def _isofy(value: Any) -> str:
@@ -125,6 +140,9 @@ def fetch_company_financials(code: str) -> dict[str, Any]:
     parsed.sort(key=lambda x: x[1], reverse=True)
     selected = [name for name, _ in parsed[:FINANCIAL_MAX_PERIODS]]
 
+    # 同一指标名可能在 AKShare 表里出现多次（不同"选项"分组） → 去重保留首条
+    df = df.drop_duplicates(subset=[indicator_col], keep="first")
+
     # 把指标列设为 index，按 selected 抽列
     indexed = df.set_index(indicator_col)
     items: list[dict[str, Any]] = []
@@ -135,27 +153,54 @@ def fetch_company_financials(code: str) -> dict[str, Any]:
 
         def _pick(*names: str) -> Any:
             for n in names:
-                if n in row.index:
-                    v = row[n]
-                    if v is not None and not (isinstance(v, float) and pd.isna(v)):
-                        try:
-                            return float(v)
-                        except (TypeError, ValueError):
-                            return str(v)
+                if n not in row.index:
+                    continue
+                v = row[n]
+                # 极端情况下仍可能是 Series（多个同名 index）→ 取首个
+                if isinstance(v, pd.Series):
+                    v = v.iloc[0] if len(v) else None
+                if v is None or (isinstance(v, float) and pd.isna(v)):
+                    continue
+                try:
+                    return float(v)
+                except (TypeError, ValueError):
+                    return str(v)
             return None
+
+        # 财务数据按"亿元"展示更友好，后端转换避免 LLM 自己除 1e8
+        def _to_yi(x: Any) -> Any:
+            if isinstance(x, (int, float)):
+                return round(x / 1e8, 2)
+            return x
 
         items.append(
             {
                 "period": period,
-                "revenue_yi": _pick("营业总收入", "营业收入"),
-                "net_profit_yi": _pick("归母净利润", "净利润"),
+                "revenue_yi": _to_yi(_pick("营业总收入", "营业收入")),
+                "net_profit_yi": _to_yi(_pick("归母净利润", "净利润")),
                 "eps": _pick("基本每股收益", "摊薄每股收益"),
-                "roe_pct": _pick("净资产收益率(ROE)", "净资产收益率", "ROE"),
-                "gross_margin_pct": _pick("销售毛利率"),
-                "net_margin_pct": _pick("销售净利率", "净利率"),
-                "revenue_yoy_pct": _pick("营业总收入同比增长率", "营业收入同比"),
+                "roe_pct": _pick(
+                    "净资产收益率(ROE)", "净资产收益率", "加权净资产收益率", "ROE"
+                ),
+                "gross_margin_pct": _pick(
+                    "销售毛利率", "毛利率", "销售毛利率(%)"
+                ),
+                "net_margin_pct": _pick(
+                    "销售净利率", "净利率", "销售净利率(%)"
+                ),
+                "revenue_yoy_pct": _pick(
+                    "营业总收入增长率",
+                    "营业收入增长率",
+                    "营业总收入同比增长率",
+                    "营业收入同比增长率",
+                    "营业总收入同比",
+                ),
                 "net_profit_yoy_pct": _pick(
-                    "归母净利润同比增长率", "净利润同比"
+                    "归属母公司净利润增长率",
+                    "归母净利润增长率",
+                    "净利润增长率",
+                    "归母净利润同比增长率",
+                    "净利润同比增长率",
                 ),
             }
         )
@@ -278,45 +323,83 @@ def _resolve_concepts_for_code(code: str) -> list[str]:
 # ---------------------------------------------------------------------- #
 # Tool 3: 板块新闻
 # ---------------------------------------------------------------------- #
-def fetch_sector_news(sector: str, days: int = 7) -> dict[str, Any]:
-    """板块咨询 = 财联社主流头条按关键字过滤 + 板块成分龙头新闻拼合."""
+def _iter_cx_rows() -> list[dict[str, Any]]:
+    """统一适配 ``ak.stock_news_main_cx`` 不同版本的字段差异.
+
+    AKShare 当前实际返回 ``tag`` (分类) / ``summary`` (正文) / ``url`` (含日期)，
+    无 publish_time 字段 → 从 URL 兜底解析日期.
+
+    若失败返回 [].
+    """
     import akshare as ak
 
+    try:
+        df = ak.stock_news_main_cx()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("财联社接口失败: %s", exc)
+        return []
+    if df is None or df.empty:
+        return []
+
+    out: list[dict[str, Any]] = []
+    for _, r in df.iterrows():
+        # 字段名跨版本兜底
+        tag = str(r.get("tag") or r.get("标签") or "")
+        summary_text = str(
+            r.get("summary") or r.get("content") or r.get("摘要") or ""
+        )
+        url = str(r.get("url") or r.get("链接") or "")
+        # 时间字段：优先用接口字段；没有则从 URL 解析
+        pub = _isofy(
+            r.get("pub_time")
+            or r.get("publish_time")
+            or r.get("发布时间")
+            or r.get("时间")
+        )
+        if not pub:
+            pub = _extract_cx_publish(url)
+        # title：tag 通常是"周刊提前读"等分类标签 → 用 summary 首句
+        title_src = summary_text or tag
+        out.append(
+            {
+                "tag": tag,
+                "title_src": title_src,
+                "summary": summary_text or tag,
+                "url": url,
+                "publish_at": pub,
+            }
+        )
+    return out
+
+
+def fetch_sector_news(sector: str, days: int = 7) -> dict[str, Any]:
+    """板块咨询 = 财联社主流头条按关键字过滤 + 板块成分龙头新闻拼合."""
     items: list[dict[str, Any]] = []
 
-    # 1. 财联社主流（按 sector 关键词过滤标题）
-    try:
-        cx = ak.stock_news_main_cx()
-        if cx is not None and not cx.empty:
-            for _, r in cx.iterrows():
-                title = str(r.get("tag") or r.get("title") or r.get("标题") or "")
-                summary = str(r.get("content") or r.get("摘要") or title)
-                pub = _isofy(
-                    r.get("pub_time")
-                    or r.get("publish_time")
-                    or r.get("发布时间")
-                    or r.get("时间")
-                )
-                if sector and sector not in title and sector not in summary:
-                    continue
-                if pub and not _within_days(pub, days):
-                    continue
-                items.append(
-                    {
-                        "title": _truncate(title, 80),
-                        "publish_at": pub,
-                        "source": "财联社",
-                        "summary": _truncate(summary, SUMMARY_MAX_CHARS),
-                    }
-                )
-                if len(items) >= NEWS_MAX_ITEMS:
-                    break
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("财联社新闻失败: %s", exc)
+    # 1. 财联社主流（按 sector 关键词过滤）
+    for r in _iter_cx_rows():
+        hay = f"{r['tag']} {r['summary']}"
+        if sector and sector not in hay:
+            continue
+        if r["publish_at"] and not _within_days(r["publish_at"], days):
+            continue
+        items.append(
+            {
+                "title": _truncate(r["title_src"], 80),
+                "publish_at": r["publish_at"],
+                "source": "财联社",
+                "summary": _truncate(r["summary"], SUMMARY_MAX_CHARS),
+                "url": r["url"],
+            }
+        )
+        if len(items) >= NEWS_MAX_ITEMS:
+            break
 
-    # 2. 板块名直接当作"个股"传给 stock_news_em（板块也支持）
+    # 2. 东方财富板块 / 概念新闻
     if len(items) < NEWS_MAX_ITEMS and sector:
         try:
+            import akshare as ak
+
             df = ak.stock_news_em(symbol=sector)
             if df is not None and not df.empty:
                 for _, r in df.iterrows():
@@ -361,42 +444,28 @@ _CATEGORY_KEYWORDS: dict[str, tuple[str, ...]] = {
 
 def fetch_macro_news(category: str = "policy", days: int = 7) -> dict[str, Any]:
     """宏观/政策新闻 = 财联社头条按 category 关键词过滤."""
-    import akshare as ak
-
     keywords = _CATEGORY_KEYWORDS.get(category) or _CATEGORY_KEYWORDS["policy"]
     items: list[dict[str, Any]] = []
 
-    try:
-        cx = ak.stock_news_main_cx()
-        if cx is not None and not cx.empty:
-            for _, r in cx.iterrows():
-                title = str(r.get("tag") or r.get("title") or r.get("标题") or "")
-                summary = str(r.get("content") or r.get("摘要") or title)
-                pub = _isofy(
-                    r.get("pub_time")
-                    or r.get("publish_time")
-                    or r.get("发布时间")
-                    or r.get("时间")
-                )
-                if pub and not _within_days(pub, days):
-                    continue
-                hay = f"{title} {summary}"
-                matched = next((k for k in keywords if k in hay), None)
-                if not matched:
-                    continue
-                items.append(
-                    {
-                        "title": _truncate(title, 80),
-                        "publish_at": pub,
-                        "category_match": matched,
-                        "source": "财联社",
-                        "summary": _truncate(summary, SUMMARY_MAX_CHARS),
-                    }
-                )
-                if len(items) >= NEWS_MAX_ITEMS:
-                    break
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("macro 新闻失败: %s", exc)
+    for r in _iter_cx_rows():
+        if r["publish_at"] and not _within_days(r["publish_at"], days):
+            continue
+        hay = f"{r['tag']} {r['summary']}"
+        matched = next((k for k in keywords if k in hay), None)
+        if not matched:
+            continue
+        items.append(
+            {
+                "title": _truncate(r["title_src"], 80),
+                "publish_at": r["publish_at"],
+                "category_match": matched,
+                "source": "财联社",
+                "summary": _truncate(r["summary"], SUMMARY_MAX_CHARS),
+                "url": r["url"],
+            }
+        )
+        if len(items) >= NEWS_MAX_ITEMS:
+            break
 
     return {
         "category": category,

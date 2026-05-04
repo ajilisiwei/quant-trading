@@ -16,6 +16,7 @@ import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
 import { Tabs } from "@/components/domain/Tabs";
 import { TabPanel } from "@/components/ui/TabPanel";
+import { Button } from "@/components/ui/Button";
 import { StatusGrid } from "@/components/domain/StatusGrid";
 import {
   ErrorBanner,
@@ -195,24 +196,17 @@ function NotificationsTab() {
           )}
 
           <div className="pt-3 flex items-center gap-3 flex-wrap">
-            <button
-              type="button"
+            <Button
+              variant="primary"
+              leftIcon={<Send strokeWidth={1.5} />}
               disabled={!status.data.configured || test.isPending}
               onClick={() => {
                 setLastResult(null);
                 test.mutate();
               }}
-              className={cn(
-                "h-8 px-3 text-[12px] font-medium flex items-center gap-1.5 transition-colors",
-                status.data.configured
-                  ? "bg-accent hover:bg-accent-hover text-base"
-                  : "bg-elevated text-ink-tertiary cursor-not-allowed border border-line-subtle",
-                test.isPending && "opacity-60",
-              )}
             >
-              <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
               {test.isPending ? "推送中…" : "测试推送"}
-            </button>
+            </Button>
 
             {lastResult && (
               <span
