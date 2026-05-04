@@ -32,6 +32,7 @@ import {
   isBenchmarkStrategy,
 } from "@/components/domain/MultiAccountEquityChart";
 import { Select } from "@/components/domain/Select";
+import { StockLink } from "@/components/domain/StockLink";
 import {
   EmptyState,
   ErrorBanner,
@@ -1213,7 +1214,7 @@ function HistoryList({
     {
       key: "range",
       header: "区间",
-      width: 230,
+      width: 220,
       cell: (it) => {
         const cfg = it.config ?? {};
         return (
@@ -1225,18 +1226,60 @@ function HistoryList({
       },
     },
     {
-      key: "accounts",
-      header: "账户",
-      width: 80,
+      key: "target",
+      header: "标的",
+      width: 110,
+      cell: (it) => {
+        const wl = it.config?.watchlist ?? [];
+        if (!wl.length) {
+          return <span className="text-ink-muted">全 watchlist</span>;
+        }
+        // Sprint 16 单股回放后基本就 1 只；老历史可能多只
+        if (wl.length === 1) {
+          return <StockLink code={String(wl[0])} />;
+        }
+        return (
+          <span className="mono text-ink-secondary truncate" title={wl.join(", ")}>
+            {wl.length} 只
+          </span>
+        );
+      },
+    },
+    {
+      key: "account_names",
+      header: "账户名",
+      width: 200,
+      cell: (it) => {
+        const accs = it.config?.accounts ?? [];
+        if (!accs.length) return <span className="text-ink-muted">—</span>;
+        const names = accs.map((a) => a.name).filter(Boolean);
+        const display = names.slice(0, 3).join(" / ");
+        const tooltip = names.join(", ");
+        return (
+          <span className="text-ink-secondary truncate" title={tooltip}>
+            {display}
+            {names.length > 3 && (
+              <span className="text-ink-muted"> +{names.length - 3}</span>
+            )}
+          </span>
+        );
+      },
+    },
+    {
+      key: "accounts_count",
+      header: "账户数",
+      width: 70,
       align: "right",
       cell: (it) => (
-        <span className="mono">{it.config?.accounts?.length ?? 0}</span>
+        <span className="mono text-ink-tertiary">
+          {it.config?.accounts?.length ?? 0}
+        </span>
       ),
     },
     {
       key: "elapsed",
       header: "耗时",
-      width: 80,
+      width: 70,
       align: "right",
       cell: (it) => (
         <span className="mono text-ink-tertiary">
