@@ -313,7 +313,7 @@ export default function ReplayPage() {
               )}
               <Button
                 variant="primary"
-                leftIcon={<Play strokeWidth={2} />}
+                leftIcon={<Play strokeWidth={2} fill="currentColor" />}
                 onClick={handleStart}
                 disabled={running || formInvalid || startMutation.isPending}
               >

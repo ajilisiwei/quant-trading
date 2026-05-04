@@ -10,6 +10,7 @@ import type {
   NLStrategy,
   NLStrategyDryRun,
   NLStrategyReplay,
+  Strategy,
 } from "@/lib/types";
 import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
@@ -19,58 +20,89 @@ import { useConfirm } from "@/components/ui/ConfirmProvider";
 import { Button } from "@/components/ui/Button";
 import { FormActions } from "@/components/ui/FormActions";
 
+type ActiveSel =
+  | { kind: "ai"; id: number }
+  | { kind: "static"; id: string }
+  | null;
+
 /**
- * 「AI 策略」三栏页面：左 列表 / 中 编辑器 / 右 版本树.
+ * 「交易策略」三栏页面：左 列表（内置 + AI）/ 中 编辑器或只读详情 / 右 版本树.
  *
  * 流程：
- * 1. 左侧列表：每个 name 取最新版（promoted 用 ✓ 标识）
- * 2. 中栏：自然语言输入 → POST /build；选中现有策略可继续 /iterate
- * 3. 右栏：当前 name 的版本树 + 该版本的 replay 历史
+ * 1. 左侧列表：内置 5 条 (kind=static, 只读) + AI 策略每 name 最新版 (kind=ai)
+ * 2. 中栏：选中 AI 策略 → 编辑器 + DSL 详情；选中内置 → 只读说明 + 默认参数
+ * 3. 右栏：仅 AI 策略时显示版本树 + replay 历史；内置时折叠
  */
 export default function StrategiesPage() {
   const qc = useQueryClient();
   const confirm = useConfirm();
-  const [activeId, setActiveId] = useState<number | null>(null);
+  const [active, setActive] = useState<ActiveSel>(null);
   const [draft, setDraft] = useState("");
   const draftRef = useRef<HTMLTextAreaElement | null>(null);
   // 仅首次加载时自动选中第一个策略；用户主动点"新建策略"清空后不再自动跳回
   const initialAutoSelectDone = useRef(false);
+
+  const activeAiId = active?.kind === "ai" ? active.id : null;
+  const activeStaticId = active?.kind === "static" ? active.id : null;
 
   const list = useQuery({
     queryKey: ["llm", "strategies"],
     queryFn: () => api<ListResult<NLStrategy>>("/api/llm/strategy"),
   });
 
+  // 内置策略来自 /api/strategies (kind=static)
+  const registry = useQuery({
+    queryKey: ["strategies", "registry"],
+    queryFn: () => api<{ items: Strategy[]; total: number }>("/api/strategies"),
+  });
+  const staticItems = (registry.data?.items ?? []).filter(
+    (s) => s.kind === "static",
+  );
+
   useEffect(() => {
     if (
       !initialAutoSelectDone.current &&
-      activeId == null &&
+      active == null &&
       list.data?.items.length
     ) {
-      setActiveId(list.data.items[0].id);
+      setActive({ kind: "ai", id: list.data.items[0].id });
+      initialAutoSelectDone.current = true;
+    } else if (
+      !initialAutoSelectDone.current &&
+      active == null &&
+      list.data &&
+      list.data.items.length === 0 &&
+      staticItems.length > 0
+    ) {
+      // 没有 AI 策略时默认选中第一个内置策略
+      setActive({ kind: "static", id: staticItems[0].id });
       initialAutoSelectDone.current = true;
     }
-  }, [list.data, activeId]);
+  }, [list.data, active, staticItems]);
 
   const detail = useQuery({
-    queryKey: ["llm", "strategy", activeId],
-    queryFn: () => api<NLStrategy>(`/api/llm/strategy/${activeId}`),
-    enabled: activeId != null,
+    queryKey: ["llm", "strategy", activeAiId],
+    queryFn: () => api<NLStrategy>(`/api/llm/strategy/${activeAiId}`),
+    enabled: activeAiId != null,
   });
 
   const versions = useQuery({
-    queryKey: ["llm", "strategy", activeId, "versions"],
+    queryKey: ["llm", "strategy", activeAiId, "versions"],
     queryFn: () =>
-      api<ListResult<NLStrategy>>(`/api/llm/strategy/${activeId}/versions`),
-    enabled: activeId != null,
+      api<ListResult<NLStrategy>>(`/api/llm/strategy/${activeAiId}/versions`),
+    enabled: activeAiId != null,
   });
 
   const replays = useQuery({
-    queryKey: ["llm", "strategy", activeId, "replays"],
+    queryKey: ["llm", "strategy", activeAiId, "replays"],
     queryFn: () =>
-      api<ListResult<NLStrategyReplay>>(`/api/llm/strategy/${activeId}/replays`),
-    enabled: activeId != null,
+      api<ListResult<NLStrategyReplay>>(`/api/llm/strategy/${activeAiId}/replays`),
+    enabled: activeAiId != null,
   });
+
+  const activeStaticItem = activeStaticId
+    ? staticItems.find((s) => s.id === activeStaticId) || null
+    : null;
 
   const buildMut = useMutation({
     mutationFn: (description: string) =>
@@ -79,7 +111,7 @@ export default function StrategiesPage() {
         body: { description },
       }),
     onSuccess: (data) => {
-      setActiveId(data.id);
+      setActive({ kind: "ai", id: data.id });
       setDraft("");
       qc.invalidateQueries({ queryKey: ["llm", "strategies"] });
     },
@@ -92,7 +124,7 @@ export default function StrategiesPage() {
         body: { instruction: vars.instruction },
       }),
     onSuccess: (data) => {
-      setActiveId(data.id);
+      setActive({ kind: "ai", id: data.id });
       setDraft("");
       qc.invalidateQueries({ queryKey: ["llm", "strategies"] });
       qc.invalidateQueries({ queryKey: ["llm", "strategy"] });
@@ -112,31 +144,31 @@ export default function StrategiesPage() {
       api(`/api/llm/strategy/${id}`, { method: "DELETE" }),
     onSuccess: (_d, id) => {
       qc.invalidateQueries({ queryKey: ["llm", "strategies"] });
-      if (activeId === id) setActiveId(null);
+      if (activeAiId === id) setActive(null);
     },
   });
 
   const submit = () => {
     if (!draft.trim() || buildMut.isPending || iterateMut.isPending) return;
-    if (activeId == null) {
+    if (activeAiId == null) {
       buildMut.mutate(draft);
     } else {
-      iterateMut.mutate({ parent_id: activeId, instruction: draft });
+      iterateMut.mutate({ parent_id: activeAiId, instruction: draft });
     }
   };
 
   return (
     <div>
       <PageHeader
-        title="AI 策略"
+        title="交易策略"
         badges={
           <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
-            DSL · NO-CODE
+            STATIC + AI
           </span>
         }
         meta={
           <span>
-            AI 生成策略 → 严格 DSL → 编译为 backtrader 子类（无 exec/eval）
+            内置 backtrader 策略 + AI 生成 DSL（编译为 backtrader 子类，无 exec/eval）
           </span>
         }
         actions={
@@ -144,7 +176,7 @@ export default function StrategiesPage() {
             variant="ghost"
             leftIcon={<Plus strokeWidth={1.5} />}
             onClick={() => {
-              setActiveId(null);
+              setActive(null);
               setDraft("");
               initialAutoSelectDone.current = true;
               requestAnimationFrame(() => {
@@ -156,19 +188,20 @@ export default function StrategiesPage() {
               });
             }}
           >
-            新建策略
+            新建 AI 策略
           </Button>
         }
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)_320px] gap-4">
-        {/* 左：列表 */}
+        {/* 左：列表（内置 + AI） */}
         <StrategyList
-          items={list.data?.items ?? []}
-          loading={list.isLoading}
-          activeId={activeId}
-          onSelect={(id) => {
-            setActiveId(id);
+          aiItems={list.data?.items ?? []}
+          staticItems={staticItems}
+          loading={list.isLoading || registry.isLoading}
+          active={active}
+          onSelect={(sel) => {
+            setActive(sel);
             setDraft("");
           }}
           onArchive={async (id, name) => {
@@ -182,94 +215,121 @@ export default function StrategiesPage() {
           }}
         />
 
-        {/* 中：编辑器 + 详情 */}
+        {/* 中：编辑器 + 详情 / 内置只读详情 */}
         <div className="flex flex-col gap-4 min-w-0">
-          <Frame
-            title={activeId ? "迭代修改" : "新建策略"}
-            meta={activeId ? `parent=${activeId}` : ""}
-          >
-            <div className="px-3 pb-3 flex flex-col gap-3">
-              <textarea
-                ref={draftRef}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                rows={5}
-                placeholder={
-                  activeId
-                    ? "用自然语言描述本次想改什么 · 例如「把 RSI 阈值改成 25」「加一个 ATR 止损」"
-                    : "用自然语言描述策略 · 例如「RSI 跌破 30 买入，涨过 70 或持仓 10 天卖出，止损 5%」"
-                }
-                className="w-full resize-y px-3 py-2 mono text-[12.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-muted"
-              />
-              {/* Sprint 13 智能模板：基于 dry-run warnings 一键填充 */}
-              {activeId &&
-                detail.data?.dry_run?.warnings &&
-                detail.data.dry_run.warnings.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => setDraft(_buildIterationTemplate(detail.data!))}
-                    className="self-start mono text-[10.5px] text-accent hover:text-accent-hover"
-                  >
-                    ↺ 用 dry-run 反馈填充输入框
-                  </button>
-                )}
-              <div className="flex items-center justify-between">
-                <span className="mono text-[10.5px] text-ink-muted">
-                  {draft.length} 字 · ⌘+Enter 提交
-                </span>
-                <Button
-                  variant="primary"
-                  leftIcon={<Wand2 strokeWidth={2} />}
-                  onClick={submit}
-                  disabled={
-                    !draft.trim() || buildMut.isPending || iterateMut.isPending
-                  }
-                >
-                  {buildMut.isPending || iterateMut.isPending
-                    ? "推理中…"
-                    : activeId
-                    ? "迭代生成"
-                    : "生成 DSL"}
-                </Button>
-              </div>
-              {(buildMut.error || iterateMut.error) && (
-                <ErrorBanner
-                  error={
-                    (buildMut.error as Error | null) ||
-                    (iterateMut.error as Error | null) ||
-                    new Error("LLM 失败")
-                  }
+          {/* 内置策略：只读详情面板 */}
+          {activeStaticItem && (
+            <StaticStrategyDetail strategy={activeStaticItem} />
+          )}
+
+          {/* AI 策略：编辑器 + 详情 */}
+          {!activeStaticItem && (
+            <>
+              <Frame
+                title={activeAiId ? "迭代修改" : "新建 AI 策略"}
+                meta={activeAiId ? `parent=${activeAiId}` : ""}
+              >
+                <div className="px-3 pb-3 flex flex-col gap-3">
+                  <textarea
+                    ref={draftRef}
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    rows={5}
+                    placeholder={
+                      activeAiId
+                        ? "用自然语言描述本次想改什么 · 例如「把 RSI 阈值改成 25」「加一个 ATR 止损」"
+                        : "用自然语言描述策略 · 例如「RSI 跌破 30 买入，涨过 70 或持仓 10 天卖出，止损 5%」"
+                    }
+                    className="w-full resize-y px-3 py-2 mono text-[12.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-muted"
+                  />
+                  {/* Sprint 13 智能模板：基于 dry-run warnings 一键填充 */}
+                  {activeAiId &&
+                    detail.data?.dry_run?.warnings &&
+                    detail.data.dry_run.warnings.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setDraft(_buildIterationTemplate(detail.data!))}
+                        className="self-start mono text-[10.5px] text-accent hover:text-accent-hover"
+                      >
+                        ↺ 用 dry-run 反馈填充输入框
+                      </button>
+                    )}
+                  <div className="flex items-center justify-between">
+                    <span className="mono text-[10.5px] text-ink-muted">
+                      {draft.length} 字 · ⌘+Enter 提交
+                    </span>
+                    <Button
+                      variant="primary"
+                      leftIcon={<Wand2 strokeWidth={2} />}
+                      onClick={submit}
+                      disabled={
+                        !draft.trim() || buildMut.isPending || iterateMut.isPending
+                      }
+                    >
+                      {buildMut.isPending || iterateMut.isPending
+                        ? "推理中…"
+                        : activeAiId
+                        ? "迭代生成"
+                        : "生成 DSL"}
+                    </Button>
+                  </div>
+                  {(buildMut.error || iterateMut.error) && (
+                    <ErrorBanner
+                      error={
+                        (buildMut.error as Error | null) ||
+                        (iterateMut.error as Error | null) ||
+                        new Error("LLM 失败")
+                      }
+                    />
+                  )}
+                </div>
+              </Frame>
+
+              {detail.isLoading && activeAiId !== null && <SectionSkeleton height={200} />}
+              {detail.data && (
+                <StrategyDetail
+                  strategy={detail.data}
+                  onPromote={() => promoteMut.mutate(detail.data!.id)}
+                  promoting={promoteMut.isPending}
                 />
               )}
-            </div>
-          </Frame>
-
-          {detail.isLoading && activeId !== null && <SectionSkeleton height={200} />}
-          {detail.data && (
-            <StrategyDetail
-              strategy={detail.data}
-              onPromote={() => promoteMut.mutate(detail.data!.id)}
-              promoting={promoteMut.isPending}
-            />
-          )}
-          {!activeId && !buildMut.isPending && (
-            <Frame title="提示" meta="">
-              <EmptyState
-                title="尚未选中策略"
-                description="左侧选择已有策略，或在上方输入框写一段自然语言描述生成新策略"
-              />
-            </Frame>
+              {!activeAiId && !buildMut.isPending && (
+                <Frame title="提示" meta="">
+                  <EmptyState
+                    title="尚未选中策略"
+                    description="左侧选择已有策略；或在上方输入框写一段自然语言描述生成新 AI 策略"
+                  />
+                </Frame>
+              )}
+            </>
           )}
         </div>
 
-        {/* 右：版本树 + replay */}
+        {/* 右：版本树 + replay (仅 AI 策略显示) */}
         <div className="flex flex-col gap-4 min-w-0">
-          <VersionTree
-            versions={versions.data?.items ?? []}
-            activeId={activeId}
-            onPick={setActiveId}
-          />
-          <ReplayList items={replays.data?.items ?? []} />
+          {activeAiId != null ? (
+            <>
+              <VersionTree
+                versions={versions.data?.items ?? []}
+                activeId={activeAiId}
+                onPick={(id) => setActive({ kind: "ai", id })}
+              />
+              <ReplayList items={replays.data?.items ?? []} />
+            </>
+          ) : (
+            <Frame title="说明" meta="">
+              <div className="px-3 pb-3 text-[11.5px] text-ink-tertiary leading-relaxed">
+                {activeStaticItem ? (
+                  <>
+                    内置策略由代码定义，无版本历史 / 迭代记录。
+                    可在【信号 → 订阅配置】把它绑定到具体标的，进入扫描范围。
+                  </>
+                ) : (
+                  "选中 AI 策略后右侧会显示版本树 + replay 历史。"
+                )}
+              </div>
+            </Frame>
+          )}
         </div>
       </div>
     </div>
@@ -278,62 +338,200 @@ export default function StrategiesPage() {
 
 // ─────────────────────────────────────────────────────────── //
 function StrategyList({
-  items,
+  aiItems,
+  staticItems,
   loading,
-  activeId,
+  active,
   onSelect,
   onArchive,
 }: {
-  items: NLStrategy[];
+  aiItems: NLStrategy[];
+  staticItems: Strategy[];
   loading: boolean;
-  activeId: number | null;
-  onSelect: (id: number) => void;
+  active: ActiveSel;
+  onSelect: (sel: ActiveSel) => void;
   onArchive: (id: number, name: string) => void;
 }) {
+  const totalCount = staticItems.length + aiItems.length;
   return (
-    <Frame title="我的策略" meta={`${items.length}`}>
+    <Frame title="策略库" meta={`${staticItems.length} 内置 · ${aiItems.length} AI`}>
       <div className="px-2 pb-3">
         {loading && <SectionSkeleton height={120} />}
-        {!loading && items.length === 0 && (
+        {!loading && totalCount === 0 && (
           <div className="text-[11.5px] text-ink-tertiary py-4 text-center">
             暂无策略
           </div>
         )}
-        <ul className="space-y-px overflow-y-auto max-h-[calc(100vh-340px)] min-h-[260px]">
-          {items.map((s) => (
-            <li
-              key={s.id}
-              className={cn(
-                "group flex items-center gap-2 px-2.5 py-2 border-l-2 cursor-pointer",
-                s.id === activeId
-                  ? "bg-accent/[0.06] border-l-accent"
-                  : "border-l-transparent hover:bg-elevated",
-              )}
-              onClick={() => onSelect(s.id)}
-            >
-              <div className="flex-1 min-w-0">
-                <div className="text-[12.5px] text-ink-primary truncate">
-                  {s.name}
-                </div>
-                <div className="mono text-[10px] text-ink-tertiary flex items-center gap-1.5">
-                  <span>v{s.version}</span>
-                  {s.promoted && <span className="text-up">✓ promoted</span>}
-                </div>
+
+        <div className="overflow-y-auto max-h-[calc(100vh-340px)] min-h-[260px]">
+          {/* 内置策略段 */}
+          {staticItems.length > 0 && (
+            <>
+              <div className="px-2 pt-2 pb-1 mono text-[9.5px] tracking-wider uppercase text-ink-muted">
+                内置 STATIC
               </div>
-              <button
-                type="button"
-                aria-label="归档"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onArchive(s.id, s.name);
-                }}
-                className="opacity-0 group-hover:opacity-100 text-ink-tertiary hover:text-down"
-              >
-                <Trash2 className="w-3 h-3" strokeWidth={1.5} />
-              </button>
-            </li>
-          ))}
-        </ul>
+              <ul className="space-y-px">
+                {staticItems.map((s) => {
+                  const isActive =
+                    active?.kind === "static" && active.id === s.id;
+                  return (
+                    <li
+                      key={s.id}
+                      className={cn(
+                        "flex items-center gap-2 px-2.5 py-2 border-l-2 cursor-pointer",
+                        isActive
+                          ? "bg-accent/[0.06] border-l-accent"
+                          : "border-l-transparent hover:bg-elevated",
+                      )}
+                      onClick={() => onSelect({ kind: "static", id: s.id })}
+                    >
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[12.5px] text-ink-primary truncate">
+                          {s.name}
+                        </div>
+                        <div className="mono text-[10px] text-ink-tertiary flex items-center gap-1.5">
+                          <span>{s.id}</span>
+                          <span className="text-ink-muted">·</span>
+                          <span>EOD</span>
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+
+          {/* AI 策略段 */}
+          {aiItems.length > 0 && (
+            <>
+              <div className="px-2 pt-3 pb-1 mono text-[9.5px] tracking-wider uppercase text-ink-muted">
+                AI 生成
+              </div>
+              <ul className="space-y-px">
+                {aiItems.map((s) => {
+                  const isActive =
+                    active?.kind === "ai" && active.id === s.id;
+                  return (
+                    <li
+                      key={s.id}
+                      className={cn(
+                        "group flex items-center gap-2 px-2.5 py-2 border-l-2 cursor-pointer",
+                        isActive
+                          ? "bg-accent/[0.06] border-l-accent"
+                          : "border-l-transparent hover:bg-elevated",
+                      )}
+                      onClick={() => onSelect({ kind: "ai", id: s.id })}
+                    >
+                      <div className="flex-1 min-w-0">
+                        <div className="text-[12.5px] text-ink-primary truncate">
+                          {s.name}
+                        </div>
+                        <div className="mono text-[10px] text-ink-tertiary flex items-center gap-1.5">
+                          <span>v{s.version}</span>
+                          {s.promoted && (
+                            <span className="text-up">✓ promoted</span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="归档"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onArchive(s.id, s.name);
+                        }}
+                        className="opacity-0 group-hover:opacity-100 text-ink-tertiary hover:text-down"
+                      >
+                        <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )}
+        </div>
+      </div>
+    </Frame>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+function StaticStrategyDetail({ strategy }: { strategy: Strategy }) {
+  return (
+    <Frame
+      title={strategy.name}
+      meta={`内置 STATIC · ${strategy.id}`}
+    >
+      <div className="px-3 pb-3 flex flex-col gap-3">
+        <div className="px-3 py-2 bg-base border border-line-subtle">
+          <div className="mono text-[10.5px] text-ink-tertiary mb-1">说明</div>
+          <div className="text-[12px] text-ink-secondary leading-relaxed">
+            {strategy.description}
+          </div>
+        </div>
+
+        <div>
+          <div className="mono text-[10.5px] text-ink-tertiary mb-1.5">
+            默认参数（{strategy.params.length}）
+          </div>
+          <div className="border border-line-subtle">
+            <table className="w-full text-[12px]">
+              <thead className="bg-surface">
+                <tr className="border-b border-line-subtle">
+                  <th className="label-caps text-left py-1.5 px-3 font-medium">
+                    参数
+                  </th>
+                  <th className="label-caps text-left py-1.5 px-3 font-medium">
+                    标签
+                  </th>
+                  <th className="label-caps text-right py-1.5 px-3 font-medium">
+                    默认值
+                  </th>
+                  <th className="label-caps text-right py-1.5 pr-3 font-medium">
+                    范围
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {strategy.params.map((p) => (
+                  <tr
+                    key={p.name}
+                    className="border-b border-line-subtle last:border-b-0"
+                  >
+                    <td className="py-1.5 px-3 mono text-ink-primary">
+                      {p.name}
+                    </td>
+                    <td className="py-1.5 px-3 text-ink-secondary">
+                      {p.label || "—"}
+                    </td>
+                    <td className="py-1.5 px-3 mono text-right text-ink-primary">
+                      {String(p.default)}
+                    </td>
+                    <td className="py-1.5 pr-3 mono text-right text-ink-tertiary">
+                      {p.min != null || p.max != null
+                        ? `${p.min ?? "−∞"} ~ ${p.max ?? "+∞"}`
+                        : "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="px-3 py-2 bg-elevated/40 border border-line-subtle text-[11px] text-ink-tertiary leading-relaxed">
+          <div className="flex items-center gap-1.5 mb-1">
+            <span className="mono text-[9.5px] tracking-wider px-1.5 h-4 inline-flex items-center bg-line-subtle text-ink-secondary">
+              EOD
+            </span>
+            <span className="text-ink-secondary">仅日线扫描</span>
+          </div>
+          内置策略由代码定义、参数不可改。要应用到信号扫描请去
+          【信号 → 订阅配置】，把它绑定到具体标的。
+          回测可在【回测】页面用 ``strategy_id={strategy.id}`` 调用。
+        </div>
       </div>
     </Frame>
   );

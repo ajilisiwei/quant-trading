@@ -65,7 +65,7 @@ export const PAGE_REGISTRY: Record<string, PageMeta> = {
   },
   "/strategies": {
     href: "/strategies",
-    title: "AI 策略",
+    title: "交易策略",
     icon: Wand2,
     Component: lazy(() => import("@/components/pages/StrategiesPage")),
   },

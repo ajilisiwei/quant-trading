@@ -246,6 +246,18 @@ export interface Strategy {
   name: string;
   description: string;
   params: StrategyParam[];
+  /** "static" = 内置 backtrader 策略；"ai" = AI 生成 DSL（已 promote） */
+  kind?: "static" | "ai";
+  /** 该策略适用于哪些扫描类型 */
+  scan_kinds?: ("eod" | "intraday")[];
+  /** AI 策略：是否已 promote（始终 true，因为 list 仅返回 promoted） */
+  promoted?: boolean;
+  /** AI 策略：底层 nl_strategy 主键 */
+  raw_id?: number;
+  /** AI 策略：原始 name（不带 "AI · " 前缀和版本号） */
+  raw_name?: string;
+  /** AI 策略：版本号 */
+  version?: number;
 }
 
 export interface PerfReport {

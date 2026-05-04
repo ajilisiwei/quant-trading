@@ -13,7 +13,7 @@ const PAGE_LABELS: Record<string, string> = {
   dashboard: "控制台",
   market: "行情",
   research: "研究",
-  strategies: "AI 策略",
+  strategies: "交易策略",
   chat: "AI 问股",
   backtest: "回测",
   replay: "历史回放",

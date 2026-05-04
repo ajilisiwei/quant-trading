@@ -46,7 +46,7 @@ const NAV_COMMANDS: NavCommand[] = [
   { kind: "nav", id: "dashboard", label: "控制台", hint: "总览首页", href: "/dashboard", icon: LayoutDashboard, keywords: ["dashboard", "控制台", "总览", "首页"] },
   { kind: "nav", id: "market", label: "行情", hint: "自选列表 + K 线", href: "/market", icon: TrendingUp, keywords: ["market", "行情", "watchlist", "kline", "k线", "自选"] },
   { kind: "nav", id: "research", label: "研究", hint: "评分扫描 + 因子 + 剧本", href: "/research", icon: Microscope, keywords: ["research", "研究", "scan", "factor", "playbook"] },
-  { kind: "nav", id: "strategies", label: "AI 策略", hint: "自然语言写策略", href: "/strategies", icon: Wand2, keywords: ["ai", "llm", "strategy", "策略", "dsl"] },
+  { kind: "nav", id: "strategies", label: "交易策略", hint: "内置 + AI 策略管理", href: "/strategies", icon: Wand2, keywords: ["strategy", "策略", "ai", "llm", "dsl", "内置", "交易"] },
   { kind: "nav", id: "chat", label: "AI 问股", hint: "工具调用 · 数据来源引用", href: "/chat", icon: MessageSquare, keywords: ["ai", "chat", "问股", "qa", "对话"] },
   { kind: "nav", id: "backtest", label: "回测", hint: "单股 + 组合 + 网格", href: "/backtest", icon: Activity, keywords: ["backtest", "回测", "单股", "组合", "optimize", "网格"] },
   { kind: "nav", id: "replay", label: "历史回放", hint: "多账户 + 多策略并行", href: "/replay", icon: History, keywords: ["replay", "回放", "历史"] },

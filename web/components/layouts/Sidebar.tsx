@@ -39,7 +39,7 @@ const NAV: NavItem[] = [
   { label: "控制台", href: "/dashboard", icon: LayoutDashboard },
   { label: "行情", href: "/market", icon: TrendingUp },
   { label: "研究", href: "/research", icon: Microscope },
-  { label: "AI 策略", href: "/strategies", icon: Wand2 },
+  { label: "交易策略", href: "/strategies", icon: Wand2 },
   { label: "AI 问股", href: "/chat", icon: MessageSquare },
   { label: "回测", href: "/backtest", icon: Activity },
   { label: "回放", href: "/replay", icon: History },
