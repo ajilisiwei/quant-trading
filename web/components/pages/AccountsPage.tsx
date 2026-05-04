@@ -25,9 +25,11 @@ import type {
   AccountDetail,
   ListResult,
   PositionItem,
+  Strategy,
 } from "@/lib/types";
 import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
+import { Select } from "@/components/domain/Select";
 import { StockLink } from "@/components/domain/StockLink";
 import {
   ErrorBanner,
@@ -496,6 +498,11 @@ function AccountActionsPanel({
     queryKey: ["accounts", "detail", id],
     queryFn: () => api<AccountDetail>(`/api/accounts/${id}`),
   });
+  const strategies = useQuery({
+    queryKey: ["strategies"],
+    queryFn: () => api<ListResult<Strategy>>("/api/strategies"),
+    staleTime: 5 * 60 * 1000,
+  });
 
   const [name, setName] = useState("");
   const [strategyId, setStrategyId] = useState("");
@@ -602,13 +609,40 @@ function AccountActionsPanel({
           <Field label="名称">
             <TextInput value={name} onChange={setName} placeholder="账户名称" />
           </Field>
-          <Field label="策略 ID">
-            <TextInput
-              value={strategyId}
-              onChange={setStrategyId}
-              placeholder="sma_cross / macd / manual ..."
-              mono
-            />
+          <Field label="策略">
+            {strategies.isLoading ? (
+              <div className="h-7 bg-elevated/30 animate-pulse" />
+            ) : (
+              <Select
+                value={strategyId}
+                onChange={(v) => setStrategyId(String(v))}
+                options={(() => {
+                  const opts = (strategies.data?.items ?? []).map((s) => ({
+                    value: s.id,
+                    label: `${s.id} · ${s.name}`,
+                  }));
+                  // 兼容老账户的非标准策略 id（manual / benchmark / 已删除策略）
+                  if (
+                    strategyId &&
+                    !opts.some((o) => o.value === strategyId)
+                  ) {
+                    opts.unshift({
+                      value: strategyId,
+                      label: `${strategyId} (历史值)`,
+                    });
+                  }
+                  // 兜底常用值
+                  for (const extra of ["manual", "benchmark"]) {
+                    if (!opts.some((o) => o.value === extra)) {
+                      opts.push({ value: extra, label: extra });
+                    }
+                  }
+                  return opts;
+                })()}
+                wrapperClassName="w-full"
+                size="sm"
+              />
+            )}
           </Field>
           <Field label="描述">
             <textarea
@@ -685,15 +719,15 @@ function AccountActionsPanel({
           <InfoRow k="ID" v={`#${spec.id}`} />
           <InfoRow k="初始资金" v={formatAmount(spec.initial_cash, "RMB")} />
           <InfoRow
-            k="commission"
+            k="手续费率"
             v={formatPercent(spec.commission * 100, {
               sign: false,
               precision: 4,
             })}
           />
-          <InfoRow k="archived" v={spec.archived ? "yes" : "no"} />
-          <InfoRow k="created" v={formatTimestamp(spec.created_at)} />
-          <InfoRow k="updated" v={formatTimestamp(spec.updated_at)} />
+          <InfoRow k="是否归档" v={spec.archived ? "是" : "否"} />
+          <InfoRow k="创建时间" v={formatTimestamp(spec.created_at)} />
+          <InfoRow k="更新时间" v={formatTimestamp(spec.updated_at)} />
         </div>
       </Frame>
     </div>
@@ -761,6 +795,13 @@ function CreateAccountDialog({
   const [initialCash, setInitialCash] = useState("500000");
   const [strategyId, setStrategyId] = useState("");
   const [description, setDescription] = useState("");
+
+  const strategies = useQuery({
+    queryKey: ["strategies"],
+    queryFn: () => api<ListResult<Strategy>>("/api/strategies"),
+    staleTime: 5 * 60 * 1000,
+    enabled: open,
+  });
 
   const reset = () => {
     setName("");
@@ -864,12 +905,29 @@ function CreateAccountDialog({
             />
           </Field>
 
-          <Field label="策略 ID（可选）">
-            <TextInput
+          <Field label="策略（可选）">
+            <Select
               value={strategyId}
-              onChange={setStrategyId}
-              placeholder="sma_cross / macd / manual / benchmark_hs300"
-              mono
+              onChange={(v) => setStrategyId(String(v))}
+              options={(() => {
+                const opts: { value: string; label: string }[] = [
+                  { value: "", label: "—— 不指定（手动账户）——" },
+                ];
+                for (const s of strategies.data?.items ?? []) {
+                  opts.push({
+                    value: s.id,
+                    label: `${s.id} · ${s.name}`,
+                  });
+                }
+                for (const extra of ["manual", "benchmark"]) {
+                  if (!opts.some((o) => o.value === extra)) {
+                    opts.push({ value: extra, label: extra });
+                  }
+                }
+                return opts;
+              })()}
+              wrapperClassName="w-full"
+              size="sm"
             />
           </Field>
 
