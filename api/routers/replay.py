@@ -97,6 +97,25 @@ class StartReplayBody(BaseModel):
             raise ValueError("accounts 至少 1 个")
         return v
 
+    @field_validator("watchlist")
+    @classmethod
+    def _watchlist_codes_valid(
+        cls, v: list[str] | None
+    ) -> list[str] | None:
+        """允许 None（不填默认全 watchlist），但**给了就必须每个 code 6 位数字**.
+
+        防止前端把空字符串 / 非数字塞进来还能成功提交.
+        """
+        if v is None:
+            return None
+        if len(v) == 0:
+            raise ValueError("watchlist 不能是空数组（None=全 watchlist；指定时至少 1 只）")
+        for c in v:
+            cs = str(c).strip()
+            if not cs.isdigit() or len(cs) != 6:
+                raise ValueError(f"watchlist 含非法 code: {c!r}（必须 6 位数字）")
+        return [str(c).strip() for c in v]
+
 
 # ---------------------------------------------------------------------- #
 # helpers

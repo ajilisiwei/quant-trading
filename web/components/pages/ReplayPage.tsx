@@ -57,12 +57,9 @@ interface DraftAccount {
   description: string;
 }
 
-const DEFAULT_ACCOUNTS: DraftAccount[] = [
-  { name: "保守", initial_cash: 100_000, strategy_id: "sma_cross", description: "" },
-  { name: "进攻", initial_cash: 100_000, strategy_id: "macd", description: "" },
-  { name: "HS300", initial_cash: 100_000, strategy_id: "benchmark", description: "" },
-  { name: "手动", initial_cash: 100_000, strategy_id: "manual", description: "" },
-];
+// 默认账户列表为空 —— 用户每次通过「从账户管理导入」或「+ 添加账户」自行配置.
+// 之前 4 个默认账户（保守/进攻/HS300/手动）已废弃，避免每次回放都跑一堆无关账户.
+const DEFAULT_ACCOUNTS: DraftAccount[] = [];
 
 const DEFAULT_END = todayISO();
 const DEFAULT_START = isoDaysAgo(180);
@@ -87,10 +84,9 @@ export default function ReplayPage() {
   const [startDate, setStartDate] = useState(DEFAULT_START);
   const [endDate, setEndDate] = useState(DEFAULT_END);
   const [accounts, setAccounts] = useState<DraftAccount[]>(DEFAULT_ACCOUNTS);
-  const [watchlistMode, setWatchlistMode] = useState<"current" | "custom">(
-    "current",
-  );
-  const [customWatchlist, setCustomWatchlist] = useState("");
+  // Sprint 16 单股回放：targetCode 是唯一回放标的（6 位代码）
+  // 之前的 watchlistMode + customWatchlist 多选模式已废弃
+  const [targetCode, setTargetCode] = useState("");
   const [pushToFeishu, setPushToFeishu] = useState(false);
   const [useTempDir, setUseTempDir] = useState(true);
 
@@ -208,10 +204,8 @@ export default function ReplayPage() {
         strategy_id: a.strategy_id,
         description: a.description,
       })),
-      watchlist:
-        watchlistMode === "custom"
-          ? parseWatchlist(customWatchlist)
-          : null,
+      // 始终单股 = [targetCode]
+      watchlist: [targetCode.trim()],
       push_to_feishu: pushToFeishu,
       use_temporary_dir: useTempDir,
       skip_weekends: true,
@@ -239,6 +233,7 @@ export default function ReplayPage() {
   const formInvalid =
     accounts.length === 0 ||
     accounts.some((a) => !a.name.trim() || !a.strategy_id.trim() || a.initial_cash <= 0) ||
+    !/^\d{6}$/.test(targetCode.trim()) ||
     startDate > endDate;
 
   return (
@@ -279,11 +274,9 @@ export default function ReplayPage() {
             strategies={strategies.data?.items ?? []}
           />
 
-          <WatchlistRow
-            mode={watchlistMode}
-            onModeChange={setWatchlistMode}
-            customValue={customWatchlist}
-            onCustomChange={setCustomWatchlist}
+          <TargetStockPicker
+            value={targetCode}
+            onChange={setTargetCode}
           />
 
           <div className="flex items-center gap-5 text-[11.5px] flex-wrap">
@@ -304,8 +297,8 @@ export default function ReplayPage() {
           <FormActions align="between">
             <div className="text-[10.5px] mono text-ink-tertiary">
               {formInvalid
-                ? "请补全账户与日期"
-                : `${accounts.length} 个账户 · ${startDate} → ${endDate}`}
+                ? "请补全账户、标的与日期"
+                : `${accounts.length} 个账户 · 标的 ${targetCode.trim()} · ${startDate} → ${endDate}`}
             </div>
             <div className="flex items-center gap-2">
               {(report || streamError) && !running && (
@@ -475,14 +468,6 @@ async function fetchReport(taskId: string): Promise<ReplayReport | null> {
   } catch {
     return null;
   }
-}
-
-function parseWatchlist(input: string): string[] | null {
-  const codes = input
-    .split(/[,\s\n]+/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return codes.length > 0 ? codes : null;
 }
 
 // ─────────────────────────────────────────────────────────── //
@@ -824,37 +809,78 @@ function ImportFromAccountsButton({
   );
 }
 
-function WatchlistRow({
-  mode,
-  onModeChange,
-  customValue,
-  onCustomChange,
+/**
+ * 单股回放：从 watchlist 选 1 只 或 手填 1 个 6 位代码.
+ *
+ * Sprint 16 简化：每次回放只针对单只股票（多账户 × 同一标的，对比策略表现）。
+ * 之前的"watchlist 全量"+"自定义多 codes"模式已废弃。
+ */
+function TargetStockPicker({
+  value,
+  onChange,
 }: {
-  mode: "current" | "custom";
-  onModeChange: (m: "current" | "custom") => void;
-  customValue: string;
-  onCustomChange: (v: string) => void;
+  value: string;
+  onChange: (code: string) => void;
 }) {
+  const watchlist = useQuery({
+    queryKey: ["market", "watchlist"],
+    queryFn: () =>
+      api<ListResult<{ code: string; name: string; market: string }>>(
+        "/api/market/watchlist",
+      ),
+    staleTime: 60_000,
+  });
+
+  const codeValid = /^\d{6}$/.test(value.trim());
+  const wlItems = watchlist.data?.items ?? [];
+  const inWatchlist = wlItems.some((it) => it.code === value.trim());
+  const matchedName =
+    wlItems.find((it) => it.code === value.trim())?.name ?? "";
+
   return (
     <div>
-      <div className="label-caps mb-1.5">自选列表</div>
-      <div className="flex items-start gap-2">
+      <div className="label-caps mb-1.5">回放标的（单只股票）</div>
+      <div className="flex items-start gap-2 flex-wrap">
+        {/* 从 watchlist 选 */}
         <Select
-          value={mode}
-          onChange={(v) => onModeChange(v as "current" | "custom")}
+          value={inWatchlist ? value.trim() : ""}
+          onChange={(v) => onChange(String(v))}
           options={[
-            { value: "current", label: "使用当前 watchlist 快照" },
-            { value: "custom", label: "自定义 codes" },
+            { value: "", label: "—— 从 watchlist 选 ——" },
+            ...wlItems.map((it) => ({
+              value: it.code,
+              label: `${it.code} · ${it.name || it.code}`,
+            })),
           ]}
-          wrapperClassName="w-[220px]"
+          wrapperClassName="w-[260px]"
         />
-        {mode === "custom" && (
-          <textarea
-            value={customValue}
-            onChange={(e) => onCustomChange(e.target.value)}
-            placeholder="600519, 000001, 600036…（逗号 / 空格 / 换行分隔）"
-            className="flex-1 min-h-[64px] px-2 py-1.5 mono text-[11.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent resize-y"
-          />
+        <span className="text-[10.5px] text-ink-tertiary self-center">或</span>
+        {/* 手输 6 位代码 */}
+        <input
+          type="text"
+          value={value}
+          onChange={(e) =>
+            onChange(e.target.value.replace(/[^\d]/g, "").slice(0, 6))
+          }
+          placeholder="手输 6 位代码（如 600519）"
+          maxLength={6}
+          className="w-[180px] h-7 px-2 mono text-[11.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-muted"
+        />
+        {value && !codeValid && (
+          <span className="self-center text-[10.5px] text-down">
+            必须 6 位数字
+          </span>
+        )}
+        {codeValid && (
+          <span className="self-center mono text-[10.5px] text-ink-tertiary">
+            → 标的: <span className="text-ink-primary">{value.trim()}</span>
+            {matchedName && (
+              <span className="text-ink-secondary"> · {matchedName}</span>
+            )}
+            {!inWatchlist && (
+              <span className="ml-1 text-warn">(不在 watchlist)</span>
+            )}
+          </span>
         )}
       </div>
     </div>
