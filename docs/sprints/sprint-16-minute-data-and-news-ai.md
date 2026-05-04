@@ -169,6 +169,107 @@ def scan_intraday(*, granularity=Granularity.MIN_5):
 
 **关键**：策略评估走的是 `strategies.dsl.evaluator.evaluate_dsl()`（pandas-based），它**已经 generic 化**——给它任何粒度的 OHLCV DataFrame 都能跑，无需改策略代码。
 
+#### A.3.4.1 一根 5 分钟 bar 落地后的完整触发流程
+
+**核心思想**：策略是 bar-driven 的，颗粒无关。DSL evaluator 本质是
+"给我 OHLCV DataFrame，我告诉你最后一根 bar 触不触发"——它从不关心
+"一根 bar 代表 1 天还是 5 分钟"。所以 5 分钟模式 = 把"日"换成
+"5 分钟 bar"，机制完全一样。
+
+**时间轴示例（2026-05-04 周一）**：
+
+```
+09:30:00  开盘
+09:30:00 ~ 09:34:59  → 第 1 根 5 分钟 bar 形成中
+09:35:00  第 1 根 bar 收 → AKShare 1 分钟内可拉取
+09:35:00 ~ 09:39:59  → 第 2 根 bar 形成中
+...
+```
+
+cron 在 `09:35`、`09:40`、`09:45`... 每 5 分钟触发一次扫描。每次
+扫描对所有 watchlist × 所有 promoted 策略**重新跑一遍**，触发条件
+用最后一根 bar 上的指标值判定。
+
+#### A.3.4.2 具体例子：3 个已有策略在 5 分钟 bar 上的行为
+
+##### 例 1: `sma_cross` 双均线（fast=5, slow=20）
+
+- 日线模式：fast = 5 日 SMA，slow = 20 日 SMA
+- 5 分钟模式：fast = **最近 5 根 5 分钟 bar 收盘均价（25 分钟）**，
+  slow = 最近 20 根 5 分钟 bar 收盘均价（100 分钟 ≈ 1.7 小时）
+- 当 fast 从 ≤ slow 翻到 > slow → 触发 BUY
+
+##### 例 2: `dsl_8` RSI 超卖反弹（rsi crosses_below 30）
+
+- 5 分钟模式：RSI(14) 用最近 14 根 5 分钟 bar 计算（约 70 分钟 RSI）
+- 触发频率比日线高得多，盘中震荡频繁，假阳性率上升
+
+##### 例 3: `dsl_5` AI 通用金字塔加仓 v1
+
+- bias_ma30 用最近 30 根 5 分钟 bar 的 SMA = 150 分钟均价
+- 持仓回撤 / 累计盈亏 的"现价"是最新一根 5 分钟 bar 的收盘价
+- **盘中如果价格震荡式下跌，leg1 → leg2 → leg3 可能在同一交易日的
+  几小时内全部加完**（日线模式下要好几天）
+
+#### A.3.4.3 4 个关键工程问题
+
+##### Q1: 同一信号在连续 bar 上重复触发怎么办？
+
+**答**：用 ``crosses_below`` 而不是 ``<``：DSL evaluator 跟踪上一根
+bar 的指标值，必须是**穿越事件**（前一根 ≥ 30, 当前 < 30）才触发，
+连续多个 bar 都小于阈值不会重复触发。已实现于
+``strategies/dsl/evaluator.py``。
+
+##### Q2: leg2/leg3 重复加仓怎么避免？
+
+**答**：DSL evaluator 维护 ``leg_buy_count``（已加几腿），从真实
+broker 流水反推（Sprint 15 M1 修复的内容）。一旦 leg2 已成交，下一根
+bar 触发条件即便仍满足也跳过——"每条 leg 只加一次"。
+
+##### Q3: 信号触发时点 vs 实际成交时点
+
+**答**：盘中触发 BUY @ 09:35 的 bar 收盘价 → **信号写库 + 推送给用户**，
+但**不立即成交**。原因：
+- PaperBroker 是 T+1 撮合模型，盘中下单不撮合
+- 防止盘中假阳性立刻"误买"
+
+实际撮合走 ``pending_orders`` 队列，**次日 09:35 用次日开盘价成交**。
+盘中即时撮合需另改 broker 模型，不在 Sprint 16 范围。
+
+##### Q4: 5 分钟扫描的 cron 跑超 5 分钟怎么办？
+
+**答**：见 A.5 风险章节缓解策略。实际跑 watchlist 假设 50 只
+× 5 个 promoted 策略 = 250 次 ``evaluate_dsl()``。pandas 计算单次
+~50ms，**总计 ~12 秒**，单进程串行就够，不必并发。
+
+#### A.3.4.4 颗粒变化的策略意义（重要陷阱）
+
+5 分钟 bar 下，**参数同样的策略实际行为完全不同**：
+
+| 参数 | 日线含义 | 5 分钟含义 | 信号频率 |
+|---|---|---|---|
+| ``sma_cross fast=5 slow=20`` | 5 日 / 20 日均线交叉 | 25 分钟 / 100 分钟均线交叉 | 每天可能 N 次 |
+| ``rsi(14)`` | 14 日 RSI | 70 分钟 RSI | 盘中频繁震荡 |
+| ``bias_ma(30)`` | 偏离 30 日均价 | 偏离 150 分钟均价 | 短期均价变化大 |
+
+**两种处理方式，二选一**：
+
+1. **保持参数不变**（默认）：策略 5 分钟版被解读为"短线版"，触发
+   更频繁，假阳性多。适合做"盘中突破"这类天生需要短周期的策略。
+2. **参数自动伸缩**（推荐 v2）：日线参数 N → 5 分钟参数
+   ``N × bars_per_day = N × 48``。这样 SMA20 日 = SMA(20×48) = SMA(960)
+   5 分钟 bar，**指标值与日线一致**。叫"等价参数映射"。
+
+实现时**两种都支持**，加 env ``QT_INTRADAY_PARAM_SCALING=true``
+切换到方式 2，让用户自己选。
+
+#### A.3.4.5 一句话总结
+
+每 5 分钟 cron 跑一次扫描 → 用最新到的 5 分钟 bar 把每只股票的每个
+策略**完整 evaluate 一遍** → 命中就落库 + 入 T+1 队列 + 推送。
+策略代码本身**完全不动**，只是"喂"给它的 DataFrame 颗粒变了。
+机制和 EOD 信号一样，频率从 1 次 / 天 → 48 次 / 天。
+
 ### A.3.5 调度模型
 
 两套并存：
@@ -189,7 +290,106 @@ def scan_intraday(*, granularity=Granularity.MIN_5):
 
 可选项，第二阶段做。先让信号扫描走 evaluator，**回测仍只跑日线**。需要时再写 `MinuteCSVData` feed wrapper。
 
-### A.3.7 API 端点
+### A.3.7 未来切换到 ticker 长连接的预留
+
+**结论**：本 Sprint **不实现** ticker 订阅，但**接口先抽象好**，将来 1-2 工日就能加。
+
+#### 抽象边界：``DataFeed`` 接口
+
+```python
+# data/feed.py（新增）
+from typing import Protocol
+
+class DataFeed(Protocol):
+    """数据源抽象 —— 让上层信号扫描器与具体来源解耦."""
+
+    def get_recent_bars(
+        self, code: str, granularity: Granularity, count: int
+    ) -> pd.DataFrame:
+        """取最近 N 根 bar（用于 evaluator 评估当前是否触发）."""
+
+    def latest_bar_time(self, code: str) -> datetime | None:
+        """最新 bar 的时间戳（判断数据是否新鲜）."""
+```
+
+两个实现：
+
+1. **``ParquetFeed``**（本 Sprint）：从 ``data/intraday/{period}/<code>.parquet`` 读
+2. **``TickerFeed``**（未来）：内存 ring buffer，由后台 ticker 订阅线程持续写入
+
+``intraday_signal_scan.py`` 永远调 ``feed.get_recent_bars()``，与具体来源无关。
+**这一层抽象本 Sprint 必须做**——否则将来切 ticker 要改 N 处代码。
+
+#### 切换 ticker 时的工程改造（约 1.5-2 工日）
+
+| 改造点 | 是否需要 | 说明 |
+|---|---|---|
+| 策略代码 / DSL evaluator | ❌ 不动 | 仍喂 OHLCV DataFrame，颗粒无关 |
+| ``DataFeed`` 接口 | ❌ 不动 | 增加 ``TickerFeed`` 实现，原 ``ParquetFeed`` 保留 |
+| **bar 聚合层** | ✅ 新增 ~50 行 | tick → 5 分钟 bar 在 ``09:35:00`` / ``09:40:00`` 等整数边界关闭并 emit |
+| **触发机制** | ✅ 改 cron → event loop | 不再每 5 分钟 cron，而是 ticker 收到 ``bar_closed`` 事件直接调 scanner |
+| 重连 / 心跳 | ✅ ticker SDK 标配 | pytdx 或 GMSDK 均自带 |
+| signals.db | ❌ 不动 | 行为仍是"每根 bar 收 → 落库" |
+| API / 前端 | ❌ 不动 | 用户视角无变化 |
+
+#### pytdx vs GMSDK 选型（针对个人非高频场景）
+
+| 维度 | pytdx | 掘金 GMSDK |
+|---|---|---|
+| 注册 | ❌ 无需 | ✅ 邮箱注册 |
+| 合规 | ⚠️ 协议反编译，官方未授权 | ✅ 官方 SDK |
+| 配额限制 | 无 | 个人版 50 标的 / 帧率受限 |
+| 接入难度 | 10 行代码 | ~30 行（含 OnTick callback 注册） |
+| 服务器维护 | 社区列表，偶尔节点失效 | 官方机房 |
+| 适合 | 纯研究 / 自用 | 需稳定、未来想给客户用 |
+
+**针对本项目（个人使用 + 非高频）**：选 **pytdx 即可**，零注册成本，覆盖
+单用户全部需求，节点失效有社区列表轮询兜底；后期若要"对外开放"再换 GMSDK。
+
+#### 最小可行 ticker 接入示例
+
+```python
+# data/ticker_feed.py（未来 Sprint 17+ 新增）
+from pytdx.hq import TdxHq_API
+from collections import defaultdict, deque
+
+class TickerFeed:
+    def __init__(self, codes: list[str]):
+        self.api = TdxHq_API()
+        self.bars: dict[str, deque] = defaultdict(lambda: deque(maxlen=2000))
+        self._connect()
+        self._start_aggregator(codes)
+
+    def _aggregator_loop(self, codes: list[str]) -> None:
+        last_bar_minute = {c: None for c in codes}
+        while True:
+            ticks = self.api.get_security_quotes([(1, c) for c in codes])
+            for t in ticks:
+                code = t["code"]
+                bar_min = t["servertime"].replace(second=0)
+                slot = bar_min.minute // 5 * 5  # 对齐到 5 分钟边界
+                bar_key = bar_min.replace(minute=slot)
+                # ... 累积 OHLCV 到当前 bar；跨边界时 emit "bar_closed"
+            time.sleep(1)
+```
+
+聚合层是核心：**tick 进来→对齐到 5 分钟边界→边界关闭时把累积的
+OHLCV 作为新 bar 加到 ``self.bars[code]`` 末尾→触发 scanner**。
+
+#### 个人非高频场景的最佳路径
+
+1. **现在（Sprint 16）**：AKShare 5 分钟轮询。零成本上线，覆盖目前所有需求
+2. **以后真要 ticker**（比如想做秒级突破策略）：
+   - 加 ``TickerFeed`` 实现（pytdx，~50 行）
+   - 加 bar aggregator（~50 行）
+   - 把 cron-based 扫描改成事件驱动（~30 行）
+   - 总工期 **~2 工日**
+3. **关键预留**：本 Sprint 必须把 ``DataFeed`` 抽象做出来，否则切换成本指数级上升
+
+> **一句话**：当下做 5 分钟轮询省事；接口预留好后，**未来切 ticker
+> ≈ 加一个新 feed 类 + 50 行聚合**，对策略 / signals.db / 前端零侵入。
+
+### A.3.8 API 端点
 
 ```
 GET  /api/market/stocks/{code}/intraday?period=5min&days=10
@@ -207,7 +407,7 @@ POST /api/signals/scan-intraday     {granularity?}
 
 `signals.db` schema 加字段 `kind TEXT NOT NULL DEFAULT 'eod'`（eod / intraday），区分两种来源。
 
-### A.3.8 前端
+### A.3.9 前端
 
 - **行情详情页 K 线图**：加粒度切换 chip `[日 / 5 分 / 15 分 / 60 分]`
 - **信号页**：增加 tab 「盘中信号」，与 「今日 / 待审核 / 历史」并列，仅显示 `kind=intraday`
