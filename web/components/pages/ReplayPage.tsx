@@ -1210,6 +1210,22 @@ function HistoryList({
   onLoad: (it: ReplayHistoryItem) => void;
   onDelete: (taskId: string) => void;
 }) {
+  // 用 watchlist 反查股票名称（同 key React Query 自动 dedupe）
+  const watchlist = useQuery({
+    queryKey: ["market", "watchlist"],
+    queryFn: () =>
+      api<ListResult<{ code: string; name: string; market: string }>>(
+        "/api/market/watchlist",
+      ),
+    staleTime: 60_000,
+  });
+  const nameByCode = (watchlist.data?.items ?? []).reduce<
+    Record<string, string>
+  >((acc, it) => {
+    if (it.code) acc[it.code] = it.name || "";
+    return acc;
+  }, {});
+
   const cols: ResizableColumn<ReplayHistoryItem>[] = [
     {
       key: "range",
@@ -1228,7 +1244,7 @@ function HistoryList({
     {
       key: "target",
       header: "标的",
-      width: 110,
+      width: 180,
       cell: (it) => {
         const wl = it.config?.watchlist ?? [];
         if (!wl.length) {
@@ -1236,7 +1252,15 @@ function HistoryList({
         }
         // Sprint 16 单股回放后基本就 1 只；老历史可能多只
         if (wl.length === 1) {
-          return <StockLink code={String(wl[0])} />;
+          const code = String(wl[0]);
+          const name = nameByCode[code] ?? "";
+          return (
+            <StockLink code={code} name={name}>
+              <span className="text-ink-primary">
+                {name ? `${name}(${code})` : code}
+              </span>
+            </StockLink>
+          );
         }
         return (
           <span className="mono text-ink-secondary truncate" title={wl.join(", ")}>
