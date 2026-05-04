@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from datetime import date as date_cls
 from pathlib import Path
 from typing import Any
@@ -35,7 +36,10 @@ from replay.runner import (
     ReplayProgress,
     ReplaySession,
     generate_trading_days,
+    next_trading_day,
 )
+from signals import feishu as feishu_mod
+from utils.clock import VirtualClock, get_clock, set_clock
 
 logger = logging.getLogger(__name__)
 
@@ -199,6 +203,11 @@ def start_replay(body: StartReplayBody) -> Envelope:
             code=Code.BAD_REQUEST,
         )
 
+    # 预生成 task_id 让 ReplaySession 在 run() 末尾自动落 history JSON
+    import uuid
+
+    pre_task_id = uuid.uuid4().hex[:12]
+
     def target(update):
         def cb(p: ReplayProgress) -> None:
             update(
@@ -212,15 +221,17 @@ def start_replay(body: StartReplayBody) -> Envelope:
                 },
             )
 
-        # task_id 在 REGISTRY.submit 内部生成，replay 报告落库就用这个
-        # 但 target 闭包此时还拿不到 task_id；这里通过 REGISTRY 获取
-        # 当前线程对应任务 —— 简化做法：让 ReplaySession 不主动落库，
-        # 任务收尾时由 router 单独写一份。
-        with ReplaySession(config, progress_callback=cb) as session:
+        with ReplaySession(
+            config,
+            progress_callback=cb,
+            task_id=pre_task_id,
+        ) as session:
             report = session.run()
         return _serialize_report(report)
 
-    task_id = REGISTRY.submit(kind="replay.run", target=target)
+    task_id = REGISTRY.submit(
+        kind="replay.run", target=target, task_id=pre_task_id
+    )
     return success(
         {
             "task_id": task_id,
@@ -327,22 +338,199 @@ def replay_history(
 @router.delete(
     "/{task_id}",
     response_model=Envelope,
-    summary="删除（中断）一次 replay 任务记录",
+    summary="删除一次 replay 任务记录（含历史 JSON）",
 )
 def replay_delete(task_id: str) -> Envelope:
+    """删除指定 task 的历史 JSON.
+
+    历史的真实存储在 ``data/replay_history/<task_id>.json``，跟 REGISTRY
+    内存状态独立 —— 即便 uvicorn 重启 REGISTRY 已空，本端点仍能清理历史文件。
+
+    若任务还在 ``running`` 状态则拒绝（运行中删除会留下脏状态）。
+    """
+
+    # 安全校验：task_id 只允许字母数字（避免路径穿越 ../../）
+    if not task_id.isalnum():
+        raise APIError("非法 task_id", code=Code.BAD_REQUEST)
+
     task = REGISTRY.get(task_id)
-    if task is None:
-        return success({"status": "not_found"})
-    # 注意：当前 REGISTRY 没有「真中断」机制；只能标记 + 等待自然结束
-    # 这里软处理：仅在终态时清掉历史 json
-    if task.status in ("succeeded", "failed", "cancelled"):
-        path = DEFAULT_HISTORY_DIR / f"{task_id}.json"
-        if path.exists():
+    if task is not None and task.status == "running":
+        raise APIError(
+            "任务仍在运行中，请等待跑完或手动中断后再删除",
+            code=Code.CONFLICT,
+        )
+
+    deleted = False
+    path = DEFAULT_HISTORY_DIR / f"{task_id}.json"
+    if path.exists():
+        try:
+            path.unlink()
+            deleted = True
+        except OSError as exc:
+            logger.warning("删除 replay 历史 %s 失败: %s", path, exc)
+            raise APIError(
+                f"删除失败: {exc!s}", code=Code.INTERNAL_ERROR
+            ) from exc
+
+    return success(
+        {
+            "task_id": task_id,
+            "deleted": deleted,
+            "registry_status": task.status if task else "not_in_memory",
+        }
+    )
+
+
+# ---------------------------------------------------------------------- #
+# POST /api/replay/live-day —— "假装今天是 X 日"，对真实账户跑一次 EOD pipeline
+# ---------------------------------------------------------------------- #
+class LiveDayBody(BaseModel):
+    """``POST /api/replay/live-day`` —— 把虚拟时钟指向 ``target_date``
+    并对**真实**账户库 / pending 队列跑一次完整 EOD pipeline + match.
+
+    主要用于休市日（周末 / 节假日）联调 "信号触发 → broker 撮合 → 飞书推送" 全链路.
+    会自动把飞书强制切到沙盒模式（``QT_FEISHU_SANDBOX=1``），不打扰真实订阅者；
+    跑完后还原原 clock + sandbox 开关.
+
+    **风险提示**：``use_real_accounts=true`` 时会落真实交易到 ``data/accounts.db``，
+    与生产 EOD 同等效果. 仅在确认目的为"系统联调"时打开.
+    """
+
+    target_date: date_cls
+    use_real_accounts: bool = Field(
+        default=False,
+        description="True = 跑真实账户（会落库）；False = 临时克隆（沙盒，仅看流程）",
+    )
+    account_ids: list[int] | None = None
+    watchlist: list[str] | None = None
+    force_sandbox_feishu: bool = True
+
+
+def _live_day_payload(
+    target_date: date_cls,
+    eod_result: Any,
+    match_result: Any | None,
+    sandbox_before: list[dict[str, Any]],
+) -> dict[str, Any]:
+    captured = feishu_mod.sandbox_messages(limit=50)
+    # 只取本次新增的（按 ts 严格大于 最后一条 sandbox_before）
+    last_ts = sandbox_before[0]["ts"] if sandbox_before else ""
+    new_messages = [m for m in captured if m["ts"] > last_ts]
+    return {
+        "target_date": target_date.isoformat(),
+        "eod": {
+            "signals_total": getattr(eod_result, "signals_total", 0),
+            "signals_passed": getattr(eod_result, "signals_passed", 0),
+            "signals_blocked": getattr(eod_result, "signals_blocked", 0),
+            "pending_enqueued": getattr(eod_result, "pending_enqueued", 0),
+            "elapsed_seconds": getattr(eod_result, "elapsed_seconds", 0),
+            "accounts_processed": list(getattr(eod_result, "accounts_processed", [])),
+        },
+        "match": (
+            {
+                "filled": int(getattr(match_result, "filled", 0)),
+                "partial": int(getattr(match_result, "partial", 0)),
+                "cancelled_breakdown": dict(
+                    getattr(match_result, "cancelled_breakdown", {}) or {}
+                ),
+            }
+            if match_result is not None
+            else None
+        ),
+        "feishu_sandbox": {
+            "captured_count": len(new_messages),
+            "messages": new_messages,
+        },
+    }
+
+
+@router.post(
+    "/live-day",
+    response_model=Envelope,
+    summary="假装今天是 target_date，对真实账户跑一次完整 EOD（休市日联调用）",
+)
+def replay_live_day(body: LiveDayBody) -> Envelope:
+    if body.use_real_accounts is False and body.account_ids:
+        raise APIError(
+            "use_real_accounts=False 时不能指定 account_ids（会与临时账户冲突）",
+            code=Code.BAD_REQUEST,
+        )
+
+    # 1. 切换虚拟时钟
+    previous_clock = get_clock()
+    virtual_clock = VirtualClock(body.target_date, intra_day_hour=15)
+    set_clock(virtual_clock)
+    sandbox_orig = os.environ.get(feishu_mod.ENV_FEISHU_SANDBOX)
+    if body.force_sandbox_feishu:
+        os.environ[feishu_mod.ENV_FEISHU_SANDBOX] = "1"
+    sandbox_before = feishu_mod.sandbox_messages(limit=1)
+    eod_result = None
+    match_result = None
+    try:
+        # 2. 跑 EOD pipeline
+        from scripts import eod_match, eod_pipeline
+
+        if body.use_real_accounts:
+            eod_result = eod_pipeline.main(
+                target_date=body.target_date,
+                account_ids=body.account_ids,
+                push=True,  # 沙盒模式下 push=True 也只走 ring buffer，安全
+                watchlist_override=body.watchlist,
+            )
+            # 3. 跑撮合（T+1 09:35）
+            virtual_clock.set_to(next_trading_day(body.target_date))
+            virtual_clock.set_intra_day(9, 35)
             try:
-                path.unlink()
-            except OSError as exc:
-                logger.warning("删除 replay 历史 %s 失败: %s", path, exc)
-    return success({"task_id": task_id, "status": task.status})
+                match_result = eod_match.main(target_date=virtual_clock.cursor, push=True)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("live-day match 抛错（仍返回 EOD 结果）: %s", exc)
+        else:
+            # 临时账户模式：复用现有 ReplayConfig 跑单日
+            from broker.accounts import temporary_manager
+            import tempfile
+            from pathlib import Path
+
+            tmp = Path(tempfile.mkdtemp(prefix="live_day_"))
+            mgr = temporary_manager(tmp)
+            from data import pending_orders as pending_mod
+
+            pstore = pending_mod.PendingOrderStore(db_path=tmp / "pending.db")
+            # 用一个默认账户跑
+            spec = mgr.create(
+                name="LIVE-DAY-PROBE",
+                initial_cash=100_000,
+                strategy_id="sma_cross",
+            )
+            eod_result = eod_pipeline.main(
+                target_date=body.target_date,
+                account_ids=[spec.id],
+                push=True,
+                watchlist_override=body.watchlist,
+                manager=mgr,
+                pending_store=pstore,
+            )
+            virtual_clock.set_to(next_trading_day(body.target_date))
+            virtual_clock.set_intra_day(9, 35)
+            try:
+                match_result = eod_match.main(
+                    target_date=virtual_clock.cursor,
+                    push=True,
+                    manager=mgr,
+                    pending_store=pstore,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("live-day match 抛错（仍返回 EOD 结果）: %s", exc)
+    finally:
+        # 4. 还原时钟 + sandbox 开关
+        set_clock(previous_clock)
+        if not body.force_sandbox_feishu:
+            pass
+        elif sandbox_orig is None:
+            os.environ.pop(feishu_mod.ENV_FEISHU_SANDBOX, None)
+        else:
+            os.environ[feishu_mod.ENV_FEISHU_SANDBOX] = sandbox_orig
+
+    return success(_live_day_payload(body.target_date, eod_result, match_result, sandbox_before))
 
 
 __all__ = ["router"]

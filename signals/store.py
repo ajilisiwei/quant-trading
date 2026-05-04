@@ -36,6 +36,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
+from utils.clock import now_iso
+
 logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -147,7 +149,7 @@ class SignalStore:
         失败时记 warning 但不抛 — store 是辅助路径，不阻断主流程。
         """
         rid = run_id or uuid.uuid4().hex[:12]
-        ts = run_at or datetime.now().isoformat(timespec="seconds")
+        ts = run_at or now_iso()
         rows = [
             (rid, ts, sig, False) for sig in passed
         ] + [
@@ -329,7 +331,7 @@ class SignalStore:
         """
         if decision not in ("approve", "reject"):
             raise ValueError(f"非法 decision: {decision!r}")
-        ts = decided_at or datetime.now().isoformat(timespec="seconds")
+        ts = decided_at or now_iso()
         with self._connect() as conn:
             cur = conn.execute(
                 "UPDATE signals SET decision=?, decided_at=?, decision_note=? "

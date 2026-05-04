@@ -396,15 +396,15 @@ function PositionsTable({
       <table className="w-full text-[12px] min-w-[760px]">
         <thead className="sticky top-0 z-[1] bg-surface">
           <tr className="border-b border-line-subtle bg-base/40">
-            <Th>code</Th>
-            <Th>name</Th>
-            <Th right>qty</Th>
-            <Th right>cost</Th>
-            <Th right>last</Th>
-            <Th right>mkt val</Th>
-            <Th right>pnl</Th>
-            <Th right>pnl%</Th>
-            <Th>weight</Th>
+            <Th>代码</Th>
+            <Th>名称</Th>
+            <Th right>数量</Th>
+            <Th right>成本</Th>
+            <Th right>现价</Th>
+            <Th right>市值</Th>
+            <Th right>盈亏</Th>
+            <Th right>盈亏%</Th>
+            <Th>占比</Th>
           </tr>
         </thead>
         <tbody>
@@ -491,13 +491,13 @@ function TradesTable({ items }: { items: TradeItem[] }) {
           <tr className="border-b border-line-subtle bg-base/40">
             <Th>#</Th>
             <Th>时间</Th>
-            <Th>side</Th>
-            <Th>code</Th>
-            <Th right>price</Th>
-            <Th right>qty</Th>
-            <Th right>commission</Th>
-            <Th right>cash Δ</Th>
-            <Th>note</Th>
+            <Th>方向</Th>
+            <Th>代码</Th>
+            <Th right>价格</Th>
+            <Th right>数量</Th>
+            <Th right>手续费</Th>
+            <Th right>现金 Δ</Th>
+            <Th>备注</Th>
           </tr>
         </thead>
         <tbody>

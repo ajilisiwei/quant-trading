@@ -17,12 +17,16 @@ from __future__ import annotations
 import logging
 import os
 import re
+import threading
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import requests
 import yaml
+
+from utils.clock import now as clock_now, now_iso
 
 logger = logging.getLogger(__name__)
 
@@ -32,9 +36,15 @@ DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "config.yaml"
 
 # 环境变量名（与 config.settings 的 QT_ 前缀保持一致）
 ENV_FEISHU_WEBHOOK = "QT_FEISHU_WEBHOOK"
+# 沙盒开关：``QT_FEISHU_SANDBOX=1`` 时所有 _post_card 不打 HTTP，只写入内存 ring buffer
+# + 日志，便于回放 / 测试 不打扰真实订阅者
+ENV_FEISHU_SANDBOX = "QT_FEISHU_SANDBOX"
 
 # HTTP 请求超时（秒）
 HTTP_TIMEOUT = 10
+
+# 沙盒 ring buffer 容量
+_SANDBOX_BUFFER_SIZE = 200
 
 # 信号类型 → (emoji, 卡片配色)
 _SIGNAL_THEME: dict[str, tuple[str, str]] = {
@@ -100,7 +110,7 @@ def get_webhook_url() -> str:
 # 卡片构造工具
 # ---------------------------------------------------------------------- #
 def _now_str() -> str:
-    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return clock_now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _build_card(
@@ -140,11 +150,78 @@ def _build_card(
     }
 
 
+def is_sandbox() -> bool:
+    """飞书沙盒模式：``QT_FEISHU_SANDBOX=1/true/yes`` 时为 True."""
+    raw = os.environ.get(ENV_FEISHU_SANDBOX, "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+# ---------------------------------------------------------------------- #
+# Sandbox ring buffer —— 替代 HTTP 推送，方便回放 UI 预览推送内容
+# ---------------------------------------------------------------------- #
+_SANDBOX_BUFFER: "deque[dict[str, Any]]" = deque(maxlen=_SANDBOX_BUFFER_SIZE)
+_SANDBOX_LOCK = threading.Lock()
+
+
+def sandbox_record(payload: dict[str, Any]) -> None:
+    """记录一条飞书 payload 到沙盒环形缓冲（内部用，外部一般通过 ``_post_card`` 自动写）."""
+    title = ""
+    template = ""
+    body_md = ""
+    try:
+        card = payload.get("card") or {}
+        header = card.get("header") or {}
+        title = (header.get("title") or {}).get("content", "")
+        template = header.get("template", "")
+        for el in card.get("elements") or []:
+            if el.get("tag") == "div":
+                body_md = (el.get("text") or {}).get("content", "")
+                break
+    except Exception:  # noqa: BLE001
+        pass
+    with _SANDBOX_LOCK:
+        _SANDBOX_BUFFER.append(
+            {
+                "ts": now_iso(),
+                "title": title,
+                "template": template,
+                "body_md": body_md,
+                "raw": payload,
+            }
+        )
+
+
+def sandbox_messages(limit: int = 50) -> list[dict[str, Any]]:
+    """返回最近 ``limit`` 条沙盒中拦截下来的飞书消息（按时间倒序）."""
+    with _SANDBOX_LOCK:
+        items = list(_SANDBOX_BUFFER)
+    items.reverse()
+    return items[: max(1, min(limit, _SANDBOX_BUFFER_SIZE))]
+
+
+def sandbox_clear() -> int:
+    """清空沙盒缓冲，返回清掉条数."""
+    with _SANDBOX_LOCK:
+        n = len(_SANDBOX_BUFFER)
+        _SANDBOX_BUFFER.clear()
+    return n
+
+
 def _post_card(payload: dict[str, Any]) -> bool:
     """向飞书 Webhook POST 一条卡片消息.
 
+    沙盒模式（``QT_FEISHU_SANDBOX=1``）下：不打 HTTP，写入 ring buffer + 日志，返回 True.
+
     :returns: 飞书返回 ``code=0`` 视为成功，其余情况返回 ``False``。
     """
+    if is_sandbox():
+        sandbox_record(payload)
+        title = (payload.get("card") or {}).get("header", {}).get("title", {}).get(
+            "content", "(no title)"
+        )
+        logger.info("[飞书沙盒] 拦截推送: %s", title)
+        return True
+
     url = get_webhook_url()
     if not url:
         logger.warning(
@@ -389,7 +466,12 @@ def send_backtest_report(
 
 __all__ = [
     "ENV_FEISHU_WEBHOOK",
+    "ENV_FEISHU_SANDBOX",
     "get_webhook_url",
+    "is_sandbox",
+    "sandbox_record",
+    "sandbox_messages",
+    "sandbox_clear",
     "send_feishu_signal",
     "send_daily_summary",
     "send_backtest_report",

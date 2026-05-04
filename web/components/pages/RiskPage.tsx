@@ -12,6 +12,8 @@ import { Frame } from "@/components/domain/Frame";
 import { Tabs } from "@/components/domain/Tabs";
 import { TabPanel } from "@/components/ui/TabPanel";
 import { Button } from "@/components/ui/Button";
+import { FormActions } from "@/components/ui/FormActions";
+import { ResizableTable } from "@/components/ui/ResizableTable";
 import { Pagination, type PageSize } from "@/components/domain/Pagination";
 import { ErrorBanner, SectionSkeleton, EmptyState } from "@/components/domain/States";
 
@@ -286,25 +288,22 @@ function RulesTab() {
         </div>
       </Frame>
 
-      <div className="flex items-center gap-3 mt-2">
-        <button
-          type="button"
+      <FormActions align="between">
+        <span className="mono text-[10.5px] text-ink-tertiary">
+          {dirty ? "有未保存的修改" : "无修改"}
+          {patch.error && (
+            <span className="ml-2 text-down">· 保存失败</span>
+          )}
+        </span>
+        <Button
+          variant="primary"
           disabled={!dirty || patch.isPending}
           onClick={save}
-          className={cn(
-            "h-8 px-4 mono text-[12px] font-medium",
-            dirty
-              ? "bg-accent hover:bg-accent-hover text-base"
-              : "bg-elevated text-ink-tertiary cursor-not-allowed",
-          )}
         >
           {patch.isPending ? "保存中…" : "保存"}
-        </button>
-        {!dirty && (
-          <span className="text-[11px] text-ink-tertiary">无修改</span>
-        )}
-        {patch.error && <ErrorBanner error={patch.error} />}
-      </div>
+        </Button>
+      </FormActions>
+      {patch.error && <ErrorBanner error={patch.error} />}
     </div>
   );
 }
@@ -348,44 +347,34 @@ function BlacklistTab() {
       {list.error && <ErrorBanner error={list.error} />}
       {list.data && (
         <div className="px-3 pb-4">
-          <div className="overflow-x-auto overflow-y-auto border border-line-subtle max-h-[calc(100vh-420px)] min-h-[300px]">
-          <table className="w-full text-[12px]">
-            <thead className="sticky top-0 z-[1] bg-surface">
-              <tr className="border-b border-line-subtle bg-base/40">
-                <th className="label-caps text-left py-2 pl-3 font-medium">
-                  code
-                </th>
-                <th className="label-caps text-left py-2 font-medium">
-                  原因
-                </th>
-                <th className="label-caps text-right py-2 pr-3 font-medium">
-                  操作
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.data.items.length === 0 && (
-                <tr>
-                  <td colSpan={3}>
-                    <EmptyState
-                      title="黑名单为空"
-                      description="添加代码后，扫描结果中该代码的所有信号都会被拦截"
-                    />
-                  </td>
-                </tr>
-              )}
-              {list.data.items.map((b) => (
-                <tr
-                  key={b.code}
-                  className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
-                >
-                  <td className="mono text-ink-primary pl-3">{b.code}</td>
-                  <td className="text-ink-secondary">
-                    {b.reason || (
-                      <span className="text-ink-muted">—</span>
-                    )}
-                  </td>
-                  <td className="text-right pr-3">
+          <div className="overflow-y-auto border border-line-subtle max-h-[calc(100vh-420px)] min-h-[300px]">
+            <ResizableTable
+              storageKey="risk.blacklist"
+              columns={[
+                {
+                  key: "code",
+                  header: "代码",
+                  width: 110,
+                  cell: (b: BlacklistEntry) => (
+                    <span className="mono text-ink-primary">{b.code}</span>
+                  ),
+                },
+                {
+                  key: "reason",
+                  header: "原因",
+                  width: 360,
+                  cell: (b: BlacklistEntry) => (
+                    <span className="text-ink-secondary">
+                      {b.reason || <span className="text-ink-muted">—</span>}
+                    </span>
+                  ),
+                },
+                {
+                  key: "actions",
+                  header: "操作",
+                  width: 80,
+                  align: "right",
+                  cell: (b: BlacklistEntry) => (
                     <button
                       type="button"
                       onClick={() => remove.mutate(b.code)}
@@ -395,11 +384,18 @@ function BlacklistTab() {
                     >
                       <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
                     </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  ),
+                },
+              ]}
+              rows={list.data.items}
+              rowKey={(b) => b.code}
+              emptyState={
+                <EmptyState
+                  title="黑名单为空"
+                  description="添加代码后，扫描结果中该代码的所有信号都会被拦截"
+                />
+              }
+            />
           </div>
           {list.data.items.length > 0 && (
             <Pagination

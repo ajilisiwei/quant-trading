@@ -21,6 +21,11 @@ import { Frame } from "@/components/domain/Frame";
 import { Tabs } from "@/components/domain/Tabs";
 import { TabPanel } from "@/components/ui/TabPanel";
 import { Button } from "@/components/ui/Button";
+import { FormActions } from "@/components/ui/FormActions";
+import {
+  ResizableTable,
+  type ResizableColumn,
+} from "@/components/ui/ResizableTable";
 import { Select } from "@/components/domain/Select";
 import { Pagination } from "@/components/domain/Pagination";
 import { usePagination } from "@/lib/usePagination";
@@ -169,58 +174,61 @@ function ScanTab() {
   return (
     <div className="space-y-4">
       <Frame title="扫描配置" meta="watchlist 全量评分扫描">
-        <div className="px-4 pb-4 grid grid-cols-1 md:grid-cols-[160px_160px_180px_1fr] gap-3 items-end">
-          <Field label="回看天数">
-            <Select
-              size="sm"
-              value={String(lookbackDays)}
-              onChange={(v) => setLookbackDays(parseInt(String(v), 10))}
-              options={[
-                { value: "60", label: "60 天" },
-                { value: "90", label: "90 天" },
-                { value: "120", label: "120 天" },
-                { value: "180", label: "180 天" },
-                { value: "365", label: "365 天" },
-              ]}
-            />
-          </Field>
-          <Field label="最低分数">
-            <input
-              type="number"
-              min={0}
-              max={100}
-              step={5}
-              value={minScore}
-              onChange={(e) => setMinScore(e.target.value)}
-              placeholder="不限"
-              className="h-7 w-full px-2 mono text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
-            />
-          </Field>
-          <Field label="信号过滤">
-            <Select
-              size="sm"
-              value={signalFilter}
-              onChange={(v) => setSignalFilter(String(v))}
-              options={[
-                { value: "", label: "全部" },
-                { value: "STRONG_BUY", label: "STRONG_BUY 强买" },
-                { value: "BUY", label: "BUY 买入" },
-                { value: "HOLD", label: "HOLD 持有" },
-                { value: "WAIT", label: "WAIT 观望" },
-                { value: "SELL", label: "SELL 卖出" },
-                { value: "STRONG_SELL", label: "STRONG_SELL 强卖" },
-              ]}
-            />
-          </Field>
-          <Button
-            variant="primary"
-            leftIcon={<Play strokeWidth={2} fill="currentColor" />}
-            onClick={submit}
-            disabled={scan.isPending}
-            className="self-end"
-          >
-            {scan.isPending ? "扫描中…" : "运行扫描"}
-          </Button>
+        <div className="px-4 pb-4 space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+            <Field label="回看天数">
+              <Select
+                size="sm"
+                value={String(lookbackDays)}
+                onChange={(v) => setLookbackDays(parseInt(String(v), 10))}
+                options={[
+                  { value: "60", label: "60 天" },
+                  { value: "90", label: "90 天" },
+                  { value: "120", label: "120 天" },
+                  { value: "180", label: "180 天" },
+                  { value: "365", label: "365 天" },
+                ]}
+              />
+            </Field>
+            <Field label="最低分数">
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={5}
+                value={minScore}
+                onChange={(e) => setMinScore(e.target.value)}
+                placeholder="不限"
+                className="h-7 w-full px-2 mono text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
+              />
+            </Field>
+            <Field label="信号过滤">
+              <Select
+                size="sm"
+                value={signalFilter}
+                onChange={(v) => setSignalFilter(String(v))}
+                options={[
+                  { value: "", label: "全部" },
+                  { value: "STRONG_BUY", label: "STRONG_BUY 强买" },
+                  { value: "BUY", label: "BUY 买入" },
+                  { value: "HOLD", label: "HOLD 持有" },
+                  { value: "WAIT", label: "WAIT 观望" },
+                  { value: "SELL", label: "SELL 卖出" },
+                  { value: "STRONG_SELL", label: "STRONG_SELL 强卖" },
+                ]}
+              />
+            </Field>
+          </div>
+          <FormActions>
+            <Button
+              variant="primary"
+              leftIcon={<Play strokeWidth={2} fill="currentColor" />}
+              onClick={submit}
+              disabled={scan.isPending}
+            >
+              {scan.isPending ? "扫描中…" : "运行扫描"}
+            </Button>
+          </FormActions>
         </div>
       </Frame>
 
@@ -295,82 +303,115 @@ function ScanTab() {
 }
 
 function ScanResultTable({ rows }: { rows: ResearchScanRow[] }) {
+  const cols: ResizableColumn<ResearchScanRow>[] = [
+    {
+      key: "code",
+      header: "代码",
+      width: 100,
+      cell: (r) => <StockLink code={r.code} />,
+    },
+    {
+      key: "name",
+      header: "名称",
+      width: 120,
+      cell: (r) =>
+        r.name ? (
+          <StockLink code={r.code} name={r.name} show="name" />
+        ) : (
+          <span className="text-ink-tertiary">—</span>
+        ),
+    },
+    {
+      key: "price",
+      header: "价格",
+      width: 90,
+      align: "right",
+      cell: (r) => (
+        <span className="mono">
+          {r.last_close != null ? r.last_close.toFixed(2) : "—"}
+        </span>
+      ),
+    },
+    {
+      key: "ma",
+      header: "MA",
+      width: 90,
+      align: "right",
+      cell: (r) => (
+        <span className="mono text-[10.5px]">
+          {r.indicators?.ma.label.replace("_", " ") ?? "—"}
+        </span>
+      ),
+    },
+    {
+      key: "bias",
+      header: "乖离",
+      width: 80,
+      align: "right",
+      cell: (r) =>
+        r.indicators ? (
+          <span
+            className={cn(
+              "mono text-[11px]",
+              r.indicators.bias.chasing ? "text-warn" : "text-ink-secondary",
+            )}
+          >
+            {r.indicators.bias.bias_ma5_pct >= 0 ? "+" : ""}
+            {r.indicators.bias.bias_ma5_pct.toFixed(1)}%
+          </span>
+        ) : (
+          <span className="text-ink-tertiary">—</span>
+        ),
+    },
+    {
+      key: "rsi14",
+      header: "RSI14",
+      width: 80,
+      align: "right",
+      cell: (r) => (
+        <span className="mono text-[11px]">
+          {r.indicators?.rsi.rsi14.toFixed(1) ?? "—"}
+        </span>
+      ),
+    },
+    {
+      key: "volume",
+      header: "量比",
+      width: 80,
+      align: "right",
+      cell: (r) => (
+        <span className="mono text-[11px]">
+          {r.indicators?.volume.ratio.toFixed(2) ?? "—"}
+        </span>
+      ),
+    },
+    {
+      key: "signal",
+      header: "信号",
+      width: 110,
+      cell: (r) => (r.signal ? <SignalChip signal={r.signal} /> : null),
+    },
+    {
+      key: "score",
+      header: "综合分",
+      width: 260,
+      cell: (r) =>
+        r.score != null ? (
+          <ScoreBar value={r.score} />
+        ) : (
+          <span className="text-ink-tertiary">—</span>
+        ),
+    },
+  ];
+
   return (
-    <div className="overflow-x-auto overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-460px)] min-h-[300px]">
-      <table className="w-full text-[12px] min-w-[920px]">
-        <thead className="sticky top-0 z-[1] bg-surface">
-          <tr className="border-b border-line-subtle bg-base/40">
-            <th className="label-caps text-left py-2 pl-3 font-medium">
-              code
-            </th>
-            <th className="label-caps text-left py-2 font-medium">名称</th>
-            <th className="label-caps text-right py-2 font-medium">价格</th>
-            <th className="label-caps text-right py-2 font-medium pr-2">
-              MA
-            </th>
-            <th className="label-caps text-right py-2 font-medium">乖离</th>
-            <th className="label-caps text-right py-2 font-medium">RSI14</th>
-            <th className="label-caps text-right py-2 font-medium">量比</th>
-            <th className="label-caps text-left py-2 font-medium">信号</th>
-            <th className="label-caps text-left py-2 pr-3 font-medium w-[260px]">
-              综合分
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr
-              key={r.code}
-              className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
-            >
-              <td className="mono text-ink-primary pl-3">
-                <StockLink code={r.code} />
-              </td>
-              <td className="truncate max-w-[120px]">
-                {r.name ? (
-                  <StockLink code={r.code} name={r.name} show="name" />
-                ) : (
-                  "—"
-                )}
-              </td>
-              <td className="mono text-right">
-                {r.last_close != null ? r.last_close.toFixed(2) : "—"}
-              </td>
-              <td className="mono text-[10.5px] text-right pr-2">
-                {r.indicators?.ma.label.replace("_", " ") ?? "—"}
-              </td>
-              <td className="mono text-right text-[11px]">
-                {r.indicators ? (
-                  <span
-                    className={cn(
-                      r.indicators.bias.chasing
-                        ? "text-warn"
-                        : "text-ink-secondary",
-                    )}
-                  >
-                    {r.indicators.bias.bias_ma5_pct >= 0 ? "+" : ""}
-                    {r.indicators.bias.bias_ma5_pct.toFixed(1)}%
-                  </span>
-                ) : (
-                  "—"
-                )}
-              </td>
-              <td className="mono text-right text-[11px]">
-                {r.indicators?.rsi.rsi14.toFixed(1) ?? "—"}
-              </td>
-              <td className="mono text-right text-[11px]">
-                {r.indicators?.volume.ratio.toFixed(2) ?? "—"}
-              </td>
-              <td>
-                {r.signal && <SignalChip signal={r.signal} />}
-              </td>
-              <td className="pr-3">
-                {r.score != null ? <ScoreBar value={r.score} /> : "—"}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-460px)] min-h-[300px]">
+      <ResizableTable
+        storageKey="research.scan"
+        columns={cols}
+        rows={rows}
+        rowKey={(r) => r.code}
+      />
     </div>
   );
 }
@@ -392,27 +433,31 @@ function StockTab() {
   return (
     <div className="space-y-4">
       <Frame title="单股查询" meta="单只标的多因子研究">
-        <div className="px-4 pb-4 flex items-end gap-3">
-          <Field label="代码">
-            <input
-              type="text"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") setSubmitted(code.trim());
-              }}
-              placeholder="600519"
-              className="h-7 w-32 px-2 mono text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
-            />
-          </Field>
-          <Button
-            variant="primary"
-            leftIcon={<Microscope strokeWidth={2} />}
-            onClick={() => setSubmitted(code.trim())}
-            disabled={score.isFetching || !code.trim()}
-          >
-            {score.isFetching ? "计算中…" : "运行研究"}
-          </Button>
+        <div className="px-4 pb-4 space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+            <Field label="代码">
+              <input
+                type="text"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") setSubmitted(code.trim());
+                }}
+                placeholder="600519"
+                className="h-7 w-full px-2 mono text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
+              />
+            </Field>
+          </div>
+          <FormActions>
+            <Button
+              variant="primary"
+              leftIcon={<Microscope strokeWidth={2} />}
+              onClick={() => setSubmitted(code.trim())}
+              disabled={score.isFetching || !code.trim()}
+            >
+              {score.isFetching ? "计算中…" : "运行研究"}
+            </Button>
+          </FormActions>
         </div>
       </Frame>
 

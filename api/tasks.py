@@ -93,13 +93,20 @@ class TaskRegistry:
         self,
         kind: str,
         target: Callable[[Callable[[str, dict[str, Any]], None]], Any],
+        *,
+        task_id: str | None = None,
     ) -> str:
         """提交任务。``target`` 接一个 ``update(type, data)`` 回调，返回最终 result。
+
+        :param task_id: 可选。**外部预生成**的 id —— 调用方需要在 target 闭包里
+            提前知道 id（比如要把它传给会落盘的子组件，例如 ReplaySession）时，
+            自己 ``uuid.uuid4().hex[:12]`` 一个 id 传进来。
 
         被吞下的异常会写入任务 error 字段，状态置 ``failed``。
         """
         self._gc()
-        task_id = uuid.uuid4().hex[:12]
+        if task_id is None:
+            task_id = uuid.uuid4().hex[:12]
         task = Task(id=task_id, kind=kind)
         with self._lock:
             self._tasks[task_id] = task

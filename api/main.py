@@ -52,6 +52,7 @@ from api.routers import (
     settings as settings_router,
     signals,
     strategies,
+    system as system_router,
 )
 from broker.paper import (
     BrokerError,
@@ -209,6 +210,7 @@ def create_app() -> FastAPI:
     app.include_router(accounts.router)
     app.include_router(dashboard.router)
     app.include_router(settings_router.router)
+    app.include_router(system_router.router)
     app.include_router(risk.router)
     app.include_router(market.router)
     app.include_router(strategies.router)

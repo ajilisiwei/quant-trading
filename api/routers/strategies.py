@@ -87,9 +87,9 @@ _STRATEGIES = [
 def _list_promoted_dsl_strategies() -> list[dict[str, Any]]:
     """把已 promote 的 AI 策略转成与 ``_STRATEGIES`` 相同的形状.
 
-    注意：DSL 的 params 是 ``{name: float|int}``，没有 min / max / label 元数据。
-    这里给所有参数填默认 ``type: "float"`` 让前端表单仍可渲染（用户也可以
-    直接到 ``/strategies`` 页面迭代修改）。失败兜底空数组，永远不抛.
+    DSL 的 ``params`` 是 ``{name: float|int}``；可选的 ``param_meta`` 提供
+    每个参数的中文 label / description / unit / min / max。两者都给前端
+    表单消费 —— 漏配的字段用 key 名兜底，不影响渲染. 永不抛.
     """
 
     try:
@@ -99,14 +99,23 @@ def _list_promoted_dsl_strategies() -> list[dict[str, Any]]:
         for s in get_strategy_store().list(latest_per_name=True):
             if not s.promoted:
                 continue
+            params_dict = s.dsl.get("params") or {}
+            meta_dict: dict[str, dict[str, Any]] = s.dsl.get("param_meta") or {}
             params: list[dict[str, Any]] = []
-            for k, v in (s.dsl.get("params") or {}).items():
+            for k, v in params_dict.items():
+                meta = meta_dict.get(k) or {}
                 params.append(
                     {
                         "name": k,
                         "type": "float" if isinstance(v, float) else "int",
                         "default": v,
-                        "label": k,
+                        "label": meta.get("label") or k,
+                        "description": meta.get("description") or "",
+                        "unit": meta.get("unit") or "",
+                        "min": meta.get("min"),
+                        "max": meta.get("max"),
+                        "step": meta.get("step"),
+                        "advanced": bool(meta.get("advanced", False)),
                     }
                 )
             items.append(

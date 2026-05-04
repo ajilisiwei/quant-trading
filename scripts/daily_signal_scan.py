@@ -48,6 +48,7 @@ from strategies.donchian import DonchianBreakout
 from strategies.macd import Macd
 from strategies.mean_reversion import MeanReversion
 from strategies.sma_cross import SmaCross
+from utils.clock import today as clock_today, today_str
 
 # 单笔下单数量（A 股最小 100 股）；后续接入仓位管理时再算
 DEFAULT_ORDER_QTY = 100
@@ -159,7 +160,7 @@ def _load_watchlist(config_path: Path | None = None) -> list[dict[str, str]]:
 # ---------------------------------------------------------------------- #
 def _date_range(lookback_days: int = LOOKBACK_DAYS) -> tuple[str, str]:
     """返回 (start, end) ``YYYYMMDD`` 字符串."""
-    end = datetime.now().date()
+    end = clock_today()
     start = end - timedelta(days=lookback_days)
     return start.strftime("%Y%m%d"), end.strftime("%Y%m%d")
 
@@ -375,7 +376,7 @@ def _push_signals(
         # 仍然推送一份账户简报（如有）
         if account_stats:
             send_daily_summary(
-                date=datetime.now().strftime("%Y-%m-%d"),
+                date=today_str(),
                 stats=account_stats,
                 signals_today=[],
             )
@@ -408,7 +409,7 @@ def _push_signals(
     base_date = (
         (signals[0].get("date") if signals else None)
         or (blocked[0].get("date") if blocked else None)
-        or datetime.now().strftime("%Y-%m-%d")
+        or today_str()
     )
     stats = account_stats or {
         "positions": 0,

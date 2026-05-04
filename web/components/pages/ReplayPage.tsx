@@ -11,6 +11,7 @@ import {
   formatRelativeTime,
 } from "@/lib/format";
 import type {
+  AccountSpec,
   ListResult,
   ReplayConfig,
   ReplayHistoryItem,
@@ -38,6 +39,13 @@ import {
 } from "@/components/domain/States";
 import { Pagination, type PageSize } from "@/components/domain/Pagination";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
+import { Button } from "@/components/ui/Button";
+import { FormActions } from "@/components/ui/FormActions";
+import { useConfirm } from "@/components/ui/ConfirmProvider";
+import {
+  ResizableTable,
+  type ResizableColumn,
+} from "@/components/ui/ResizableTable";
 
 // ─────────────────────────────────────────────────────────── //
 // 默认账户预设
@@ -75,6 +83,7 @@ function isoDaysAgo(n: number): string {
 // ─────────────────────────────────────────────────────────── //
 export default function ReplayPage() {
   const qc = useQueryClient();
+  const confirm = useConfirm();
   const [startDate, setStartDate] = useState(DEFAULT_START);
   const [endDate, setEndDate] = useState(DEFAULT_END);
   const [accounts, setAccounts] = useState<DraftAccount[]>(DEFAULT_ACCOUNTS);
@@ -103,6 +112,13 @@ export default function ReplayPage() {
 
   const [historyPage, setHistoryPage] = useState(0);
   const [historySize, setHistorySize] = useState<PageSize>(20);
+  const configRef = useRef<HTMLDivElement | null>(null);
+  const [loadFlash, setLoadFlash] = useState<string | null>(null);
+  useEffect(() => {
+    if (!loadFlash) return;
+    const t = setTimeout(() => setLoadFlash(null), 2500);
+    return () => clearTimeout(t);
+  }, [loadFlash]);
   const history = useQuery({
     queryKey: ["replay", "history", historyPage, historySize],
     queryFn: () =>
@@ -234,10 +250,18 @@ export default function ReplayPage() {
             REPLAY · SSE
           </span>
         }
-        meta={<span>多账户 + 多策略并行回放，支持中断与中途观测</span>}
+        meta={
+          <span>
+            按日推进的<span className="text-ink-secondary"> 生产 pipeline 重放 </span>·
+            <span className="text-ink-tertiary"> 真实账户 / 风控 / 撮合 / 通知 全跑</span>
+            <span className="mx-2 text-ink-muted">|</span>
+            多账户 + 多策略并行，支持中断与中途观测
+          </span>
+        }
       />
 
       {/* 配置区 */}
+      <div ref={configRef}>
       <Frame title="配置" meta="POST /api/replay/start">
         <div className="px-4 pb-4 pt-2 space-y-4">
           <DateRangeRow
@@ -277,7 +301,7 @@ export default function ReplayPage() {
 
           {startMutation.error && <ErrorBanner error={startMutation.error} />}
 
-          <div className="flex items-center justify-between border-t border-line-subtle pt-3">
+          <FormActions align="between">
             <div className="text-[10.5px] mono text-ink-tertiary">
               {formInvalid
                 ? "请补全账户与日期"
@@ -285,33 +309,33 @@ export default function ReplayPage() {
             </div>
             <div className="flex items-center gap-2">
               {(report || streamError) && !running && (
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  leftIcon={<RefreshCw strokeWidth={1.75} />}
                   onClick={handleClear}
-                  className="h-8 px-3 text-[11.5px] border border-line-subtle text-ink-secondary hover:border-line-strong hover:text-ink-primary flex items-center gap-1.5"
                 >
-                  <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
                   重置
-                </button>
+                </Button>
               )}
-              <button
-                type="button"
+              <Button
+                variant="primary"
+                leftIcon={<Play strokeWidth={2} />}
                 onClick={handleStart}
                 disabled={running || formInvalid || startMutation.isPending}
-                className={cn(
-                  "h-8 px-4 text-[12px] font-medium flex items-center gap-1.5 transition-colors",
-                  running || formInvalid || startMutation.isPending
-                    ? "bg-elevated text-ink-tertiary cursor-not-allowed"
-                    : "bg-accent hover:bg-accent-hover text-base",
-                )}
               >
-                <Play className="w-3.5 h-3.5" strokeWidth={2} />
                 {startMutation.isPending ? "提交中…" : "开始回放"}
-              </button>
+              </Button>
             </div>
-          </div>
+          </FormActions>
+          {loadFlash && (
+            <div className="mt-2 px-3 py-1.5 bg-accent/10 border border-accent/40 text-accent text-[11px] flex items-center gap-2">
+              <RefreshCw className="w-3 h-3" strokeWidth={2} />
+              {loadFlash}
+            </div>
+          )}
         </div>
       </Frame>
+      </div>
 
       {/* 进度区 */}
       {(running || progress) && (
@@ -387,6 +411,34 @@ export default function ReplayPage() {
                         description: a.description ?? "",
                       })),
                     );
+                  }
+                  const accountsCount = it.config?.accounts?.length ?? 0;
+                  setLoadFlash(
+                    `已载入 ${it.config?.start_date ?? ""} → ${
+                      it.config?.end_date ?? ""
+                    } · ${accountsCount} 账户，可调整后点「开始回放」`,
+                  );
+                  // 滚到配置区，让用户看到状态变化
+                  requestAnimationFrame(() => {
+                    configRef.current?.scrollIntoView({
+                      behavior: "smooth",
+                      block: "start",
+                    });
+                  });
+                }}
+                onDelete={async (taskId) => {
+                  const ok = await confirm({
+                    title: "删除回放历史",
+                    description: `将删除 data/replay_history/${taskId}.json。该操作不可恢复，但不影响其它账户 / 数据。`,
+                    confirmLabel: "删除",
+                    tone: "danger",
+                  });
+                  if (!ok) return;
+                  try {
+                    await api(`/api/replay/${taskId}`, { method: "DELETE" });
+                    qc.invalidateQueries({ queryKey: ["replay", "history"] });
+                  } catch (e) {
+                    console.error("删除回放历史失败", e);
                   }
                 }}
               />
@@ -528,64 +580,85 @@ function AccountsEditor({
     <div>
       <div className="flex items-center justify-between mb-1.5">
         <span className="label-caps">账户</span>
-        <button
-          type="button"
-          onClick={add}
-          className="h-6 px-2 mono text-[10.5px] border border-accent/60 text-accent hover:bg-accent/10 flex items-center gap-1"
-        >
-          <Plus className="w-3 h-3" strokeWidth={2} />
-          添加账户
-        </button>
+        <div className="flex items-center gap-2">
+          <ImportFromAccountsButton
+            existingNames={new Set(accounts.map((a) => a.name))}
+            onPick={(picked) => onChange([...accounts, ...picked])}
+          />
+          <button
+            type="button"
+            onClick={add}
+            className="h-6 px-2 text-[11px] border border-accent/60 text-accent hover:bg-accent/10 flex items-center gap-1"
+          >
+            <Plus className="w-3 h-3" strokeWidth={2} />
+            添加账户
+          </button>
+        </div>
       </div>
       <div className="border border-line-subtle">
-        <div className="grid grid-cols-[24px_1fr_140px_160px_28px] gap-px bg-line-subtle text-[10px] mono">
+        {/* sm+ 表头（手机端隐藏，下方用堆叠卡片） */}
+        <div className="hidden sm:grid grid-cols-[24px_minmax(160px,1fr)_140px_minmax(220px,2fr)_28px] gap-px bg-line-subtle text-[10px]">
           <CellHead>#</CellHead>
-          <CellHead>name</CellHead>
-          <CellHead>initial_cash</CellHead>
-          <CellHead>strategy</CellHead>
+          <CellHead>账户名</CellHead>
+          <CellHead>初始资金</CellHead>
+          <CellHead>策略</CellHead>
           <CellHead>·</CellHead>
         </div>
         <div className="divide-y divide-line-subtle">
           {accounts.map((a, i) => (
             <div
               key={i}
-              className="grid grid-cols-[24px_1fr_140px_160px_28px] items-center"
+              className={cn(
+                // sm+ 横向 grid 同上
+                "sm:grid sm:grid-cols-[24px_minmax(160px,1fr)_140px_minmax(220px,2fr)_28px] sm:items-center",
+                // 手机端：卡片式垂直堆叠
+                "flex flex-col gap-2 px-3 py-3 sm:gap-0 sm:px-0 sm:py-0",
+              )}
             >
-              <div className="px-2 mono text-[10.5px] text-ink-tertiary">
-                {i + 1}
+              {/* 序号 + 删除：手机上同行；sm+ 各自占格 */}
+              <div className="flex items-center justify-between sm:contents">
+                <div className="px-2 mono text-[10.5px] text-ink-tertiary">
+                  #{i + 1}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => remove(i)}
+                  aria-label="删除"
+                  className="h-8 flex items-center justify-center text-ink-tertiary hover:text-down sm:order-last"
+                >
+                  <Trash2 className="w-3 h-3" strokeWidth={1.5} />
+                </button>
               </div>
-              <input
-                type="text"
-                value={a.name}
-                onChange={(e) => update(i, { name: e.target.value })}
-                className="h-8 px-2 bg-base text-[12px] mono text-ink-primary focus:outline-none focus:bg-elevated"
-              />
-              <input
-                type="number"
-                value={a.initial_cash}
-                min={0}
-                step={1000}
-                onChange={(e) =>
-                  update(i, { initial_cash: Number(e.target.value) || 0 })
-                }
-                className="h-8 px-2 bg-base text-[12px] mono text-ink-primary focus:outline-none focus:bg-elevated"
-              />
-              <Select
-                value={a.strategy_id}
-                onChange={(v) => update(i, { strategy_id: v })}
-                options={options}
-                size="sm"
-                wrapperClassName="w-full"
-                className="h-8"
-              />
-              <button
-                type="button"
-                onClick={() => remove(i)}
-                aria-label="删除"
-                className="h-8 flex items-center justify-center text-ink-tertiary hover:text-down"
-              >
-                <Trash2 className="w-3 h-3" strokeWidth={1.5} />
-              </button>
+              <FieldOnMobile label="账户名">
+                <input
+                  type="text"
+                  value={a.name}
+                  onChange={(e) => update(i, { name: e.target.value })}
+                  className="w-full h-8 px-2 bg-base text-[12px] mono text-ink-primary focus:outline-none focus:bg-elevated border border-line-subtle sm:border-0 focus:border-accent sm:focus:border-0"
+                />
+              </FieldOnMobile>
+              <FieldOnMobile label="初始资金">
+                <input
+                  type="number"
+                  value={a.initial_cash}
+                  min={0}
+                  step={1000}
+                  onChange={(e) =>
+                    update(i, { initial_cash: Number(e.target.value) || 0 })
+                  }
+                  className="w-full h-8 px-2 bg-base text-[12px] mono text-ink-primary focus:outline-none focus:bg-elevated border border-line-subtle sm:border-0 focus:border-accent sm:focus:border-0"
+                />
+              </FieldOnMobile>
+              <FieldOnMobile label="策略">
+                <Select
+                  value={a.strategy_id}
+                  onChange={(v) => update(i, { strategy_id: v })}
+                  options={options}
+                  size="sm"
+                  wrapperClassName="w-full"
+                  className="h-8"
+                />
+              </FieldOnMobile>
             </div>
           ))}
         </div>
@@ -598,6 +671,155 @@ function CellHead({ children }: { children: React.ReactNode }) {
   return (
     <div className="bg-base px-2 py-1.5 label-caps text-ink-tertiary">
       {children}
+    </div>
+  );
+}
+
+/**
+ * 手机端给字段加 label 头；sm+ 隐藏 label（用 sm: 修饰符），让外层 grid 直接控制对齐.
+ */
+function FieldOnMobile({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-center gap-2 sm:contents">
+      <span className="label-caps text-ink-tertiary w-16 flex-shrink-0 sm:hidden">
+        {label}
+      </span>
+      <div className="flex-1 min-w-0 sm:contents">{children}</div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+// 「从账户管理导入」—— 复用真实账户的 name+strategy_id+initial_cash
+// 真实账户不动，仅作为本次回放的临时克隆
+// ─────────────────────────────────────────────────────────── //
+function ImportFromAccountsButton({
+  existingNames,
+  onPick,
+}: {
+  existingNames: Set<string>;
+  onPick: (picked: DraftAccount[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+
+  const list = useQuery({
+    queryKey: ["accounts", "for-replay-import"],
+    queryFn: () =>
+      api<ListResult<AccountSpec>>("/api/accounts?include_archived=false"),
+    enabled: open,
+    staleTime: 30_000,
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [open]);
+
+  const toggle = (id: number) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const submit = () => {
+    const items = (list.data?.items ?? []).filter((a) => selected.has(a.id));
+    const picked: DraftAccount[] = items.map((a) => {
+      let name = a.name;
+      let n = 2;
+      while (existingNames.has(name)) {
+        name = `${a.name} (${n})`;
+        n += 1;
+      }
+      return {
+        name,
+        initial_cash: a.initial_cash,
+        strategy_id: a.strategy_id,
+        description: a.description ?? "",
+      };
+    });
+    if (picked.length > 0) onPick(picked);
+    setSelected(new Set());
+    setOpen(false);
+  };
+
+  return (
+    <div ref={wrapRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="h-6 px-2 text-[11px] border border-line-subtle hover:border-line text-ink-secondary hover:text-ink-primary flex items-center gap-1"
+        title="从「账户管理」导入：克隆 name + strategy_id + initial_cash 作为临时回放账户"
+      >
+        从账户管理导入 ▾
+      </button>
+      {open && (
+        <div className="absolute right-0 top-full mt-1 z-50 w-[320px] bg-elevated border border-line shadow-[0_8px_24px_rgba(0,0,0,0.5)]">
+          <div className="px-3 py-2 border-b border-line-subtle text-[10.5px] text-ink-tertiary leading-relaxed">
+            勾选后导入；真实账户不会被修改 · 名称重复自动加序号
+          </div>
+          <div className="max-h-[260px] overflow-y-auto">
+            {list.isLoading && (
+              <div className="px-3 py-3 text-[11px] text-ink-tertiary">
+                加载中…
+              </div>
+            )}
+            {list.data && list.data.items.length === 0 && (
+              <div className="px-3 py-3 text-[11px] text-ink-tertiary">
+                尚无账户，先去「账户」页创建
+              </div>
+            )}
+            {list.data?.items.map((a) => (
+              <label
+                key={a.id}
+                className="flex items-center gap-2 px-3 h-9 cursor-pointer hover:bg-base"
+              >
+                <input
+                  type="checkbox"
+                  checked={selected.has(a.id)}
+                  onChange={() => toggle(a.id)}
+                />
+                <span className="flex-1 truncate text-[11.5px]">
+                  {a.name}{" "}
+                  <span className="text-ink-tertiary">· {a.strategy_id}</span>
+                </span>
+                <span className="mono text-[10px] text-ink-tertiary">
+                  {(a.initial_cash / 10000).toFixed(0)} 万
+                </span>
+              </label>
+            ))}
+          </div>
+          <div className="px-3 py-2 border-t border-line-subtle flex items-center justify-between">
+            <span className="text-[10.5px] text-ink-tertiary">
+              已选 {selected.size}
+            </span>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={submit}
+              disabled={selected.size === 0}
+            >
+              导入
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -870,56 +1092,80 @@ function MetricsTable({
           columns={["account_id", "name", "strategy", "total_return_pct", "annual_return_pct", "max_drawdown_pct", "sharpe_ratio"]}
         />
       </div>
-      <div className="overflow-x-auto border border-line-subtle">
-      <table className="w-full text-[12px] min-w-[640px]">
-        <thead className="bg-base/40">
-          <tr className="border-b border-line-subtle">
-            <th className="label-caps text-left py-2 pl-3 font-medium">account</th>
-            <th className="label-caps text-left py-2 font-medium">strategy</th>
-            <th className="label-caps text-right py-2 font-medium">total %</th>
-            <th className="label-caps text-right py-2 font-medium">annual %</th>
-            <th className="label-caps text-right py-2 font-medium">max DD</th>
-            <th className="label-caps text-right py-2 pr-3 font-medium">sharpe</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr
-              key={r.aid}
-              className="h-9 border-b border-line-subtle last:border-b-0"
-            >
-              <td className="pl-3 text-ink-primary">{r.name}</td>
-              <td className="mono text-[10.5px] text-ink-tertiary">
-                {r.strategy}
-              </td>
-              <td
-                className={cn(
-                  "mono text-right",
-                  changeColor(r.total_return_pct),
-                )}
-              >
-                {formatPercent(r.total_return_pct)}
-              </td>
-              <td
-                className={cn(
-                  "mono text-right",
-                  changeColor(r.annual_return_pct),
-                )}
-              >
-                {formatPercent(r.annual_return_pct)}
-              </td>
-              <td className="mono text-right text-down">
-                {formatPercent(r.max_drawdown_pct, { sign: false })}
-              </td>
-              <td className="mono text-right pr-3">
-                {Number.isFinite(r.sharpe_ratio)
-                  ? r.sharpe_ratio.toFixed(2)
-                  : "—"}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="border border-line-subtle">
+        <ResizableTable
+          storageKey="replay.metrics"
+          columns={[
+            {
+              key: "name",
+              header: "账户",
+              width: 140,
+              cell: (r) => <span className="text-ink-primary">{r.name}</span>,
+            },
+            {
+              key: "strategy",
+              header: "策略",
+              width: 140,
+              cell: (r) => (
+                <span className="mono text-[10.5px] text-ink-tertiary">
+                  {r.strategy}
+                </span>
+              ),
+            },
+            {
+              key: "total_return",
+              header: "总收益%",
+              width: 100,
+              align: "right",
+              cell: (r) => (
+                <span
+                  className={cn("mono", changeColor(r.total_return_pct))}
+                >
+                  {formatPercent(r.total_return_pct)}
+                </span>
+              ),
+            },
+            {
+              key: "annual_return",
+              header: "年化%",
+              width: 100,
+              align: "right",
+              cell: (r) => (
+                <span
+                  className={cn("mono", changeColor(r.annual_return_pct))}
+                >
+                  {formatPercent(r.annual_return_pct)}
+                </span>
+              ),
+            },
+            {
+              key: "max_dd",
+              header: "最大回撤",
+              width: 100,
+              align: "right",
+              cell: (r) => (
+                <span className="mono text-down">
+                  {formatPercent(r.max_drawdown_pct, { sign: false })}
+                </span>
+              ),
+            },
+            {
+              key: "sharpe",
+              header: "Sharpe",
+              width: 80,
+              align: "right",
+              cell: (r) => (
+                <span className="mono">
+                  {Number.isFinite(r.sharpe_ratio)
+                    ? r.sharpe_ratio.toFixed(2)
+                    : "—"}
+                </span>
+              ),
+            },
+          ]}
+          rows={rows}
+          rowKey={(r) => r.aid}
+        />
       </div>
     </div>
   );
@@ -931,72 +1177,127 @@ function MetricsTable({
 function HistoryList({
   items,
   onLoad,
+  onDelete,
 }: {
   items: ReplayHistoryItem[];
   onLoad: (it: ReplayHistoryItem) => void;
+  onDelete: (taskId: string) => void;
 }) {
-  return (
-    <div className="border-t border-line-subtle divide-y divide-line-subtle overflow-y-auto max-h-[calc(100vh-540px)] min-h-[260px]">
-      {items.map((it, i) => {
+  const cols: ResizableColumn<ReplayHistoryItem>[] = [
+    {
+      key: "range",
+      header: "区间",
+      width: 230,
+      cell: (it) => {
         const cfg = it.config ?? {};
-        const span =
-          cfg.start_date && cfg.end_date
-            ? `${cfg.start_date} → ${cfg.end_date}`
-            : "—";
-        const accountsCount = cfg.accounts?.length ?? 0;
-        const metricsEntries = Object.entries(it.metrics ?? {});
-        const summary = metricsEntries
-          .slice(0, 4)
-          .map(([aid, m]) => ({
-            aid,
-            tr: m.total_return_pct,
-            name:
-              it.accounts_final?.[aid]?.name ?? `#${aid}`,
-          }));
         return (
-          <div
-            key={i}
-            className="px-4 py-3 hover:bg-elevated/30 flex items-center justify-between gap-3 flex-wrap"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2 text-[12px]">
-                <span className="text-ink-primary mono">{span}</span>
-                <span className="mono text-[10px] text-ink-tertiary">
-                  · {accountsCount} 账户 ·{" "}
-                  {it.elapsed_seconds != null
-                    ? `${it.elapsed_seconds.toFixed(1)}s`
-                    : "—"}
+          <span className="mono text-ink-primary">
+            {cfg.start_date ?? "—"}{" "}
+            <span className="text-ink-muted">→</span> {cfg.end_date ?? "—"}
+          </span>
+        );
+      },
+    },
+    {
+      key: "accounts",
+      header: "账户",
+      width: 80,
+      align: "right",
+      cell: (it) => (
+        <span className="mono">{it.config?.accounts?.length ?? 0}</span>
+      ),
+    },
+    {
+      key: "elapsed",
+      header: "耗时",
+      width: 80,
+      align: "right",
+      cell: (it) => (
+        <span className="mono text-ink-tertiary">
+          {it.elapsed_seconds != null
+            ? `${it.elapsed_seconds.toFixed(1)}s`
+            : "—"}
+        </span>
+      ),
+    },
+    {
+      key: "summary",
+      header: "账户收益",
+      width: 320,
+      cell: (it) => {
+        const entries = Object.entries(it.metrics ?? {});
+        if (entries.length === 0) return <span className="text-ink-muted">—</span>;
+        return (
+          <div className="flex items-center gap-3 flex-wrap mono text-[10.5px]">
+            {entries.slice(0, 4).map(([aid, m]) => (
+              <span key={aid} className="text-ink-tertiary">
+                {it.accounts_final?.[aid]?.name ?? `#${aid}`}{" "}
+                <span className={changeColor(m.total_return_pct)}>
+                  {formatPercent(m.total_return_pct)}
                 </span>
-                {it.mtime && (
-                  <span className="mono text-[10px] text-ink-muted">
-                    · {formatRelativeTime(new Date(it.mtime * 1000).toISOString())}
-                  </span>
-                )}
-              </div>
-              {summary.length > 0 && (
-                <div className="flex items-center gap-3 mt-1.5 flex-wrap text-[10.5px] mono">
-                  {summary.map((s) => (
-                    <span key={s.aid} className="text-ink-tertiary">
-                      {s.name}{" "}
-                      <span className={changeColor(s.tr)}>
-                        {formatPercent(s.tr)}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => onLoad(it)}
-              className="h-7 px-3 text-[11px] border border-line-subtle text-ink-secondary hover:border-accent hover:text-accent flex items-center gap-1.5 flex-shrink-0"
-            >
-              <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
-              载入配置
-            </button>
+              </span>
+            ))}
+            {entries.length > 4 && (
+              <span className="text-ink-muted">+{entries.length - 4}</span>
+            )}
           </div>
         );
-      })}
+      },
+    },
+    {
+      key: "mtime",
+      header: "创建",
+      width: 110,
+      align: "right",
+      cell: (it) => (
+        <span className="mono text-[10.5px] text-ink-muted">
+          {it.mtime
+            ? formatRelativeTime(new Date(it.mtime * 1000).toISOString())
+            : "—"}
+        </span>
+      ),
+    },
+    {
+      key: "actions",
+      header: "操作",
+      width: 130,
+      align: "right",
+      cell: (it) => (
+        <div className="inline-flex items-center gap-2 justify-end">
+          <button
+            type="button"
+            onClick={() => onLoad(it)}
+            className="text-ink-tertiary hover:text-accent"
+            aria-label="载入此回放配置到顶部表单"
+            title="载入配置"
+          >
+            <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
+          </button>
+          {it.task_id && (
+            <button
+              type="button"
+              onClick={() => onDelete(it.task_id as string)}
+              className="text-ink-tertiary hover:text-down"
+              aria-label={`删除 ${it.task_id}`}
+              title="删除该历史记录"
+            >
+              <Trash2 className="w-3 h-3" strokeWidth={1.75} />
+            </button>
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <div className="border-t border-line-subtle max-h-[calc(100vh-540px)] min-h-[260px] overflow-y-auto">
+      <ResizableTable
+        storageKey="replay.history"
+        columns={cols}
+        rows={items}
+        rowKey={(it, i) => it.task_id ?? `row-${i}`}
+        className="min-w-[820px]"
+      />
     </div>
   );
 }

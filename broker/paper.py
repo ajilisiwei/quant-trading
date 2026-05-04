@@ -28,6 +28,7 @@ from typing import Any
 
 from broker.protocol import AccountSnapshot, Trade
 from risk.types import Position, RiskContext
+from utils.clock import today_str
 
 logger = logging.getLogger(__name__)
 
@@ -343,7 +344,7 @@ class PaperBroker:
         :param date_str: ``YYYY-MM-DD``。``None`` = 今天（按本地时区）。
         """
         if date_str is None:
-            date_str = datetime.now().strftime("%Y-%m-%d")
+            date_str = today_str()
         with closing(self._connect()) as conn:
             row = conn.execute(
                 "SELECT COUNT(*) AS n FROM trades WHERE substr(submitted_at, 1, 10) = ?",

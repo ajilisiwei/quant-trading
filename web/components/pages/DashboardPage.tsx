@@ -23,6 +23,10 @@ import { MultiAccountEquityChart } from "@/components/domain/MultiAccountEquityC
 import { StockLink } from "@/components/domain/StockLink";
 import { ResizableSplit } from "@/components/ui/ResizableSplit";
 import {
+  ResizableTable,
+  type ResizableColumn,
+} from "@/components/ui/ResizableTable";
+import {
   EmptyState,
   ErrorBanner,
   SectionSkeleton,
@@ -349,61 +353,73 @@ const PENDING_PAGE_SIZE = 5;
 function PendingSignalsTable({ items }: { items: SignalHistoryRow[] }) {
   const [page, setPage] = useState(1);
   const totalPages = Math.max(1, Math.ceil(items.length / PENDING_PAGE_SIZE));
-  // 列表更新（如新增 / 刷新）后页码越界 → 钳制
   const safePage = Math.min(page, totalPages);
   const startIdx = (safePage - 1) * PENDING_PAGE_SIZE;
   const pageItems = items.slice(startIdx, startIdx + PENDING_PAGE_SIZE);
 
+  const cols: ResizableColumn<SignalHistoryRow>[] = [
+    {
+      key: "code",
+      header: "代码",
+      width: 100,
+      cell: (s) => <StockLink code={s.code} />,
+    },
+    {
+      key: "name",
+      header: "名称",
+      width: 130,
+      cell: (s) => <StockLink code={s.code} name={s.name ?? ""} show="name" />,
+    },
+    {
+      key: "strategy",
+      header: "策略",
+      width: 160,
+      cell: (s) => (
+        <span className="mono text-[10.5px] text-ink-tertiary">
+          {s.strategy ?? "—"}
+        </span>
+      ),
+    },
+    {
+      key: "side",
+      header: "方向",
+      width: 70,
+      cell: (s) => (
+        <span
+          className={cn(
+            "mono text-[10.5px] px-1.5 h-4 inline-flex items-center border tracking-wider",
+            s.type === "BUY"
+              ? "bg-up/10 border-up/40 text-up"
+              : s.type === "SELL"
+                ? "bg-down/10 border-down/40 text-down"
+                : "bg-elevated border-line-subtle text-ink-secondary",
+          )}
+        >
+          {s.type}
+        </span>
+      ),
+    },
+    {
+      key: "price",
+      header: "价格",
+      width: 90,
+      align: "right",
+      cell: (s) => (
+        <span className="mono">
+          {s.price != null ? s.price.toFixed(2) : "—"}
+        </span>
+      ),
+    },
+  ];
+
   return (
     <div className="border-t border-line-subtle">
-      <div className="overflow-x-auto">
-        <table className="w-full text-[12px] min-w-[560px]">
-          <thead className="bg-base/40">
-            <tr className="border-b border-line-subtle">
-              <th className="label-caps text-left py-2 pl-4 font-medium">code</th>
-              <th className="label-caps text-left py-2 font-medium">name</th>
-              <th className="label-caps text-left py-2 font-medium">strategy</th>
-              <th className="label-caps text-left py-2 font-medium">side</th>
-              <th className="label-caps text-right py-2 pr-4 font-medium">price</th>
-            </tr>
-          </thead>
-          <tbody>
-            {pageItems.map((s) => (
-              <tr
-                key={s.id}
-                className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
-              >
-                <td className="mono text-ink-secondary pl-4">
-                  <StockLink code={s.code} />
-                </td>
-                <td>
-                  <StockLink code={s.code} name={s.name ?? ""} show="name" />
-                </td>
-                <td className="mono text-[10.5px] text-ink-tertiary">
-                  {s.strategy ?? "—"}
-                </td>
-                <td>
-                  <span
-                    className={cn(
-                      "mono text-[10.5px] px-1.5 h-4 inline-flex items-center border tracking-wider",
-                      s.type === "BUY"
-                        ? "bg-up/10 border-up/40 text-up"
-                        : s.type === "SELL"
-                          ? "bg-down/10 border-down/40 text-down"
-                          : "bg-elevated border-line-subtle text-ink-secondary",
-                    )}
-                  >
-                    {s.type}
-                  </span>
-                </td>
-                <td className="mono text-right pr-4">
-                  {s.price != null ? s.price.toFixed(2) : "—"}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <ResizableTable
+        storageKey="dashboard.pending"
+        columns={cols}
+        rows={pageItems}
+        rowKey={(s) => s.id}
+      />
       {totalPages > 1 && (
         <div className="flex items-center justify-between gap-2 px-4 h-8 border-t border-line-subtle text-[10.5px] mono text-ink-tertiary">
           <span>

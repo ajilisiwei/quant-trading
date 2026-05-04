@@ -320,12 +320,24 @@ DEFAULT_SEED: tuple[dict[str, Any], ...] = (
 
 
 def seed_default_accounts(mgr: AccountManager | None = None) -> int:
-    """若账户为空，则种入 4 个默认账户.
+    """**仅首次启动**自动种入 4 个默认账户；之后即便用户全部删除也不会再 seed.
 
-    返回新建账户数；已存在则返回 0。
+    通过 ``<registry 同级目录>/.accounts_seeded`` 标记文件区分"首次"与"已运行过"。
+    这样用户主动删除账户后，重启 uvicorn / dev server HMR 不会让账户神秘"复活"。
+
+    Marker 跟随 ``manager.registry_path`` 同目录定位，保证 fixture / temporary
+    manager 各自独立、互不污染。
+
+    返回新建账户数；已 seed 过 / 已有账户 → 返回 0。
     """
     manager = mgr or _manager()
+    seed_marker = manager.registry_path.parent / ".accounts_seeded"
+    if seed_marker.exists():
+        return 0
     if manager.list(include_archived=True):
+        # 已经有账户（DB 由旧版本创建，没有 marker），补 marker 跳过
+        seed_marker.parent.mkdir(parents=True, exist_ok=True)
+        seed_marker.write_text("legacy", encoding="utf-8")
         return 0
     created = 0
     for spec in DEFAULT_SEED:
@@ -335,5 +347,7 @@ def seed_default_accounts(mgr: AccountManager | None = None) -> int:
         except AccountError as exc:
             logger.warning("seed 账户 %r 失败: %s", spec.get("name"), exc)
     if created:
-        logger.info("已种入 %d 个默认账户", created)
+        seed_marker.parent.mkdir(parents=True, exist_ok=True)
+        seed_marker.write_text(f"seeded {created}", encoding="utf-8")
+        logger.info("已种入 %d 个默认账户（marker: %s）", created, seed_marker)
     return created

@@ -218,6 +218,133 @@ calendar / date-picker / progress / skeleton
 - 列宽支持拖拽 + 持久化（localStorage per-table-id）
 - 排序仅单列，不支持多列嵌套
 - 行 hover：左侧出 4px accent 色边条
+- **表头文案默认中文**；专业术语 / 国际通用缩写保留英文（``SL/TP``、``Sharpe``、``B&H%``、``α%``、``RSI14``、``MA``、``IC 30d`` …）
+
+#### 默认表格组件 = `<ResizableTable>`（强制）
+
+> **`ResizableTable` 是全站表格的唯一默认实现** —— 任何新增表格必须使用它，
+> 不允许直接写裸 ``<table><th><td>``。这是技术债零容忍的硬性规则，code review
+> 会拒掉绕开的 PR.
+
+为什么强制？
+- **统一交互**：列宽拖动 / 双击重置 / `localStorage` 持久化 / sticky 表头 / hover 高亮 / 行高 一次实现，所有表格自动获得
+- **统一视觉**：`label-caps` 表头 / 行高 36 / 边线 / spacer 列右对齐填充 等细节内置
+- **不再"右侧空白" / "列宽不一致" / "刷新就忘"** —— 这类 UX 退步几乎全部源于裸表格自己写
+
+唯一豁免：**带行级拖拽排序的表格**（如 `MarketPage` watchlist 用 `dnd-kit` 排序）暂保留
+裸 `<table>` 实现，因为 ResizableTable 当前不支持 row reorder。后续 v2 会统一这部分.
+
+```tsx
+import { ResizableTable, type ResizableColumn } from "@/components/ui/ResizableTable";
+
+interface Trade {
+  filled_at: string;
+  code: string;
+  side: "BUY" | "SELL";
+  price: number;
+  qty: number;
+}
+
+const cols: ResizableColumn<Trade>[] = [
+  { key: "date",  header: "日期", cell: r => r.filled_at, width: 110 },
+  { key: "side",  header: "方向", cell: r => r.side, width: 60 },
+  { key: "code",  header: "代码", cell: r => <StockLink code={r.code} />, width: 80 },
+  { key: "price", header: "价格", cell: r => r.price.toFixed(2), width: 80, align: "right" },
+  { key: "qty",   header: "数量", cell: r => r.qty, width: 80, align: "right" },
+];
+
+<ResizableTable
+  storageKey="account.trades"
+  columns={cols}
+  rows={trades}
+  emptyState={<EmptyState title="尚无成交" />}
+/>
+```
+
+特性（自动获得）：
+
+- **拖动**：表头右边线（``hover`` 显隐 1px accent 高亮），鼠标按下拖动调整宽度
+- **双击**：双击同一边线重置该列为 ``column.width`` 默认值
+- **持久化**：``localStorage["tableWidths.<storageKey>"]`` 存 ``{ colKey: pxWidth }``
+- **末尾 spacer 列**：父容器更宽时自动吸收余白，不出现"右侧空白" bug
+- **sticky 表头** / 行高 36 / hover 高亮 / ``label-caps`` 表头样式 全部内置
+- 移动端可水平滚动（``overflow-x-auto``）
+
+API 速查：
+
+| Prop | 必需 | 说明 |
+|---|---|---|
+| `storageKey` | ✓ | 列宽持久化 key，全站唯一，命名 ``<page>.<table>`` (如 `account.trades`) |
+| `columns` | ✓ | `ResizableColumn<T>[]`：每列 `key/header/cell/width/align?/className?` |
+| `rows` | ✓ | 数据数组 |
+| `rowKey` | 推荐 | 行 React key 取值器；默认用 index（数据顺序变会触发不必要 re-render） |
+| `onRowClick` | 可选 | 行点击回调 |
+| `rowClassName` | 可选 | 按行计算 className（活跃 / 选中态） |
+| `emptyState` | 可选 | 空数据态自定义 ReactNode（推荐用 `<EmptyState>` 组件） |
+| `stickyHeader` | 默认 true | sticky 表头（关闭场景：表格被外层 sticky 覆盖时） |
+| `rowHeightPx` | 默认 36 | 行高，需密集表（如 K 线明细）可调到 28 |
+
+迁移状态（v1）：
+
+- ✅ 已迁：replay 历史、replay 结果指标、dashboard pending、market 已缓存、risk 黑名单、research 评分扫描、signals 待审核 / 历史
+- 🚧 待迁（陆续替换）：market K 线、account 持仓 / 流水、accounts 持仓简表、backtest trades / 网格 / sweep、research IC monitor
+- 🔒 永久豁免：
+  - **market 自选** —— DnD 行排序，等 v2 ResizableTable 支持 row reorder
+  - **replay 配置 - 账户** —— 单元格内嵌 input/select/delete 按钮的**编辑型表格**，与 ResizableTable 的 read-only 数据展示定位不符；用专用编辑表格组件（保留裸 `<table>` 但加 storageKey 注释）
+
+**新表格强制规则**：从此 PR 起，code review 拒绝任何**纯展示型**裸 `<table>`（编辑型 / DnD 类需在 PR 中说明豁免理由）。
+现有未迁的表格按"哪个改 bug 顺手就迁哪个"原则增量替换，不做大批量纯重构 PR.
+
+#### 表单 / 卡片底部 action 按钮必须右对齐 + 自适应宽度（强制）
+
+> **任何表单 / 卡片底部的主操作按钮（运行回测、运行扫描、Promote、保存、提交…）
+> 必须钉在右侧（或右下角），按钮宽度由文案自适应**。
+> 不允许 ``w-full`` / ``flex-1`` 把按钮拉成横条。
+
+不允许：
+
+```tsx
+// ✗ 横条按钮（视觉沉重 + 跨页面不一致）
+<Button variant="primary" className="w-full mt-2">运行回测</Button>
+```
+
+正确写法（统一通过 ``<FormActions>`` 容器）：
+
+```tsx
+import { FormActions } from "@/components/ui/FormActions";
+import { Button } from "@/components/ui/Button";
+
+// 单个主操作 —— 默认右对齐 + 顶部 1px divider + ``mt-1 pt-3`` 透气
+<FormActions>
+  <Button variant="primary" leftIcon={<Play />}>运行回测</Button>
+</FormActions>
+
+// 主操作 + 取消（左 ↔ 右分布）
+<FormActions align="between">
+  <Button variant="ghost">取消</Button>
+  <Button variant="primary">提交</Button>
+</FormActions>
+
+// 不需要 divider（如已经有 textarea 等显式视觉分块）
+<FormActions divider={false}>
+  <Button variant="primary">迭代生成</Button>
+</FormActions>
+```
+
+强制点：
+
+- 按钮**必须**用 ``<Button>`` 组件，不要再写 ``className="bg-accent ..."``
+- 按钮宽度由文字 + icon 自适应；不传 ``w-full`` / ``flex-1``
+- 多个按钮间距 8px（``gap-2``，由 ``FormActions`` 内置）
+- 主操作（绿）**永远在最右**；次要 / 危险操作在其左侧
+
+适用范围（强制）：
+
+- 回测页（单股 / 组合 / 网格 / 全表扫描）4 处运行按钮
+- 研究页 评分扫描 / 单股研究
+- AI 策略页 Promote 注册 / 迭代生成
+- 信号页 立即扫描、风控页 添加黑名单、设置页 保存
+- **新增任何 form / config card / 弹窗的底部按钮，必须使用 ``<FormActions>``**
 
 #### 股票代码 / 名称必须可点击跳转 K 线（强制）
 

@@ -6,8 +6,9 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime
 from typing import Any
+
+from utils.clock import now_iso
 
 
 class ScanCache:
@@ -31,7 +32,7 @@ class ScanCache:
         with self._lock:
             self._signals = signals
             self._blocked = blocked
-            self._scan_at = datetime.now().isoformat(timespec="seconds")
+            self._scan_at = now_iso()
             self._lookback_days = lookback_days
             self._duration_ms = duration_ms
 

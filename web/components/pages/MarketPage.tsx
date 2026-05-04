@@ -44,6 +44,10 @@ import { StockLink } from "@/components/domain/StockLink";
 import { useConfirm } from "@/components/ui/ConfirmProvider";
 import { Button } from "@/components/ui/Button";
 import {
+  ResizableTable,
+  type ResizableColumn,
+} from "@/components/ui/ResizableTable";
+import {
   Pagination,
   type PageSize,
 } from "@/components/domain/Pagination";
@@ -275,13 +279,13 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
                         <tr className="border-b border-line-subtle">
                           <th className="w-7" aria-label="拖动" />
                           <th className="label-caps text-left py-2 font-medium w-[100px]">
-                            code
+                            代码
                           </th>
                           <th className="label-caps text-left py-2 font-medium">
                             名称
                           </th>
                           <th className="label-caps text-left py-2 font-medium w-[110px]">
-                            market
+                            市场
                           </th>
                           <th className="label-caps text-right py-2 pr-3 font-medium w-[80px]">
                             操作
@@ -671,70 +675,13 @@ function CachedTab({ onView }: { onView: (code: string) => void }) {
             />
           )}
           {list.data.items.length > 0 && (
-            <div className="overflow-x-auto overflow-y-auto border border-line-subtle max-h-[calc(100vh-420px)] min-h-[300px]">
-              <table className="w-full text-[12px] min-w-[680px]">
-                <thead className="sticky top-0 z-[1] bg-surface">
-                  <tr className="border-b border-line-subtle bg-base/40">
-                    <th className="label-caps text-left py-2 pl-3 font-medium">code</th>
-                    <th className="label-caps text-left py-2 font-medium">名称</th>
-                    <th className="label-caps text-right py-2 font-medium">行数</th>
-                    <th className="label-caps text-right py-2 font-medium">最新收盘</th>
-                    <th className="label-caps text-left py-2 pl-4 font-medium">最新日期</th>
-                    <th className="label-caps text-right py-2 font-medium">大小</th>
-                    <th className="label-caps text-right py-2 pr-3 font-medium">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {list.data.items.map((c) => (
-                    <tr
-                      key={c.code}
-                      className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
-                    >
-                      <td className="mono text-ink-primary pl-3">
-                        <StockLink code={c.code} />
-                      </td>
-                      <td className="truncate max-w-[140px]">
-                        {c.name ? (
-                          <StockLink code={c.code} name={c.name} show="name" />
-                        ) : (
-                          <span className="text-ink-tertiary">—</span>
-                        )}
-                      </td>
-                      <td className="mono text-right">{c.rows.toLocaleString()}</td>
-                      <td className="mono text-right">
-                        {formatAmount(c.last_close, "RMB")}
-                      </td>
-                      <td className="mono text-ink-secondary pl-4">
-                        {c.last_date}
-                      </td>
-                      <td className="mono text-right text-ink-tertiary">
-                        {(c.size_bytes / 1024).toFixed(1)} KB
-                      </td>
-                      <td className="text-right pr-3">
-                        <div className="inline-flex items-center gap-2 justify-end">
-                          <button
-                            type="button"
-                            onClick={() => onView(c.code)}
-                            className="text-ink-tertiary hover:text-accent"
-                            aria-label={`查看 ${c.code} K 线`}
-                          >
-                            <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => askDelete(c)}
-                            disabled={remove.isPending}
-                            className="text-ink-tertiary hover:text-down disabled:opacity-50"
-                            aria-label={`删除 ${c.code} 本地缓存`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="overflow-y-auto border border-line-subtle max-h-[calc(100vh-420px)] min-h-[300px]">
+              <ResizableTable
+                storageKey="market.cached"
+                columns={cachedCols(onView, askDelete, remove.isPending)}
+                rows={list.data.items}
+                rowKey={(c) => c.code}
+              />
             </div>
           )}
           {list.data.items.length > 0 && (
@@ -866,13 +813,13 @@ function DetailContent({ code }: { code: string }) {
                 <table className="w-full text-[11px] min-w-[640px]">
                   <thead className="sticky top-0 z-[1] bg-surface">
                     <tr className="border-b border-line-subtle bg-base/40">
-                      <th className="label-caps text-left py-2 pl-3 font-medium">date</th>
-                      <th className="label-caps text-right py-2 font-medium">open</th>
-                      <th className="label-caps text-right py-2 font-medium">high</th>
-                      <th className="label-caps text-right py-2 font-medium">low</th>
-                      <th className="label-caps text-right py-2 font-medium">close</th>
-                      <th className="label-caps text-right py-2 font-medium">vol</th>
-                      <th className="label-caps text-right py-2 pr-3 font-medium">chg%</th>
+                      <th className="label-caps text-left py-2 pl-3 font-medium">日期</th>
+                      <th className="label-caps text-right py-2 font-medium">开盘</th>
+                      <th className="label-caps text-right py-2 font-medium">最高</th>
+                      <th className="label-caps text-right py-2 font-medium">最低</th>
+                      <th className="label-caps text-right py-2 font-medium">收盘</th>
+                      <th className="label-caps text-right py-2 font-medium">成交量</th>
+                      <th className="label-caps text-right py-2 pr-3 font-medium">涨跌%</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -942,4 +889,93 @@ function Stat({ label, value }: { label: string; value: string }) {
       <div className="mono text-[12px] num-tight truncate">{value}</div>
     </div>
   );
+}
+
+// 已缓存表 columns 工厂 —— 避免 inline 大块 JSX
+function cachedCols(
+  onView: (code: string) => void,
+  askDelete: (c: CachedStock) => void,
+  removing: boolean,
+): ResizableColumn<CachedStock>[] {
+  return [
+    {
+      key: "code",
+      header: "代码",
+      width: 100,
+      cell: (c) => <StockLink code={c.code} />,
+    },
+    {
+      key: "name",
+      header: "名称",
+      width: 140,
+      cell: (c) =>
+        c.name ? (
+          <StockLink code={c.code} name={c.name} show="name" />
+        ) : (
+          <span className="text-ink-tertiary">—</span>
+        ),
+    },
+    {
+      key: "rows",
+      header: "行数",
+      width: 90,
+      align: "right",
+      cell: (c) => <span className="mono">{c.rows.toLocaleString()}</span>,
+    },
+    {
+      key: "last_close",
+      header: "最新收盘",
+      width: 110,
+      align: "right",
+      cell: (c) => (
+        <span className="mono">{formatAmount(c.last_close, "RMB")}</span>
+      ),
+    },
+    {
+      key: "last_date",
+      header: "最新日期",
+      width: 110,
+      cell: (c) => (
+        <span className="mono text-ink-secondary">{c.last_date}</span>
+      ),
+    },
+    {
+      key: "size",
+      header: "大小",
+      width: 90,
+      align: "right",
+      cell: (c) => (
+        <span className="mono text-ink-tertiary">
+          {(c.size_bytes / 1024).toFixed(1)} KB
+        </span>
+      ),
+    },
+    {
+      key: "actions",
+      header: "操作",
+      width: 90,
+      align: "right",
+      cell: (c) => (
+        <div className="inline-flex items-center gap-2 justify-end">
+          <button
+            type="button"
+            onClick={() => onView(c.code)}
+            className="text-ink-tertiary hover:text-accent"
+            aria-label={`查看 ${c.code} K 线`}
+          >
+            <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
+          </button>
+          <button
+            type="button"
+            onClick={() => askDelete(c)}
+            disabled={removing}
+            className="text-ink-tertiary hover:text-down disabled:opacity-50"
+            aria-label={`删除 ${c.code} 本地缓存`}
+          >
+            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+          </button>
+        </div>
+      ),
+    },
+  ];
 }

@@ -231,7 +231,14 @@ export interface StrategyParam {
   min?: number;
   max?: number;
   step?: number;
+  /** 中文短标签 */
   label?: string;
+  /** 一句话作用解释（前端会以 hint 形式显示在输入框下方） */
+  description?: string;
+  /** 显示单位（"%" / "倍" / "天" / 元 …） */
+  unit?: string;
+  /** 是否归类到「高级参数」组（默认折叠） */
+  advanced?: boolean;
 }
 
 export interface Strategy {

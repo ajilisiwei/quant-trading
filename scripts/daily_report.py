@@ -26,6 +26,7 @@ import yaml
 
 from data.fetcher import fetch_daily
 from signals.feishu import ENV_FEISHU_WEBHOOK, get_webhook_url, send_daily_summary
+from utils.clock import today as clock_today
 
 logger = logging.getLogger(__name__)
 
@@ -67,7 +68,7 @@ def _load_watchlist(config_path: Path | None = None) -> list[dict[str, str]]:
 
 def _summarize_stock(code: str, name: str) -> dict[str, Any] | None:
     """拉取最近两个交易日的日线，计算当日涨跌."""
-    today = datetime.now().date()
+    today = clock_today()
     start = (today - timedelta(days=LOOKBACK_DAYS)).strftime("%Y%m%d")
     end = today.strftime("%Y%m%d")
 

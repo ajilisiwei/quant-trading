@@ -21,6 +21,10 @@ import { Frame } from "@/components/domain/Frame";
 import { Tabs } from "@/components/domain/Tabs";
 import { TabPanel } from "@/components/ui/TabPanel";
 import { Button } from "@/components/ui/Button";
+import {
+  ResizableTable,
+  type ResizableColumn,
+} from "@/components/ui/ResizableTable";
 import { KPI, KPIStrip } from "@/components/domain/KPI";
 import { SignalGrid } from "@/components/domain/SignalCard";
 import {
@@ -40,6 +44,31 @@ interface ScanProgressState {
   current_name?: string;
 }
 
+interface ClockState {
+  mode: "wall" | "virtual";
+  today: string;
+  is_virtual: boolean;
+}
+
+interface DataHealthItem {
+  code: string;
+  name?: string;
+  last_date: string | null;
+  stale: boolean;
+  days_behind: number | null;
+}
+
+interface DataHealthResp {
+  items: DataHealthItem[];
+  total: number;
+}
+
+function _diffDays(a: string, b: string): number {
+  const da = new Date(a);
+  const db = new Date(b);
+  return Math.round((da.getTime() - db.getTime()) / 86_400_000);
+}
+
 export default function SignalsPage() {
   const [tab, setTab] = useState<TabId>("today");
   const queryClient = useQueryClient();
@@ -48,6 +77,33 @@ export default function SignalsPage() {
     queryKey: ["signals", "today"],
     queryFn: () => api<ScanResult>("/api/signals/today"),
   });
+
+  // 虚拟时钟 / 数据缓存最后日期 —— 用于扫描页 banner 提示数据滞后
+  const clockState = useQuery({
+    queryKey: ["system", "clock"],
+    queryFn: () => api<ClockState>("/api/system/clock"),
+    refetchInterval: 30_000,
+    staleTime: 10_000,
+  });
+  const dataHealth = useQuery({
+    queryKey: ["data", "health"],
+    queryFn: () => api<DataHealthResp>("/api/data/health"),
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+  });
+
+  // 计算"缓存最后一根 K 线日期"
+  const latestBar = (dataHealth.data?.items ?? [])
+    .map((it) => it.last_date)
+    .filter((d): d is string => !!d)
+    .sort()
+    .pop() ?? null;
+  const virtualToday = clockState.data?.is_virtual
+    ? clockState.data.today
+    : null;
+  const lagDays =
+    virtualToday && latestBar ? _diffDays(virtualToday, latestBar) : 0;
+  const dataLagWarning = virtualToday && latestBar && lagDays > 0;
 
   // 异步扫描状态
   const [progress, setProgress] = useState<ScanProgressState | null>(null);
@@ -143,6 +199,19 @@ export default function SignalsPage() {
       {scanError && (
         <div className="mt-3 px-3 py-2 bg-down/5 border border-down/30 mono text-[11.5px] text-down">
           ⚠ 扫描失败：{scanError}
+        </div>
+      )}
+
+      {/* 虚拟时钟 + 数据滞后 提示 */}
+      {dataLagWarning && (
+        <div className="mt-3 px-3 py-2 bg-warn/10 border border-warn/40 mono text-[11px] text-warn leading-relaxed">
+          <span className="font-medium">⚠ 数据滞后：</span>
+          缓存最后一根 K 线 <span className="text-ink-primary">{latestBar}</span>，
+          距虚拟今天 <span className="text-ink-primary">{virtualToday}</span>{" "}
+          滞后 <span className="text-ink-primary">{lagDays}</span> 天。
+          扫描结果会基于 <span className="text-ink-primary">{latestBar}</span>{" "}
+          那根 bar 触发，信号 date 字段也是这一天 —— 这是正常行为（节假日 /
+          休市无新 K 线）。要看其它日期的信号，把虚拟时钟切到该日期即可。
         </div>
       )}
 
@@ -329,19 +398,25 @@ function HistoryTab() {
           meta={`${list.data?.total ?? 0} 条`}
         >
           <div className="px-3 pb-2 flex items-center gap-1.5 border-b border-line-subtle">
-            {(["all", "passed", "blocked"] as HistoryFilter[]).map((f) => (
+            {(
+              [
+                { id: "all", label: "全部" },
+                { id: "passed", label: "已放行" },
+                { id: "blocked", label: "已拦截" },
+              ] as { id: HistoryFilter; label: string }[]
+            ).map((f) => (
               <button
-                key={f}
+                key={f.id}
                 type="button"
-                onClick={() => setFilter(f)}
+                onClick={() => setFilter(f.id)}
                 className={cn(
-                  "h-6 px-2 text-[11px] mono tracking-wider uppercase border",
-                  filter === f
+                  "h-6 px-2 text-[11px] border",
+                  filter === f.id
                     ? "border-accent text-accent bg-accent/[0.08]"
                     : "border-line-subtle text-ink-tertiary hover:text-ink-secondary hover:border-line",
                 )}
               >
-                {f}
+                {f.label}
               </button>
             ))}
             <span className="ml-auto mono text-[10.5px] text-ink-tertiary">
@@ -413,6 +488,133 @@ function HistoryTab() {
 // ─────────────────────────────────────────────────────────── //
 // Pending review (P1-12)
 // ─────────────────────────────────────────────────────────── //
+type DecideMutation = ReturnType<typeof useMutation<
+  SignalHistoryRow,
+  Error,
+  { id: number; decision: "approve" | "reject"; note?: string }
+>>;
+
+function pendingCols(decide: DecideMutation): ResizableColumn<SignalHistoryRow>[] {
+  return [
+    {
+      key: "run_at",
+      header: "扫描时间",
+      width: 150,
+      cell: (r) => (
+        <span className="mono text-ink-tertiary">
+          {r.run_at.replace("T", " ")}
+        </span>
+      ),
+    },
+    {
+      key: "code",
+      header: "代码",
+      width: 90,
+      cell: (r) => (
+        <StockLink
+          code={r.code}
+          highlightDate={r.run_at?.slice(0, 10)}
+          highlightLabel={r.type}
+        />
+      ),
+    },
+    {
+      key: "name",
+      header: "名称",
+      width: 130,
+      cell: (r) =>
+        r.name ? (
+          <StockLink
+            code={r.code}
+            name={r.name}
+            show="name"
+            highlightDate={r.run_at?.slice(0, 10)}
+            highlightLabel={r.type}
+          />
+        ) : (
+          <span className="text-ink-tertiary">—</span>
+        ),
+    },
+    {
+      key: "price",
+      header: "价格",
+      width: 90,
+      align: "right",
+      cell: (r) => (
+        <span className="mono">
+          {r.price == null ? "—" : r.price.toFixed(2)}
+        </span>
+      ),
+    },
+    {
+      key: "sltp",
+      header: "SL/TP",
+      width: 110,
+      align: "right",
+      cell: (r) =>
+        r.stop_loss != null || r.take_profit != null ? (
+          <span className="mono text-[10.5px] whitespace-nowrap">
+            <span className="text-down">
+              {r.stop_loss != null ? r.stop_loss.toFixed(2) : "—"}
+            </span>
+            <span className="text-ink-tertiary mx-0.5">/</span>
+            <span className="text-up">
+              {r.take_profit != null ? r.take_profit.toFixed(2) : "—"}
+            </span>
+          </span>
+        ) : (
+          <span className="text-ink-muted">—</span>
+        ),
+    },
+    {
+      key: "strategy",
+      header: "策略",
+      width: 130,
+      cell: (r) => (
+        <span className="mono text-ink-tertiary truncate">
+          {r.strategy ?? "—"}
+        </span>
+      ),
+    },
+    {
+      key: "reason",
+      header: "理由",
+      width: 180,
+      cell: (r) => (
+        <span className="text-ink-secondary truncate">
+          {r.reason ?? "—"}
+        </span>
+      ),
+    },
+    {
+      key: "actions",
+      header: "操作",
+      width: 130,
+      align: "right",
+      cell: (r) => (
+        <div className="inline-flex items-center gap-1 justify-end whitespace-nowrap">
+          <button
+            type="button"
+            onClick={() => decide.mutate({ id: r.id, decision: "approve" })}
+            disabled={decide.isPending}
+            className="h-6 px-2 text-[11px] border border-up/40 text-up hover:bg-up/10 disabled:opacity-50"
+          >
+            放行
+          </button>
+          <button
+            type="button"
+            onClick={() => decide.mutate({ id: r.id, decision: "reject" })}
+            disabled={decide.isPending}
+            className="h-6 px-2 text-[11px] border border-down/40 text-down hover:bg-down/10 disabled:opacity-50"
+          >
+            拦截
+          </button>
+        </div>
+      ),
+    },
+  ];
+}
+
 function PendingTab() {
   const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
@@ -451,126 +653,18 @@ function PendingTab() {
       {list.data && list.data.items.length === 0 && (
         <EmptyState
           title="没有待审核的信号"
-          description="放行的 BUY 信号会在这里等待人工 approve / reject"
+          description="放行的 BUY 信号会在这里等待人工放行 / 拦截"
         />
       )}
       {list.data && list.data.items.length > 0 && (
         <>
-        <div className="overflow-x-auto overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-480px)] min-h-[300px]">
-          <table className="w-full text-[11.5px] min-w-[820px]">
-            <thead className="sticky top-0 z-[1] bg-surface">
-              <tr className="border-b border-line-subtle bg-base/40">
-                <th className="label-caps text-left py-2 pl-3 font-medium">
-                  run_at
-                </th>
-                <th className="label-caps text-left py-2 font-medium">
-                  code
-                </th>
-                <th className="label-caps text-left py-2 font-medium">
-                  name
-                </th>
-                <th className="label-caps text-right py-2 font-medium">
-                  price
-                </th>
-                <th className="label-caps text-right py-2 font-medium">
-                  SL/TP
-                </th>
-                <th className="label-caps text-left py-2 font-medium">
-                  strategy
-                </th>
-                <th className="label-caps text-left py-2 font-medium">
-                  reason
-                </th>
-                <th className="label-caps text-right py-2 pr-3 font-medium">
-                  操作
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.data.items.map((r) => (
-                <tr
-                  key={r.id}
-                  className="h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30"
-                >
-                  <td className="mono text-ink-tertiary pl-3">
-                    {r.run_at.replace("T", " ")}
-                  </td>
-                  <td className="mono text-ink-secondary">
-                    <StockLink
-                      code={r.code}
-                      highlightDate={r.run_at?.slice(0, 10)}
-                      highlightLabel={r.type}
-                    />
-                  </td>
-                  <td className="truncate max-w-[120px]">
-                    {r.name ? (
-                      <StockLink
-                        code={r.code}
-                        name={r.name}
-                        show="name"
-                        highlightDate={r.run_at?.slice(0, 10)}
-                        highlightLabel={r.type}
-                      />
-                    ) : (
-                      "—"
-                    )}
-                  </td>
-                  <td className="mono text-right">
-                    {r.price === null || r.price === undefined
-                      ? "—"
-                      : r.price.toFixed(2)}
-                  </td>
-                  <td className="mono text-right text-[10.5px] whitespace-nowrap">
-                    {r.stop_loss != null || r.take_profit != null ? (
-                      <>
-                        <span className="text-down">
-                          {r.stop_loss != null
-                            ? r.stop_loss.toFixed(2)
-                            : "—"}
-                        </span>
-                        <span className="text-ink-tertiary mx-0.5">/</span>
-                        <span className="text-up">
-                          {r.take_profit != null
-                            ? r.take_profit.toFixed(2)
-                            : "—"}
-                        </span>
-                      </>
-                    ) : (
-                      <span className="text-ink-muted">—</span>
-                    )}
-                  </td>
-                  <td className="mono text-ink-tertiary truncate max-w-[120px]">
-                    {r.strategy ?? "—"}
-                  </td>
-                  <td className="text-ink-secondary truncate max-w-[180px]">
-                    {r.reason ?? "—"}
-                  </td>
-                  <td className="text-right pr-3 whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        decide.mutate({ id: r.id, decision: "approve" })
-                      }
-                      disabled={decide.isPending}
-                      className="h-6 px-2 mono text-[10.5px] border border-up/40 text-up hover:bg-up/10 disabled:opacity-50 mr-1"
-                    >
-                      approve
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        decide.mutate({ id: r.id, decision: "reject" })
-                      }
-                      disabled={decide.isPending}
-                      className="h-6 px-2 mono text-[10.5px] border border-down/40 text-down hover:bg-down/10 disabled:opacity-50"
-                    >
-                      reject
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <div className="overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-480px)] min-h-[300px]">
+          <ResizableTable
+            storageKey="signals.pending"
+            columns={pendingCols(decide)}
+            rows={list.data.items}
+            rowKey={(r) => r.id}
+          />
         </div>
         <div className="px-3">
           <Pagination
@@ -593,105 +687,131 @@ function PendingTab() {
 }
 
 function HistoryTable({ rows }: { rows: SignalHistoryRow[] }) {
+  const cols: ResizableColumn<SignalHistoryRow>[] = [
+    {
+      key: "run_at",
+      header: "扫描时间",
+      width: 150,
+      cell: (r) => (
+        <span className="mono text-ink-tertiary">
+          {r.run_at.replace("T", " ")}
+        </span>
+      ),
+    },
+    {
+      key: "type",
+      header: "方向",
+      width: 90,
+      cell: (r) => (
+        <span
+          className={cn(
+            "mono text-[10px] px-1.5 h-4 inline-flex items-center tracking-wider",
+            r.blocked
+              ? "border border-down/40 text-down bg-base"
+              : r.type === "BUY"
+                ? "bg-up/15 text-up"
+                : r.type === "SELL"
+                  ? "bg-down/15 text-down"
+                  : "bg-elevated text-ink-secondary",
+          )}
+        >
+          {r.blocked ? `BLK·${r.type}` : r.type}
+        </span>
+      ),
+    },
+    {
+      key: "code",
+      header: "代码",
+      width: 90,
+      cell: (r) => (
+        <StockLink
+          code={r.code}
+          highlightDate={r.run_at?.slice(0, 10)}
+          highlightLabel={r.type}
+        />
+      ),
+    },
+    {
+      key: "name",
+      header: "名称",
+      width: 130,
+      cell: (r) =>
+        r.name ? (
+          <StockLink
+            code={r.code}
+            name={r.name}
+            show="name"
+            highlightDate={r.run_at?.slice(0, 10)}
+            highlightLabel={r.type}
+          />
+        ) : (
+          <span className="text-ink-tertiary">—</span>
+        ),
+    },
+    {
+      key: "price",
+      header: "价格",
+      width: 90,
+      align: "right",
+      cell: (r) => (
+        <span className="mono">
+          {r.price == null ? "—" : formatAmount(r.price, "RMB")}
+        </span>
+      ),
+    },
+    {
+      key: "sltp",
+      header: "SL/TP",
+      width: 110,
+      align: "right",
+      cell: (r) =>
+        r.stop_loss != null || r.take_profit != null ? (
+          <span className="mono text-[10.5px] whitespace-nowrap">
+            <span className="text-down">
+              {r.stop_loss != null ? r.stop_loss.toFixed(2) : "—"}
+            </span>
+            <span className="text-ink-tertiary mx-0.5">/</span>
+            <span className="text-up">
+              {r.take_profit != null ? r.take_profit.toFixed(2) : "—"}
+            </span>
+          </span>
+        ) : (
+          <span className="text-ink-muted">—</span>
+        ),
+    },
+    {
+      key: "strategy",
+      header: "策略",
+      width: 130,
+      cell: (r) => (
+        <span className="mono text-ink-tertiary truncate">
+          {r.strategy ?? "—"}
+        </span>
+      ),
+    },
+    {
+      key: "reason",
+      header: "理由",
+      width: 220,
+      cell: (r) => (
+        <span className="text-ink-secondary truncate">
+          {r.blocked
+            ? `${r.risk_rule ?? "RISK"} · ${r.risk_reason ?? ""}`
+            : (r.reason ?? "—")}
+        </span>
+      ),
+    },
+  ];
   return (
-    <div className="overflow-x-auto overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-420px)] min-h-[300px]">
-      <table className="w-full text-[11.5px] min-w-[880px]">
-        <thead className="sticky top-0 z-[1] bg-surface">
-          <tr className="border-b border-line-subtle bg-base/40">
-            <th className="label-caps text-left py-2 pl-3 font-medium">
-              run_at
-            </th>
-            <th className="label-caps text-left py-2 font-medium">type</th>
-            <th className="label-caps text-left py-2 font-medium">code</th>
-            <th className="label-caps text-left py-2 font-medium">name</th>
-            <th className="label-caps text-right py-2 font-medium">price</th>
-            <th className="label-caps text-right py-2 font-medium">SL/TP</th>
-            <th className="label-caps text-left py-2 font-medium">strategy</th>
-            <th className="label-caps text-left py-2 pr-3 font-medium">
-              reason
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr
-              key={r.id}
-              className={cn(
-                "h-7 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30",
-                r.blocked && "hatch",
-              )}
-            >
-              <td className="mono text-ink-tertiary pl-3">
-                {r.run_at.replace("T", " ")}
-              </td>
-              <td>
-                <span
-                  className={cn(
-                    "mono text-[10px] font-medium px-1.5 h-4 inline-flex items-center tracking-wider",
-                    r.blocked
-                      ? "border border-down/40 text-down bg-base"
-                      : r.type === "BUY"
-                        ? "bg-up/15 text-up"
-                        : r.type === "SELL"
-                          ? "bg-down/15 text-down"
-                          : "bg-elevated text-ink-secondary",
-                  )}
-                >
-                  {r.blocked ? `BLK·${r.type}` : r.type}
-                </span>
-              </td>
-              <td className="mono text-ink-secondary">
-                <StockLink
-                  code={r.code}
-                  highlightDate={r.run_at?.slice(0, 10)}
-                  highlightLabel={r.type}
-                />
-              </td>
-              <td className="truncate max-w-[120px]">
-                {r.name ? (
-                  <StockLink
-                    code={r.code}
-                    name={r.name}
-                    show="name"
-                    highlightDate={r.run_at?.slice(0, 10)}
-                    highlightLabel={r.type}
-                  />
-                ) : (
-                  "—"
-                )}
-              </td>
-              <td className="mono text-right">
-                {r.price === null || r.price === undefined
-                  ? "—"
-                  : formatAmount(r.price, "RMB")}
-              </td>
-              <td className="mono text-right text-[10.5px] whitespace-nowrap">
-                {r.stop_loss != null || r.take_profit != null ? (
-                  <>
-                    <span className="text-down">
-                      {r.stop_loss != null ? r.stop_loss.toFixed(2) : "—"}
-                    </span>
-                    <span className="text-ink-tertiary mx-0.5">/</span>
-                    <span className="text-up">
-                      {r.take_profit != null ? r.take_profit.toFixed(2) : "—"}
-                    </span>
-                  </>
-                ) : (
-                  <span className="text-ink-muted">—</span>
-                )}
-              </td>
-              <td className="mono text-ink-tertiary truncate max-w-[120px]">
-                {r.strategy ?? "—"}
-              </td>
-              <td className="text-ink-secondary truncate pr-3">
-                {r.blocked
-                  ? `${r.risk_rule ?? "RISK"} · ${r.risk_reason ?? ""}`
-                  : (r.reason ?? "—")}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <div className="overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-420px)] min-h-[300px]">
+      <ResizableTable
+        storageKey="signals.history"
+        columns={cols}
+        rows={rows}
+        rowKey={(r) => r.id}
+        rowHeightPx={28}
+        rowClassName={(r) => (r.blocked ? "hatch" : undefined)}
+      />
     </div>
   );
 }

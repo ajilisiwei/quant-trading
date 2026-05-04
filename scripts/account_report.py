@@ -30,6 +30,7 @@ import yaml
 from backtest.feed import load_backtrader_data
 from broker import open_paper_broker
 from signals.feishu import ENV_FEISHU_WEBHOOK, get_webhook_url, send_daily_summary
+from utils.clock import today as clock_today, today_str
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +65,7 @@ def _load_watchlist(config_path: Path | None = None) -> list[dict[str, str]]:
 
 def _last_close_for(code: str) -> float | None:
     """加载最近 ``LOOKBACK_DAYS`` 天数据，返回最后一根 bar 的收盘价."""
-    end = datetime.now().date()
+    end = clock_today()
     start = end - timedelta(days=LOOKBACK_DAYS)
     try:
         feed = load_backtrader_data(
@@ -149,7 +150,7 @@ def main() -> None:
     )
 
     # 推送
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = today_str()
     ok = send_daily_summary(date=today, stats=stats, signals_today=[])
     logger.info("飞书推送结果: %s", ok)
 

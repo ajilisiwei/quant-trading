@@ -16,6 +16,7 @@ import config.settings as settings_mod
 
 _QT_ENV_KEYS = (
     "QT_FEISHU_WEBHOOK",
+    "QT_FEISHU_SANDBOX",
     "QT_DATA_DIR",
     "QT_AKSHARE_TIMEOUT",
     "QT_AKSHARE_MAX_RETRIES",

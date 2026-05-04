@@ -33,6 +33,7 @@ import { EquityChart } from "@/components/domain/EquityChart";
 import { StockLink } from "@/components/domain/StockLink";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { Button } from "@/components/ui/Button";
+import { FormActions } from "@/components/ui/FormActions";
 
 type TabId = "single" | "portfolio" | "optimize" | "sweep";
 
@@ -50,7 +51,10 @@ export default function BacktestPage() {
         }
         meta={
           <span>
-            单股 / 组合 同步运行；网格搜索 异步 + SSE
+            快速验证<span className="text-ink-secondary"> 单个策略 </span>的指标 ·
+            <span className="text-ink-tertiary"> 不走 broker / 风控 / 通知</span>
+            <span className="mx-2 text-ink-muted">|</span>
+            单股 / 组合 同步；网格搜索 异步 + SSE
           </span>
         }
       />
@@ -188,27 +192,39 @@ function SingleTab() {
               <div className="space-y-2 pt-2 border-t border-line-subtle">
                 <div className="label-caps">参数</div>
                 {currentStrat.params.map((p) => (
-                  <div
-                    key={p.name}
-                    className="flex items-center justify-between gap-2"
-                  >
-                    <span className="mono text-[11px] text-ink-secondary flex-1">
-                      {p.label ?? p.name}
-                    </span>
-                    <input
-                      type="number"
-                      value={params[p.name] ?? p.default}
-                      onChange={(e) =>
-                        setParams({
-                          ...params,
-                          [p.name]: parseFloat(e.target.value),
-                        })
-                      }
-                      step={p.step ?? 1}
-                      min={p.min}
-                      max={p.max}
-                      className="h-7 w-24 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
-                    />
+                  <div key={p.name} className="space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="text-[11px] text-ink-secondary flex-1 truncate"
+                        title={p.name}
+                      >
+                        {p.label ?? p.name}
+                        {p.unit && (
+                          <span className="ml-1 mono text-[10px] text-ink-muted">
+                            ({p.unit})
+                          </span>
+                        )}
+                      </span>
+                      <input
+                        type="number"
+                        value={params[p.name] ?? p.default}
+                        onChange={(e) =>
+                          setParams({
+                            ...params,
+                            [p.name]: parseFloat(e.target.value),
+                          })
+                        }
+                        step={p.step ?? 1}
+                        min={p.min}
+                        max={p.max}
+                        className="h-7 w-24 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+                      />
+                    </div>
+                    {p.description && (
+                      <div className="text-[10.5px] text-ink-tertiary leading-snug pl-0.5">
+                        {p.description}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
@@ -224,15 +240,16 @@ function SingleTab() {
               />
             </Field>
 
-            <Button
-              variant="primary"
-              leftIcon={<Play strokeWidth={2} fill="currentColor" />}
-              onClick={submit}
-              disabled={run.isPending || !code.trim()}
-              className="w-full mt-2"
-            >
-              {run.isPending ? "运行中…" : "运行回测"}
-            </Button>
+            <FormActions>
+              <Button
+                variant="primary"
+                leftIcon={<Play strokeWidth={2} fill="currentColor" />}
+                onClick={submit}
+                disabled={run.isPending || !code.trim()}
+              >
+                {run.isPending ? "运行中…" : "运行回测"}
+              </Button>
+            </FormActions>
           </div>
         </Frame>
       </div>
@@ -383,11 +400,11 @@ function BacktestResultView({ data }: { data: SingleBacktestResult }) {
               <table className="w-full text-[12px]">
                 <thead className="sticky top-0 z-[1] bg-surface">
                   <tr className="border-b border-line-subtle bg-base/80">
-                    <th className="label-caps text-left py-2 pl-3 font-medium">date</th>
-                    <th className="label-caps text-left py-2 font-medium">side</th>
-                    <th className="label-caps text-right py-2 font-medium">price</th>
-                    <th className="label-caps text-right py-2 font-medium">size</th>
-                    <th className="label-caps text-right py-2 pr-3 font-medium">fee</th>
+                    <th className="label-caps text-left py-2 pl-3 font-medium">日期</th>
+                    <th className="label-caps text-left py-2 font-medium">方向</th>
+                    <th className="label-caps text-right py-2 font-medium">价格</th>
+                    <th className="label-caps text-right py-2 font-medium">数量</th>
+                    <th className="label-caps text-right py-2 pr-3 font-medium">手续费</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -706,15 +723,16 @@ function PortfolioTab() {
               </button>
             </div>
 
-            <Button
-              variant="primary"
-              leftIcon={<Play strokeWidth={2} fill="currentColor" />}
-              onClick={submit}
-              disabled={run.isPending || stocks.every((s) => !s.code.trim())}
-              className="w-full mt-2"
-            >
-              {run.isPending ? "运行中…" : "运行组合回测"}
-            </Button>
+            <FormActions>
+              <Button
+                variant="primary"
+                leftIcon={<Play strokeWidth={2} fill="currentColor" />}
+                onClick={submit}
+                disabled={run.isPending || stocks.every((s) => !s.code.trim())}
+              >
+                {run.isPending ? "运行中…" : "运行组合回测"}
+              </Button>
+            </FormActions>
             {run.error && <ErrorBanner error={run.error} />}
           </div>
         </Frame>
@@ -952,7 +970,7 @@ function PortfolioResultView({ data }: { data: PortfolioBacktestResult }) {
               <thead className="sticky top-0 z-[1] bg-surface">
                 <tr className="border-b border-line-subtle bg-base/40">
                   <th className="label-caps text-left py-2 pl-3 font-medium">
-                    code
+                    代码
                   </th>
                   <th className="label-caps text-left py-2 font-medium">
                     名称
@@ -961,7 +979,7 @@ function PortfolioResultView({ data }: { data: PortfolioBacktestResult }) {
                     策略
                   </th>
                   <th className="label-caps text-right py-2 font-medium">
-                    weight
+                    权重
                   </th>
                   <th className="label-caps text-right py-2 font-medium">
                     占比
@@ -973,13 +991,13 @@ function PortfolioResultView({ data }: { data: PortfolioBacktestResult }) {
                     期末
                   </th>
                   <th className="label-caps text-right py-2 font-medium">
-                    return%
+                    收益%
                   </th>
                   <th className="label-caps text-right py-2 font-medium">
-                    sharpe
+                    Sharpe
                   </th>
                   <th className="label-caps text-right py-2 pr-3 font-medium">
-                    dd%
+                    回撤%
                   </th>
                 </tr>
               </thead>
@@ -1240,26 +1258,21 @@ function OptimizeTab() {
                 <option value="annual_return_pct">annual_return_pct</option>
               </Select>
             </Field>
-            <div className="flex gap-2 pt-1">
+            <FormActions align={isRunning ? "between" : "right"}>
+              {isRunning && (
+                <Button variant="ghost" onClick={cancel}>
+                  断开
+                </Button>
+              )}
               <Button
                 variant="primary"
                 leftIcon={<Play strokeWidth={2} fill="currentColor" />}
                 onClick={start_run}
                 disabled={isRunning || !code.trim()}
-                className="flex-1"
               >
                 {isRunning ? "运行中…" : "运行网格"}
               </Button>
-              {isRunning && (
-                <button
-                  type="button"
-                  onClick={cancel}
-                  className="h-8 px-3 border border-line-subtle hover:border-line text-[11.5px] text-ink-secondary"
-                >
-                  断开
-                </button>
-              )}
-            </div>
+            </FormActions>
             <p className="mono text-[10px] text-ink-tertiary">
               组合数 = fast.length × slow.length（≤ 500）
             </p>
@@ -1556,12 +1569,12 @@ function TrialsTable({
       <table className="w-full text-[11.5px] min-w-[760px]">
         <thead className="sticky top-0 z-[1] bg-surface">
           <tr className="border-b border-line-subtle bg-base/40">
-            <th className="label-caps text-left py-2 pl-3 font-medium">params</th>
+            <th className="label-caps text-left py-2 pl-3 font-medium">参数</th>
             <th className="label-caps text-right py-2 font-medium">{metric}</th>
-            <th className="label-caps text-right py-2 font-medium">return%</th>
-            <th className="label-caps text-right py-2 font-medium">dd%</th>
-            <th className="label-caps text-right py-2 font-medium">trades</th>
-            <th className="label-caps text-right py-2 pr-3 font-medium">win%</th>
+            <th className="label-caps text-right py-2 font-medium">收益%</th>
+            <th className="label-caps text-right py-2 font-medium">回撤%</th>
+            <th className="label-caps text-right py-2 font-medium">成交数</th>
+            <th className="label-caps text-right py-2 pr-3 font-medium">胜率%</th>
           </tr>
         </thead>
         <tbody>
@@ -1720,7 +1733,7 @@ function SweepTab() {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
       <div className="lg:col-span-4 min-w-0">
-        <Frame title="全表配置" meta="watchlist × 单策略">
+        <Frame title="全表配置" meta="快速排名 · 不模拟交易；要看真实账户结果请用「回放」">
           <div className="px-4 pb-4 space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <Field label="起始日期">
@@ -1784,15 +1797,16 @@ function SweepTab() {
                 className="w-full h-8 px-2.5 mono text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
               />
             </Field>
-            <Button
-              variant="primary"
-              leftIcon={<Play strokeWidth={2} fill="currentColor" />}
-              onClick={submit}
-              disabled={run.isPending}
-              className="w-full mt-2"
-            >
-              {run.isPending ? "运行中…" : "扫描 Watchlist"}
-            </Button>
+            <FormActions>
+              <Button
+                variant="primary"
+                leftIcon={<Play strokeWidth={2} fill="currentColor" />}
+                onClick={submit}
+                disabled={run.isPending}
+              >
+                {run.isPending ? "运行中…" : "扫描 Watchlist"}
+              </Button>
+            </FormActions>
             {run.error && <ErrorBanner error={run.error} />}
             <p className="mono text-[10px] text-ink-tertiary">
               对当前 watchlist 全量逐只跑同一策略，对比筛选最适合的标的。
@@ -1843,14 +1857,14 @@ function SweepTab() {
                 <table className="w-full text-[11.5px] min-w-[760px]">
                   <thead className="sticky top-0 z-[1] bg-surface">
                     <tr className="border-b border-line-subtle bg-base/40">
-                      <th className="label-caps text-left py-2 pl-3 font-medium">code</th>
+                      <th className="label-caps text-left py-2 pl-3 font-medium">代码</th>
                       <th className="label-caps text-left py-2 font-medium">名称</th>
-                      <th className="label-caps text-right py-2 font-medium">return%</th>
+                      <th className="label-caps text-right py-2 font-medium">收益%</th>
                       <th className="label-caps text-right py-2 font-medium">B&H%</th>
                       <th className="label-caps text-right py-2 font-medium">α%</th>
-                      <th className="label-caps text-right py-2 font-medium">sharpe</th>
-                      <th className="label-caps text-right py-2 font-medium">dd%</th>
-                      <th className="label-caps text-right py-2 pr-3 font-medium">trades</th>
+                      <th className="label-caps text-right py-2 font-medium">Sharpe</th>
+                      <th className="label-caps text-right py-2 font-medium">回撤%</th>
+                      <th className="label-caps text-right py-2 pr-3 font-medium">成交数</th>
                     </tr>
                   </thead>
                   <tbody>

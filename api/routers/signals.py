@@ -24,7 +24,9 @@ from api.errors import APIError, Code
 from api.state import SCAN_CACHE
 from api.tasks import REGISTRY
 from risk import filter_signals, load_risk_rules
+from signals import feishu as feishu_mod
 from signals.store import get_default_store
+from utils.clock import today_str
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,38 @@ router = APIRouter(
     tags=["signals"],
     dependencies=[Depends(require_token)],
 )
+
+
+def _maybe_push_summary_in_sandbox(
+    passed: list[dict[str, Any]],
+    blocked: list[dict[str, Any]],
+) -> None:
+    """沙盒模式下，每次手动扫描自动推送一次每日简报到沙盒 buffer.
+
+    生产路径（cron 入口 ``scripts/daily_signal_scan.main``）依然只在它自己的流程
+    里调 ``send_daily_summary``；这里只在 ``QT_FEISHU_SANDBOX=1`` 时补一份给前端
+    联调用，**绝不**在沙盒关闭时打到真实 webhook.
+    """
+    if not feishu_mod.is_sandbox():
+        return
+    try:
+        feishu_mod.send_daily_summary(
+            date=today_str(),
+            stats={"positions": 0, "positions_detail": [], "daily_pnl": None},
+            signals_today=[
+                {
+                    "type": s.get("type"),
+                    "code": s.get("code"),
+                    "name": s.get("name") or s.get("code"),
+                    "price": s.get("price"),
+                    "strategy": s.get("strategy"),
+                    "reason": s.get("reason"),
+                }
+                for s in passed[:20]
+            ],
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("沙盒推送每日简报失败（不阻塞）: %s", exc)
 
 
 # ---------------------------------------------------------------------- #
@@ -82,6 +116,8 @@ def scan() -> Envelope:
 
     # 落库历史（失败仅记日志，不影响响应）
     run_id = get_default_store().record_run(passed=passed, blocked=blocked)
+
+    _maybe_push_summary_in_sandbox(passed, blocked)
 
     return success(
         {
@@ -146,6 +182,8 @@ def scan_async() -> Envelope:
         duration_ms = int((time.perf_counter() - started) * 1000)
         SCAN_CACHE.store(passed, blocked, 120, duration_ms)
         run_id = get_default_store().record_run(passed=passed, blocked=blocked)
+
+        _maybe_push_summary_in_sandbox(passed, blocked)
 
         return {
             "run_id": run_id,

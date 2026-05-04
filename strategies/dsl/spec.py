@@ -240,6 +240,28 @@ class Exit(BaseModel):
 
 
 # ---------------------------------------------------------------------- #
+# 参数元数据（给前端表单 / 文档生成用）
+# ---------------------------------------------------------------------- #
+class ParamMeta(BaseModel):
+    """单个 param 的人类可读说明.
+
+    - ``label``: 短标签（中文），表单字段标题，如 "首腿入场偏离阈值"
+    - ``description``: 一句话作用解释；前端会以 hint / tooltip 形式显示
+    - ``unit``: 显示单位（"%" / "倍" / "天" / 元）；纯展示用
+    - ``min`` / ``max`` / ``step``: 表单数值约束（可选）
+    - ``advanced``: 是否归类到「高级参数」组（默认折叠）
+    """
+
+    label: str = ""
+    description: str = ""
+    unit: str = ""
+    min: float | int | None = None
+    max: float | int | None = None
+    step: float | int | None = None
+    advanced: bool = False
+
+
+# ---------------------------------------------------------------------- #
 # 顶层
 # ---------------------------------------------------------------------- #
 class StrategyDSL(BaseModel):
@@ -258,6 +280,9 @@ class StrategyDSL(BaseModel):
     version: int = Field(default=1, ge=1)
     parent_id: int | None = None
     params: dict[str, float | int] = Field(default_factory=dict)
+    # 参数元数据（可选，给前端表单用）：每个 param 的 label / description / unit / min / max.
+    # key 必须与 ``params`` 里的字段名一致；漏配的字段前端会用 key 名兜底。
+    param_meta: dict[str, ParamMeta] = Field(default_factory=dict)
     # 兼容字段（任选其一）
     entry: Predicate | None = None
     exit: Predicate | None = None

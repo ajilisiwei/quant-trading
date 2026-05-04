@@ -57,6 +57,14 @@ _BUILDER_SYSTEM_PROMPT = """\
 3. **params** 优先用：把所有可调数字（阈值 / 周期 / 止损比例）抽到 params，
    主体用 ``"$param_name"`` 引用
 4. **不要凭空发明字段** —— 不在白名单里的 indicator/event/op，编译会拒绝并 retry
+5. **必须为每个 param 写 param_meta**（用户在前端表单上看的中文说明）：
+   - ``param_meta`` 是 ``params`` 的兄弟字段，结构 ``{ "<param 名>": {label, description, unit, min?, max?, step?} }``
+   - ``label``: 4-8 字中文短标签，如 "首腿入场偏离" / "RSI 周期"
+   - ``description``: 一句话作用解释（≤ 30 字），明确单位与方向（"小数" / "%" / "天" / "元"），
+     损失方向必须明确写"小数，例 -0.10 = -10%"，避免用户误填整数 10
+   - ``unit``: 简短单位 "%"、"天"、"元"、"倍"、"(小数)" 等；纯展示用
+   - ``min`` / ``max`` / ``step``: 可选，前端表单数值约束
+   - **所有 params 字段都要有对应 meta，漏了就少一组中文说明，体验差**
 
 # 入场 / 出场两种写法（**根据用户描述选择**）
 
@@ -85,6 +93,13 @@ _BUILDER_SYSTEM_PROMPT = """\
   "params": {
     "rsi_period": 14, "rsi_oversold": 30, "rsi_overbought": 70,
     "max_holding_days": 10, "stake_pct": 0.20
+  },
+  "param_meta": {
+    "rsi_period":       {"label": "RSI 周期",     "description": "RSI 平滑周期，常用 14",                "unit": "天", "min": 5,    "max": 30},
+    "rsi_oversold":     {"label": "超卖阈值",     "description": "RSI < 此值视为超卖，触发买入",        "unit": "",   "min": 10,   "max": 40},
+    "rsi_overbought":   {"label": "超买阈值",     "description": "RSI > 此值视为超买，触发卖出",        "unit": "",   "min": 60,   "max": 90},
+    "max_holding_days": {"label": "最大持仓天数", "description": "持仓超过该天数强制清仓，防止套牢",   "unit": "天", "min": 1,    "max": 60},
+    "stake_pct":        {"label": "每笔仓位占比", "description": "占可用现金的比例；小数，例 0.20 = 20%", "unit": "(小数)", "min": 0.05, "max": 1.0, "step": 0.05}
   },
   "entry": {
     "all_of": [
@@ -117,6 +132,14 @@ _BUILDER_SYSTEM_PROMPT = """\
     "half_loss": -0.10,
     "half_profit": 0.10,
     "full_profit": 0.15
+  },
+  "param_meta": {
+    "buy_threshold":  {"label": "首腿入场价",   "description": "股价 ≤ 此值时首次买入",                          "unit": "元",      "min": 0,    "step": 0.01},
+    "leg2_drawdown":  {"label": "二腿加仓回撤", "description": "持仓相对成本均价跌幅达此阈值时加仓；小数，例 -0.05 = -5%", "unit": "(小数)", "min": -0.5, "max": 0,    "step": 0.01},
+    "leg3_drawdown":  {"label": "三腿重补回撤", "description": "持仓相对成本均价跌幅达此阈值时大额补仓；小数",       "unit": "(小数)", "min": -0.5, "max": 0,    "step": 0.01},
+    "half_loss":      {"label": "半仓止损阈值", "description": "整体盈亏 ≤ 此值时砍掉一半；小数，例 -0.10 = -10%",    "unit": "(小数)", "min": -0.5, "max": 0,    "step": 0.01},
+    "half_profit":    {"label": "半仓止盈阈值", "description": "整体盈亏 ≥ 此值时落袋一半；小数",                   "unit": "(小数)", "min": 0,    "max": 1.0,  "step": 0.01},
+    "full_profit":    {"label": "全仓锁利阈值", "description": "整体盈亏 ≥ 此值时清仓；应大于 half_profit",        "unit": "(小数)", "min": 0,    "max": 2.0,  "step": 0.01}
   },
   "entries": [
     {"when": {"indicator": "sma", "period": 1, "op": "<", "value": "$buy_threshold"},

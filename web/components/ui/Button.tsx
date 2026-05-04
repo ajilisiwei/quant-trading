@@ -47,19 +47,22 @@ export const Button = forwardRef<HTMLButtonElement, Props>(function Button(
 ) {
   const sizeClass =
     size === "sm"
-      ? "h-6 px-2 text-[10.5px] gap-1"
-      : "h-7 px-2.5 text-[11.5px] gap-1.5";
+      ? "h-5 px-1.5 text-[11.5px] gap-1"
+      : "h-6 px-2 text-[13px] gap-1";
 
   const iconClass =
-    size === "sm" ? "[&_svg]:w-2.5 [&_svg]:h-2.5" : "[&_svg]:w-3 [&_svg]:h-3";
+    size === "sm" ? "[&_svg]:w-2 [&_svg]:h-2" : "[&_svg]:w-2.5 [&_svg]:h-2.5";
 
+  // 注意：``text-base`` 在 Tailwind 里是 font-size 工具类（1rem=16px），
+  // 会覆盖我们的 ``text-[Npx]``。要用设计系统的"基础底色"做对比文字色，
+  // 必须用 hex 字面量 ``text-[#08090A]`` —— 与 ``--bg-base`` 同色。
   const variantClass = {
     primary:
-      "bg-accent hover:bg-accent-hover text-base font-medium border border-transparent",
+      "bg-accent hover:bg-accent-hover text-[#08090A] border border-transparent",
     ghost:
       "bg-transparent hover:bg-elevated/40 border border-line-subtle hover:border-line text-ink-secondary hover:text-ink-primary",
     danger:
-      "bg-down hover:bg-down/90 text-base font-medium border border-transparent",
+      "bg-down hover:bg-down/90 text-[#08090A] border border-transparent",
     subtle:
       "bg-transparent hover:bg-elevated/40 text-ink-secondary hover:text-ink-primary border border-transparent",
   }[variant];

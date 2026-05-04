@@ -17,6 +17,7 @@ import { ErrorBanner, EmptyState, SectionSkeleton } from "@/components/domain/St
 import { Markdown } from "@/components/ui/Markdown";
 import { useConfirm } from "@/components/ui/ConfirmProvider";
 import { Button } from "@/components/ui/Button";
+import { FormActions } from "@/components/ui/FormActions";
 
 /**
  * 「AI 策略」三栏页面：左 列表 / 中 编辑器 / 右 版本树.
@@ -387,26 +388,7 @@ function StrategyDetail({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 pt-2 border-t border-line-subtle">
-          {strategy.promoted ? (
-            <span
-              className="h-8 px-2.5 inline-flex items-center gap-1.5 mono text-[11.5px] text-up bg-up/10 border border-up/40 whitespace-nowrap flex-shrink-0"
-              title="已注册到主策略表，可在 /backtest /signals 中调用"
-            >
-              <Rocket className="w-3.5 h-3.5" strokeWidth={2} />
-              已注册 ✓
-            </span>
-          ) : (
-            <Button
-              variant="primary"
-              leftIcon={<Rocket strokeWidth={2} />}
-              onClick={onPromote}
-              disabled={promoting}
-              className="flex-shrink-0"
-            >
-              {promoting ? "注册中…" : "Promote 注册"}
-            </Button>
-          )}
+        <FormActions align="between">
           <span className="mono text-[10.5px] text-ink-tertiary min-w-0 break-all">
             {strategy.promoted ? (
               <>
@@ -426,7 +408,26 @@ function StrategyDetail({
               </>
             )}
           </span>
-        </div>
+          {strategy.promoted ? (
+            <span
+              className="h-6 px-2 inline-flex items-center gap-1 mono text-[10px] text-up bg-up/10 border border-up/40 whitespace-nowrap flex-shrink-0"
+              title="已注册到主策略表，可在 /backtest /signals 中调用"
+            >
+              <Rocket className="w-2.5 h-2.5" strokeWidth={2} />
+              已注册 ✓
+            </span>
+          ) : (
+            <Button
+              variant="primary"
+              leftIcon={<Rocket strokeWidth={2} />}
+              onClick={onPromote}
+              disabled={promoting}
+              className="flex-shrink-0"
+            >
+              {promoting ? "注册中…" : "Promote 注册"}
+            </Button>
+          )}
+        </FormActions>
       </div>
     </Frame>
   );

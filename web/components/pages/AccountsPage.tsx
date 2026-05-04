@@ -391,13 +391,13 @@ function PositionsTable({
       <table className="w-full text-[12px] min-w-[640px]">
         <thead className="sticky top-0 z-[1] bg-surface">
           <tr className="border-b border-line-subtle">
-            <Th>code</Th>
-            <Th>name</Th>
-            <Th right>qty</Th>
-            <Th right>cost</Th>
-            <Th right>mkt val</Th>
-            <Th right>pnl</Th>
-            <Th>weight</Th>
+            <Th>代码</Th>
+            <Th>名称</Th>
+            <Th right>数量</Th>
+            <Th right>成本</Th>
+            <Th right>市值</Th>
+            <Th right>盈亏</Th>
+            <Th>占比</Th>
           </tr>
         </thead>
         <tbody>

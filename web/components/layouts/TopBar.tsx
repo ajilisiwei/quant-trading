@@ -7,6 +7,7 @@ import { Search, RefreshCw, Menu } from "lucide-react";
 
 import { cn } from "@/lib/cn";
 import { NotificationsPopover } from "@/components/layouts/NotificationsPopover";
+import { SystemModeBadge } from "@/components/layouts/SystemModeBadge";
 
 const PAGE_LABELS: Record<string, string> = {
   dashboard: "控制台",
@@ -157,6 +158,7 @@ export function TopBar({ onMenuClick, onCommandClick }: TopBarProps) {
           />
         </button>
 
+        <SystemModeBadge />
         <NotificationsPopover />
       </div>
     </header>
