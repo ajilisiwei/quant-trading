@@ -7,10 +7,9 @@
 #   3. 不要在本文件中硬编码 Webhook URL 或其它密钥。
 
 # 飞书通知配置
+# 推荐：webhook_url 留空，从环境变量 QT_FEISHU_WEBHOOK 注入。
 feishu:
-  # 留空字符串则强制走环境变量 QT_FEISHU_WEBHOOK
   webhook_url: ""
-  # 默认推送的通知通道名（仅作展示用）
   channel: "quant-trading"
 
 # 回测/运行参数
@@ -28,15 +27,6 @@ markets:
     enabled: true
     quote: "RMB"            # 计价币
     calendar: "ASHARE"      # 对应 markets.calendar 注册的日历
-  # 加密货币（未启用占位，将来打开 enabled 即可接入）
-  binance:
-    enabled: false
-    quote: "USDT"
-    calendar: "ALWAYS_OPEN"
-  okx:
-    enabled: false
-    quote: "USDT"
-    calendar: "ALWAYS_OPEN"
 
 # 持仓监控（用于 scripts/daily_report.py / daily_signal_scan.py）
 #
@@ -91,9 +81,9 @@ portfolio:
       market: ASHARE
 broker:
   paper:
-    # 数据库路径，相对项目根；data/ 目录已被 .gitignore，不会进版本库
+    # SQLite 路径（相对项目根；data/ 已被 .gitignore）
     db_path: "data/paper_account.db"
-    # 首次创建账户时的初始资金；后续会从 SQLite 读取，本字段不再生效
+    # 首次自动创建默认账户时使用的初始资金
     initial_cash: 1000000
     # 双边手续费率（万 2.5）
     commission: 0.00025
@@ -118,4 +108,3 @@ risk:
     #   reason: "停牌中"
   # 代码 → 行业 额外映射（watchlist 之外的代码）
   sectors: {}
-  max_daily_trades:

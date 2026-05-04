@@ -70,19 +70,50 @@ def get_config_raw() -> Envelope:
 # ---------------------------------------------------------------------- #
 # Env
 # ---------------------------------------------------------------------- #
+# 含这些子串的 env key 视为敏感（API key / 飞书 webhook / 鉴权 token / 密码 / dsn 等）
+_SENSITIVE_KEYWORDS = (
+    "KEY",
+    "SECRET",
+    "TOKEN",
+    "PASSWORD",
+    "PASSWD",
+    "WEBHOOK",
+    "DSN",
+    "CREDENTIAL",
+)
+
+
+def _is_sensitive_key(key: str) -> bool:
+    return any(kw in key.upper() for kw in _SENSITIVE_KEYWORDS)
+
+
+def _mask_secret(value: str) -> str:
+    """敏感值仅露最前 4 位 + 总长度，便于 audit 但不回显原文."""
+    if not value:
+        return ""
+    if len(value) <= 6:
+        return "***"
+    return f"{value[:4]}*** ({len(value)} chars)"
+
+
 @router.get("/env", response_model=Envelope, summary="QT_* 环境变量（脱敏）")
 def list_env() -> Envelope:
     env: list[dict[str, Any]] = []
-    sensitive = {"QT_FEISHU_WEBHOOK", "QT_API_TOKEN"}
     for key, value in sorted(os.environ.items()):
         if not key.startswith("QT_"):
             continue
-        if key in sensitive:
-            display = "configured" if value else ""
+        sensitive = _is_sensitive_key(key)
+        if sensitive:
+            display = _mask_secret(value) if value else ""
         else:
             display = value
         env.append(
-            {"key": key, "value": display, "configured": bool(value), "sensitive": key in sensitive}
+            {
+                "key": key,
+                "value": display,
+                "configured": bool(value),
+                "sensitive": sensitive,
+            }
         )
     return success({"items": env, "total": len(env)})
 

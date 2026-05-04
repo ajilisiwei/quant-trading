@@ -33,6 +33,51 @@ def test_env_lists_qt_vars(
     assert "QT_TEST_FLAG" in keys
 
 
+def test_env_masks_sensitive_keys(
+    client: TestClient, auth_headers: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """API key / 飞书 secret / token / password / webhook 一律视为敏感，不回显原值."""
+    monkeypatch.setenv("QT_DEEPSEEK_KEY", "sk-secret-deepseek-1234567890")
+    monkeypatch.setenv("QT_FEISHU_SECRET", "feishu-signing-secret-xyz")
+    monkeypatch.setenv("QT_FEISHU_WEBHOOK", "https://open.feishu.cn/abc123")
+    monkeypatch.setenv("QT_DB_PASSWORD", "p@ssw0rd!")
+    # 不动 QT_API_TOKEN（fixture 已设为 test-token-fixture）；本 case 验证它本身也被识别
+    sensitive_keys = (
+        "QT_DEEPSEEK_KEY",
+        "QT_FEISHU_SECRET",
+        "QT_API_TOKEN",
+        "QT_FEISHU_WEBHOOK",
+        "QT_DB_PASSWORD",
+    )
+    # 非敏感对照：BASE_URL / DATA_DIR / 普通配置项
+    monkeypatch.setenv("QT_DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+    monkeypatch.setenv("QT_FEISHU_SANDBOX", "1")
+
+    resp = client.get("/api/settings/env", headers=auth_headers)
+    assert resp.status_code == 200
+    by_key = {it["key"]: it for it in resp.json()["data"]["items"]}
+
+    # 敏感 key 必须 sensitive=True 且 value 不含原值
+    for k in sensitive_keys:
+        item = by_key[k]
+        assert item["sensitive"] is True, f"{k} 应该被识别为敏感"
+        assert item["configured"] is True
+        # 原值不能完整出现在回显里
+        assert item["value"] != ""
+        assert "secret" not in item["value"].lower()
+        assert "p@ssw0rd" not in item["value"]
+        assert "feishu.cn/abc123" not in item["value"]
+        assert "test-token-fixture" not in item["value"]
+
+    # 非敏感 key：value 应回显原文
+    base_url = by_key["QT_DEEPSEEK_BASE_URL"]
+    assert base_url["sensitive"] is False
+    assert base_url["value"] == "https://api.deepseek.com"
+    sandbox = by_key["QT_FEISHU_SANDBOX"]
+    assert sandbox["sensitive"] is False
+    assert sandbox["value"] == "1"
+
+
 def test_feishu_status(client: TestClient, auth_headers: dict) -> None:
     resp = client.get("/api/settings/feishu", headers=auth_headers)
     assert resp.status_code == 200
