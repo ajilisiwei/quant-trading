@@ -200,7 +200,7 @@ function RulesTab() {
       <Frame title="行业集中度" meta="单行业最大集中度">
         <div className="px-4 pb-4 space-y-3">
           <p className="text-[11.5px] text-ink-tertiary">
-            限制同一行业（按 watchlist 中的 sector 字段聚合）总持仓占组合净值的最大比例。
+            限制同一行业（按自选列表中的 sector 字段聚合）总持仓占组合净值的最大比例。
             仅对 BUY 信号生效；100% = 不限制。
           </p>
           <div className="space-y-2">

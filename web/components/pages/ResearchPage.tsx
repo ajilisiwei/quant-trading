@@ -173,7 +173,7 @@ function ScanTab() {
 
   return (
     <div className="space-y-4">
-      <Frame title="扫描配置" meta="watchlist 全量评分扫描">
+      <Frame title="扫描配置" meta="自选列表全量评分扫描">
         <div className="px-4 pb-4 space-y-3">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
             <Field label="回看天数">
@@ -237,7 +237,7 @@ function ScanTab() {
         <Frame title="扫描结果" meta="">
           <EmptyState
             title="尚未运行扫描"
-            description="选择参数后点 [运行扫描]，扫描会基于 watchlist 全量评分并按分数降序排列"
+            description="选择参数后点 [运行扫描]，扫描会基于自选列表全量评分并按分数降序排列"
           />
         </Frame>
       )}
@@ -259,7 +259,7 @@ function ScanTab() {
                   ? scan.data.note
                   : "无满足条件的标的"
               }
-              description="放宽 min_score / only_signals 或扩展 watchlist"
+              description="放宽 min_score / only_signals 或扩展自选列表"
             />
           )}
           {okItems.length > 0 && (
@@ -468,7 +468,7 @@ function StockTab() {
         <Frame title="单股评分" meta="">
           <EmptyState
             title="请输入股票代码"
-            description="输入 6 位 A 股代码（如 600519）后回车或点 [运行研究]，可从 watchlist 或 K 线页面直接跳转"
+            description="输入 6 位 A 股代码（如 600519）后回车或点 [运行研究]，可从自选列表或 K 线页面直接跳转"
           />
         </Frame>
       )}

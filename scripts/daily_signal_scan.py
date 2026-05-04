@@ -47,6 +47,7 @@ from signals.feishu import (
 from strategies.donchian import DonchianBreakout
 from strategies.macd import Macd
 from strategies.mean_reversion import MeanReversion
+from strategies.rsi import RsiReversal
 from strategies.sma_cross import SmaCross
 from utils.clock import today as clock_today, today_str
 
@@ -70,16 +71,21 @@ LOOKBACK_DAYS = 120
 class StrategySpec:
     """信号扫描使用的策略元信息."""
 
+    id: str
     cls: type[bt.Strategy]
     name: str
 
 
 REGISTERED_STRATEGIES: tuple[StrategySpec, ...] = (
-    StrategySpec(cls=SmaCross, name="SmaCross 双均线"),
-    StrategySpec(cls=MeanReversion, name="MeanReversion 布林带"),
-    StrategySpec(cls=Macd, name="Macd 双线"),
-    StrategySpec(cls=DonchianBreakout, name="Donchian 通道突破"),
+    StrategySpec(id="sma_cross", cls=SmaCross, name="SmaCross 双均线"),
+    StrategySpec(id="mean_reversion", cls=MeanReversion, name="MeanReversion 布林带"),
+    StrategySpec(id="macd", cls=Macd, name="Macd 双线"),
+    StrategySpec(id="donchian", cls=DonchianBreakout, name="Donchian 通道突破"),
+    StrategySpec(id="rsi_reversal", cls=RsiReversal, name="RsiReversal 超买超卖"),
 )
+
+
+STRATEGY_BY_ID: dict[str, StrategySpec] = {s.id: s for s in REGISTERED_STRATEGIES}
 
 
 # ---------------------------------------------------------------------- #
@@ -261,24 +267,59 @@ def _scan_all(
 ) -> tuple[list[dict[str, Any]], dict[str, float]]:
     """扫描所有股票 × 所有策略.
 
-    :param progress_cb: 可选回调 ``(current, total, item) -> None``，
-        在每个 watchlist item 全部策略扫完后调用一次，用于异步任务进度上报。
-    :returns: ``(hits, prices)``，其中
-        - ``hits`` 是所有命中的信号；
-        - ``prices`` 是 ``{code: last_close}`` —— 不论是否命中信号，
-          只要扫描成功就会记录最后一根 bar 的收盘价，供 broker 估值用。
+    Sprint 17：扫描范围由 :func:`scripts._scan_targets.resolve_scan_targets`
+    决定。订阅表为空时 fallback 到 ``watchlist × strategies``（老逻辑）；
+    非空则严格按订阅扫描，DSL 订阅在 EOD 阶段会被忽略（仅 intraday 评估）.
+
+    :param watchlist: 仅在 fallback 模式下使用（订阅模式直接读 watchlist_store）.
+    :param strategies: 仅在 fallback 模式下使用（订阅模式按 ``strategy_id`` 查 :data:`STRATEGY_BY_ID`）.
+    :param progress_cb: 可选回调 ``(current, total, item) -> None``.
+    :returns: ``(hits, prices)``.
     """
+    from scripts._scan_targets import resolve_scan_targets
+
+    plan = resolve_scan_targets(
+        kind="eod",
+        fallback_strategy_ids=[s.id for s in strategies],
+    )
+
+    # fallback 模式下，确保 plan 用的是传入的 watchlist（测试可能传特殊 watchlist）
+    if plan.mode == "fallback" and watchlist:
+        from scripts._scan_targets import ScanPlan as _SP
+        from scripts._scan_targets import ScanTarget as _ST
+
+        sids = tuple(s.id for s in strategies)
+        plan = _SP(
+            targets=tuple(
+                _ST(
+                    code=str(it["code"]),
+                    name=str(it.get("name") or ""),
+                    strategy_ids=sids,
+                )
+                for it in watchlist
+            ),
+            mode="fallback",
+            total_pairs=len(watchlist) * len(sids),
+        )
+
     start, end = _date_range(lookback_days)
     hits: list[dict[str, Any]] = []
     prices: dict[str, float] = {}
-    total = len(watchlist)
-    for i, item in enumerate(watchlist, 1):
-        code, name = item["code"], item["name"]
-        for spec in strategies:
+    total = len(plan.targets)
+    for i, target in enumerate(plan.targets, 1):
+        code, name = target.code, target.name
+        for sid in target.strategy_ids:
+            spec = STRATEGY_BY_ID.get(sid)
+            if spec is None:
+                # DSL 或未知 id — EOD 阶段不评估（intraday 才会跑 DSL）
+                logger.debug(
+                    "EOD 跳过非 backtrader 策略 strategy_id=%s code=%s",
+                    sid, code,
+                )
+                continue
             sig = _scan_one(code, name, spec, start, end)
             if sig is not None:
                 hits.append(sig)
-                # 信号自带 last_close
                 prices[code] = float(sig["price"])
                 logger.info(
                     "命中信号 %s | %s(%s) | %s @ %.2f",
@@ -289,12 +330,10 @@ def _scan_all(
                     sig["price"],
                 )
             else:
-                logger.debug(
-                    "无信号 %s × %s(%s)", spec.name, name, code
-                )
+                logger.debug("无信号 %s × %s(%s)", spec.name, name, code)
         if progress_cb is not None:
             try:
-                progress_cb(i, total, item)
+                progress_cb(i, total, {"code": code, "name": name})
             except Exception:  # noqa: BLE001
                 logger.exception("progress_cb 抛错（已吞）")
     return hits, prices

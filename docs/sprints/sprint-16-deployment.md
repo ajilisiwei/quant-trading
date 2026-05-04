@@ -108,6 +108,28 @@ data/
 - **行情页 → K 线详情** → 标题旁的 chip `[日 5分 15分 30分 60分]`（持久化到 `localStorage["market.detail.granularity"]`）
 - **信号页** → 新增「盘中」tab → 自动每 10s 刷新，列表展示 `kind=intraday` 信号
 
+## 6.5 扫描订阅（Sprint 17）
+
+> 控制"哪些标的应用哪些策略"才进入扫描，避免笛卡尔积。
+
+- **页面**：信号 → 「扫描订阅」tab → 矩阵勾选
+- **数据库**：`data/signal_subscription.db`（独立 .db）
+- **行为**：
+  - 表为空时 fallback 全量自选 × 全策略（向后兼容）
+  - 有任意订阅时严格按订阅扫描
+- **kind 推导**：
+  - 静态策略（sma_cross / macd / mean_reversion / donchian / rsi_reversal）→ 默认 `kind=eod`
+  - AI/DSL 策略（`dsl_*`）→ 默认 `kind=intraday`
+- **一键导入**：页面右上 [导入静态默认 (EOD)] / [导入 AI 默认 (盘中)]
+- **API**：
+  - `GET /api/signals/subscriptions[?kind=&code=&strategy_id=&enabled=]`
+  - `GET /api/signals/subscriptions/matrix`
+  - `POST /api/signals/subscriptions`（upsert）
+  - `PUT /api/signals/subscriptions/{id}`（enabled/note）
+  - `DELETE /api/signals/subscriptions/{id}`
+  - `POST /api/signals/subscriptions/bulk`
+  - `POST /api/signals/subscriptions/import-defaults`
+
 ## 7. 故障排查
 
 ### 扫描没出信号

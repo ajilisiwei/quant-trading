@@ -917,3 +917,40 @@ export interface IntradayScanResult {
   scan_at?: string | null;
   source?: string;
 }
+
+// ─────────────────────────────────────────────────────────── //
+// Sprint 17 — 信号订阅 (标的 × 策略)
+// ─────────────────────────────────────────────────────────── //
+export type SubscriptionKind = "eod" | "intraday" | "both";
+
+export interface SignalSubscription {
+  id: number;
+  code: string;
+  strategy_id: string;
+  kind: SubscriptionKind;
+  enabled: boolean;
+  note: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SubscriptionListResult {
+  items: SignalSubscription[];
+  total: number;
+  mode: "subscription" | "fallback";
+}
+
+/**
+ * 矩阵单元: cells[code][strategy_id].kinds[kind] = { id, enabled }.
+ * `kind` 可能是 "eod" | "intraday" | "both"，三个互不冲突可同时存在.
+ */
+export interface SubscriptionCell {
+  kinds: Partial<
+    Record<SubscriptionKind, { id: number; enabled: boolean }>
+  >;
+}
+
+export interface SubscriptionMatrix {
+  cells: Record<string, Record<string, SubscriptionCell>>;
+  total: number;
+}

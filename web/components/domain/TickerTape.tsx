@@ -58,7 +58,7 @@ export function TickerTape() {
           </div>
         ) : (
           <div className="px-4 mono text-[10.5px] text-ink-tertiary py-1.5">
-            watchlist 为空
+            自选列表为空
           </div>
         )}
       </div>

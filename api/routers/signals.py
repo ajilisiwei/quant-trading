@@ -23,6 +23,12 @@ from api.envelope import Envelope, success
 from api.errors import APIError, Code
 from api.state import SCAN_CACHE
 from api.tasks import REGISTRY
+from data.signal_subscription_store import (
+    NotFoundError as SubscriptionNotFound,
+    SubscriptionError,
+    VALID_KINDS,
+    get_default_store as get_subscription_store,
+)
 from risk import filter_signals, load_risk_rules
 from signals import feishu as feishu_mod
 from signals.store import get_default_store
@@ -418,6 +424,178 @@ def scan_intraday(body: ScanIntradayRequest) -> Envelope:
     payload = stats.as_dict()
     payload["success"] = stats.failed == 0
     return success(payload)
+
+
+# ---------------------------------------------------------------------- #
+# Sprint 17 — 信号订阅 (标的 × 策略 配置化扫描)
+# ---------------------------------------------------------------------- #
+class SubscriptionPayload(BaseModel):
+    code: str = Field(..., min_length=1, max_length=16)
+    strategy_id: str = Field(..., min_length=1, max_length=64)
+    kind: str = Field("both", description="eod / intraday / both")
+    enabled: bool = True
+    note: str = ""
+
+
+class SubscriptionUpdatePayload(BaseModel):
+    enabled: bool | None = None
+    note: str | None = None
+
+
+class SubscriptionBulkOp(BaseModel):
+    op: str = Field(..., description="upsert | delete")
+    code: str | None = None
+    strategy_id: str | None = None
+    kind: str = "both"
+    enabled: bool = True
+    note: str = ""
+    id: int | None = None
+
+
+class SubscriptionBulkPayload(BaseModel):
+    operations: list[SubscriptionBulkOp]
+
+
+class SubscriptionImportPayload(BaseModel):
+    codes: list[str] = Field(..., min_length=1)
+    strategy_ids: list[str] = Field(..., min_length=1)
+    kind: str = "both"
+    skip_existing: bool = True
+
+
+@router.get(
+    "/subscriptions",
+    response_model=Envelope,
+    summary="列出信号订阅 (标的 × 策略)",
+)
+def list_subscriptions(
+    kind: str | None = Query(None, description="eod / intraday / both"),
+    code: str | None = None,
+    strategy_id: str | None = None,
+    enabled: bool | None = None,
+) -> Envelope:
+    if kind is not None and kind not in VALID_KINDS:
+        raise APIError(
+            f"kind 必须是 {VALID_KINDS} 之一", code=Code.BAD_REQUEST
+        )
+    items = get_subscription_store().list_all(
+        kind=kind, code=code, strategy_id=strategy_id, enabled=enabled,
+    )
+    return success(
+        {
+            "items": [s.to_dict() for s in items],
+            "total": len(items),
+            "mode": "subscription" if items else "fallback",
+        }
+    )
+
+
+@router.get(
+    "/subscriptions/matrix",
+    response_model=Envelope,
+    summary="订阅矩阵视图 (codes × strategies)",
+)
+def subscriptions_matrix() -> Envelope:
+    """前端勾选界面的数据源.
+
+    返回结构::
+
+        {
+            cells: { code: { strategy_id: { kinds: { eod?: {id, enabled},
+                                                     intraday?: {id, enabled},
+                                                     both?: {id, enabled} } } } },
+            total: <int>,
+        }
+    """
+    store = get_subscription_store()
+    return success(
+        {
+            "cells": store.matrix(),
+            "total": store.count(),
+        }
+    )
+
+
+@router.post(
+    "/subscriptions",
+    response_model=Envelope,
+    summary="新增 / 更新订阅",
+)
+def upsert_subscription(payload: SubscriptionPayload) -> Envelope:
+    try:
+        sub = get_subscription_store().upsert(
+            code=payload.code,
+            strategy_id=payload.strategy_id,
+            kind=payload.kind,
+            enabled=payload.enabled,
+            note=payload.note,
+        )
+    except SubscriptionError as exc:
+        raise APIError(str(exc), code=Code.BAD_REQUEST) from exc
+    return success(sub.to_dict())
+
+
+@router.put(
+    "/subscriptions/{sub_id}",
+    response_model=Envelope,
+    summary="修改订阅 (enabled / note)",
+)
+def update_subscription(
+    sub_id: int, payload: SubscriptionUpdatePayload
+) -> Envelope:
+    try:
+        sub = get_subscription_store().update(
+            sub_id,
+            enabled=payload.enabled,
+            note=payload.note,
+        )
+    except SubscriptionNotFound as exc:
+        raise APIError(str(exc), code=Code.NOT_FOUND) from exc
+    except SubscriptionError as exc:
+        raise APIError(str(exc), code=Code.BAD_REQUEST) from exc
+    return success(sub.to_dict())
+
+
+@router.delete(
+    "/subscriptions/{sub_id}",
+    response_model=Envelope,
+    summary="删除订阅",
+)
+def delete_subscription(sub_id: int) -> Envelope:
+    try:
+        get_subscription_store().delete(sub_id)
+    except SubscriptionNotFound as exc:
+        raise APIError(str(exc), code=Code.NOT_FOUND) from exc
+    return success({"id": sub_id, "deleted": True})
+
+
+@router.post(
+    "/subscriptions/bulk",
+    response_model=Envelope,
+    summary="批量 upsert / delete 订阅",
+)
+def bulk_subscriptions(payload: SubscriptionBulkPayload) -> Envelope:
+    ops = [op.model_dump() for op in payload.operations]
+    result = get_subscription_store().bulk_apply(ops)
+    return success(result)
+
+
+@router.post(
+    "/subscriptions/import-defaults",
+    response_model=Envelope,
+    summary="一键写入 codes × strategies 默认订阅",
+)
+def import_default_subscriptions(payload: SubscriptionImportPayload) -> Envelope:
+    try:
+        added = get_subscription_store().import_defaults(
+            codes=payload.codes,
+            strategy_ids=payload.strategy_ids,
+            kind=payload.kind,
+            skip_existing=payload.skip_existing,
+        )
+    except SubscriptionError as exc:
+        raise APIError(str(exc), code=Code.BAD_REQUEST) from exc
+    return success({"added": added})
 
 
 # ---------------------------------------------------------------------- #

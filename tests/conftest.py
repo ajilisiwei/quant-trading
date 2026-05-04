@@ -45,9 +45,18 @@ def _reset_settings_cache(
         db_path=tmp_path / "_wl_isolated.db",
         seed_config=tmp_path / "_no_seed.yaml",  # 不存在 → 空表
     )
+
+    # 隔离 signal_subscription 持久化 (Sprint 17)
+    from data import signal_subscription_store as sub_store_mod
+
+    sub_store_mod._DEFAULT = sub_store_mod.SubscriptionStore(
+        db_path=tmp_path / "_sub_isolated.db",
+    )
+
     yield
     settings_mod._cached = None
     wl_store_mod._DEFAULT = None
+    sub_store_mod._DEFAULT = None
 
 
 @pytest.fixture()

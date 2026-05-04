@@ -91,17 +91,17 @@ class TestSignalCollector:
 # ---------------------------------------------------------------------- #
 class TestBuildReason:
     def test_sma_buy(self) -> None:
-        spec = dss.StrategySpec(cls=SmaCross, name="SmaCross")
+        spec = dss.StrategySpec(id="x", cls=SmaCross, name="SmaCross")
         assert "金叉" in dss._build_reason(spec, "BUY")
 
     def test_sma_sell(self) -> None:
-        spec = dss.StrategySpec(cls=SmaCross, name="SmaCross")
+        spec = dss.StrategySpec(id="x", cls=SmaCross, name="SmaCross")
         assert "死叉" in dss._build_reason(spec, "SELL")
 
     def test_mean_reversion(self) -> None:
         from strategies.mean_reversion import MeanReversion
 
-        spec = dss.StrategySpec(cls=MeanReversion, name="MR")
+        spec = dss.StrategySpec(id="x", cls=MeanReversion, name="MR")
         assert "下轨" in dss._build_reason(spec, "BUY")
         assert "中" in dss._build_reason(spec, "SELL") or "上" in dss._build_reason(
             spec, "SELL"
@@ -114,7 +114,7 @@ class TestBuildReason:
         class CustomStrategy(bt.Strategy):
             pass
 
-        spec = dss.StrategySpec(cls=CustomStrategy, name="Custom")
+        spec = dss.StrategySpec(id="x", cls=CustomStrategy, name="Custom")
         assert "Custom" in dss._build_reason(spec, "BUY")
 
 
@@ -146,7 +146,7 @@ class TestScanOne:
             return AStockData(dataname=df, name=stock_code)
 
         with patch.object(dss, "load_backtrader_data", side_effect=fake_loader):
-            spec = dss.StrategySpec(cls=SmaCross, name="SmaCross 双均线")
+            spec = dss.StrategySpec(id="x", cls=SmaCross, name="SmaCross 双均线")
             sig = dss._scan_one("600519", "贵州茅台", spec, "20260101", "20260601")
         assert sig is not None
         assert sig["type"] == "BUY"
@@ -162,7 +162,7 @@ class TestScanOne:
             return AStockData(dataname=df, name=stock_code)
 
         with patch.object(dss, "load_backtrader_data", side_effect=fake_loader):
-            spec = dss.StrategySpec(cls=SmaCross, name="SmaCross")
+            spec = dss.StrategySpec(id="x", cls=SmaCross, name="SmaCross")
             sig = dss._scan_one("600519", "贵州茅台", spec, "20260101", "20260601")
         assert sig is None
 
@@ -170,7 +170,7 @@ class TestScanOne:
         with patch.object(
             dss, "load_backtrader_data", side_effect=RuntimeError("no data")
         ):
-            spec = dss.StrategySpec(cls=SmaCross, name="SmaCross")
+            spec = dss.StrategySpec(id="x", cls=SmaCross, name="SmaCross")
             sig = dss._scan_one("999999", "X", spec, "20260101", "20260601")
         assert sig is None
 
@@ -181,7 +181,7 @@ class TestScanOne:
             return AStockData(dataname=df, name=stock_code)
 
         with patch.object(dss, "load_backtrader_data", side_effect=fake_loader):
-            spec = dss.StrategySpec(cls=SmaCross, name="SmaCross 双均线")
+            spec = dss.StrategySpec(id="x", cls=SmaCross, name="SmaCross 双均线")
             sig = dss._scan_one("600519", "贵州茅台", spec, "20260101", "20260601")
         assert sig is not None
         assert sig["type"] == "BUY"

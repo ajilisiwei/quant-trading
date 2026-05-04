@@ -847,7 +847,7 @@ function TargetStockPicker({
           value={inWatchlist ? value.trim() : ""}
           onChange={(v) => onChange(String(v))}
           options={[
-            { value: "", label: "—— 从 watchlist 选 ——" },
+            { value: "", label: "—— 从自选列表选 ——" },
             ...wlItems.map((it) => ({
               value: it.code,
               label: `${it.code} · ${it.name || it.code}`,
@@ -879,7 +879,7 @@ function TargetStockPicker({
               <span className="text-ink-secondary"> · {matchedName}</span>
             )}
             {!inWatchlist && (
-              <span className="ml-1 text-warn">(不在 watchlist)</span>
+              <span className="ml-1 text-warn">(不在自选列表)</span>
             )}
           </span>
         )}
@@ -1248,7 +1248,7 @@ function HistoryList({
       cell: (it) => {
         const wl = it.config?.watchlist ?? [];
         if (!wl.length) {
-          return <span className="text-ink-muted">全 watchlist</span>;
+          return <span className="text-ink-muted">全自选列表</span>;
         }
         // Sprint 16 单股回放后基本就 1 只；老历史可能多只
         if (wl.length === 1) {

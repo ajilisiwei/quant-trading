@@ -323,7 +323,7 @@ function NavHero({ account: a }: { account: AccountSummary }) {
       </div>
       <Cell label="现金" value={formatAmount(a.cash, a.currency)} sub={`${((a.cash / a.portfolio_value) * 100).toFixed(2)}% 占比`} />
       <Cell label="持仓市值" value={formatAmount(a.positions_value, a.currency)} sub={`${a.positions_count} 个仓位`} />
-      <Cell label="持仓数" value={String(a.positions_count)} sub="watchlist" />
+      <Cell label="持仓数" value={String(a.positions_count)} sub="持仓" />
       <Cell label="账户类型" value={a.type.toUpperCase()} sub={`${a.currency} · 单用户`} last />
     </div>
   );

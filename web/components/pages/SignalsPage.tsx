@@ -35,8 +35,9 @@ import {
   SectionSkeleton,
 } from "@/components/domain/States";
 import { StockLink } from "@/components/domain/StockLink";
+import { SubscriptionsTab } from "@/components/domain/SubscriptionsTab";
 
-type TabId = "today" | "pending" | "history" | "intraday";
+type TabId = "today" | "pending" | "history" | "intraday" | "subscriptions";
 
 interface ScanProgressState {
   current: number;
@@ -292,6 +293,7 @@ export default function SignalsPage() {
               label: "盘中",
               badge: intraday.data?.total ?? 0,
             },
+            { id: "subscriptions", label: "订阅配置" },
           ]}
         />
       </div>
@@ -353,6 +355,10 @@ export default function SignalsPage() {
           isLoading={intraday.isLoading}
           error={intraday.error}
         />
+      </TabPanel>
+
+      <TabPanel active={tab === "subscriptions"}>
+        <SubscriptionsTab />
       </TabPanel>
     </div>
   );

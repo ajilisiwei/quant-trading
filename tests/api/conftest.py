@@ -17,7 +17,10 @@ from api.deps import get_broker, reset_caches
 from api.main import app
 from broker import PaperBroker
 from broker import accounts as accounts_mod
-from data import watchlist_store as wl_store_mod
+from data import (
+    signal_subscription_store as sub_store_mod,
+    watchlist_store as wl_store_mod,
+)
 
 
 TEST_TOKEN = "test-token-fixture"
@@ -64,6 +67,11 @@ def client(
         accounts_dir=tmp_path / "accounts",
     )
     monkeypatch.setattr(accounts_mod, "_DEFAULT", isolated_mgr)
+    # 隔离信号订阅 store (Sprint 17)
+    isolated_sub = sub_store_mod.SubscriptionStore(
+        db_path=tmp_path / "signal_subscription.db"
+    )
+    monkeypatch.setattr(sub_store_mod, "_DEFAULT", isolated_sub)
     app.dependency_overrides[get_broker] = lambda: broker
     try:
         with TestClient(app) as c:
@@ -73,3 +81,4 @@ def client(
         reset_caches()
         wl_store_mod._DEFAULT = None
         accounts_mod._DEFAULT = None
+        sub_store_mod._DEFAULT = None

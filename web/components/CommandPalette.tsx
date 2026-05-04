@@ -297,7 +297,7 @@ function StockRow({ cmd, active }: { cmd: StockCommand; active: boolean }) {
             cmd.source === "watchlist" ? "text-accent" : "text-ink-muted",
           )}
         >
-          {cmd.source === "watchlist" ? "WATCHLIST" : "CACHED"}
+          {cmd.source === "watchlist" ? "自选" : "缓存"}
         </span>
       </span>
     </>

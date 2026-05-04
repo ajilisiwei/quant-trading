@@ -96,13 +96,10 @@ def _load_watchlist() -> list[dict[str, str]]:
 
 
 def _list_all_strategies() -> list[dict[str, Any]]:
-    """列出所有候选策略 ——
-    (1) 已 promote 的 DSL（评估走 evaluate_dsl）；
-    (2) 静态注册的 backtrader 策略（sma_cross / macd / ...）暂不在分钟级扫描内
-        —— 它们的实现是 next() 生命周期，要单独适配 backtrader minute feed，
-        留 Sprint 17。
+    """列出所有候选 promoted DSL 策略 (v1 只扫 DSL，静态策略仅 EOD).
 
-    所以**v1 只扫 promoted DSL 策略**。
+    每条返回 ``{id: 'dsl_<n>', name, dsl}``，``id`` 与订阅表 ``strategy_id``
+    一致。
     """
     out: list[dict[str, Any]] = []
     try:
@@ -233,40 +230,50 @@ def run(
         except Exception as exc:  # noqa: BLE001
             logger.warning("内嵌拉数据失败（继续走旧 parquet）: %s", exc)
 
-    # 2. 加载 watchlist + strategies
-    watchlist = _load_watchlist()
+    # 2. 加载 strategies + 解析扫描计划（订阅 / fallback）
+    from scripts._scan_targets import resolve_scan_targets
+
     strategies = _list_all_strategies()
-    if not watchlist:
-        logger.warning("watchlist 为空，跳过")
-        return IntradayScanStats(
-            period=granularity.value,
-            target_time=target_time.isoformat(timespec="seconds"),
-            watchlist_count=0, strategies_count=0, bars_loaded=0,
-            triggered_passed=0, triggered_blocked=0,
-            skipped_warmup=0, skipped_no_data=0, failed=0,
-            elapsed_seconds=time.perf_counter() - started,
-        )
     if not strategies:
         logger.warning("无 promoted 策略，跳过")
         return IntradayScanStats(
             period=granularity.value,
             target_time=target_time.isoformat(timespec="seconds"),
-            watchlist_count=len(watchlist), strategies_count=0,
+            watchlist_count=0, strategies_count=0,
+            bars_loaded=0, triggered_passed=0, triggered_blocked=0,
+            skipped_warmup=0, skipped_no_data=0, failed=0,
+            elapsed_seconds=time.perf_counter() - started,
+        )
+    strategy_by_id: dict[str, dict[str, Any]] = {s["id"]: s for s in strategies}
+
+    plan = resolve_scan_targets(
+        kind="intraday",
+        fallback_strategy_ids=[s["id"] for s in strategies],
+    )
+    if plan.is_empty():
+        logger.warning(
+            "扫描计划为空 (mode=%s)；自选列表或订阅表均为空 → 跳过",
+            plan.mode,
+        )
+        return IntradayScanStats(
+            period=granularity.value,
+            target_time=target_time.isoformat(timespec="seconds"),
+            watchlist_count=0, strategies_count=len(strategies),
             bars_loaded=0, triggered_passed=0, triggered_blocked=0,
             skipped_warmup=0, skipped_no_data=0, failed=0,
             elapsed_seconds=time.perf_counter() - started,
         )
 
     logger.info(
-        "intraday scan 启动 period=%s target=%s watchlist=%d strategies=%d",
+        "intraday scan 启动 period=%s target=%s mode=%s targets=%d pairs=%d",
         granularity.value, target_time.isoformat(timespec="seconds"),
-        len(watchlist), len(strategies),
+        plan.mode, len(plan.targets), plan.total_pairs,
     )
 
     # 3. broker（扫描层不绑定具体账户，state 默认空仓）
     broker_lookup = None  # 后续可改为绑定 default account broker
 
-    # 4. 扫描所有股票
+    # 4. 扫描计划里的所有 (code, [strategies]) 对
     all_passed: list[dict[str, Any]] = []
     all_blocked: list[dict[str, Any]] = []
     bars_loaded_total = 0
@@ -274,16 +281,27 @@ def run(
     skipped_no_data = 0
     failed_codes: list[str] = []
 
-    for item in watchlist:
-        code = str(item["code"])
-        name = str(item.get("name") or "")
+    for target in plan.targets:
+        code, name = target.code, target.name
+        # 仅保留该 target 订阅的 promoted DSL 策略
+        target_strategies: list[dict[str, Any]] = [
+            strategy_by_id[sid]
+            for sid in target.strategy_ids
+            if sid in strategy_by_id
+        ]
+        if not target_strategies:
+            # 订阅了静态 backtrader 策略 → intraday 不评估，跳过
+            logger.debug(
+                "intraday 跳过 code=%s (无 DSL 策略 in subscription)", code,
+            )
+            continue
         try:
             p, b, bars, status = _scan_one_stock(
                 code=code,
                 name=name,
                 granularity=granularity,
                 target_time=target_time,
-                strategies=strategies,
+                strategies=target_strategies,
                 broker_lookup=broker_lookup,
             )
             bars_loaded_total += bars
@@ -350,7 +368,7 @@ def run(
     stats = IntradayScanStats(
         period=granularity.value,
         target_time=target_time.isoformat(timespec="seconds"),
-        watchlist_count=len(watchlist),
+        watchlist_count=len(plan.targets),
         strategies_count=len(strategies),
         bars_loaded=bars_loaded_total,
         triggered_passed=len(passed_filtered),

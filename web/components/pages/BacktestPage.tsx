@@ -684,9 +684,9 @@ function PortfolioTab() {
                     onClick={importWatchlist}
                     disabled={!watchlist.data?.items?.length}
                     className="h-6 px-2 mono text-[10.5px] border border-line-subtle hover:border-line text-ink-secondary disabled:opacity-50"
-                    title="使用 watchlist 替换当前股票池"
+                    title="使用 自选列表 替换当前股票池"
                   >
-                    导入 watchlist
+                    导入自选
                   </button>
                   <button
                     type="button"
@@ -1659,7 +1659,7 @@ function formatParams(p?: Record<string, unknown>): string {
 }
 
 // ─────────────────────────────────────────────────────────── //
-// Watchlist Sweep Tab — watchlist × 单策略一键 + 排序对比
+// 自选列表 Sweep Tab — 自选 × 单策略一键 + 排序对比
 // ─────────────────────────────────────────────────────────── //
 type SortKey = "alpha" | "return" | "sharpe" | "dd";
 
@@ -1804,12 +1804,12 @@ function SweepTab() {
                 onClick={submit}
                 disabled={run.isPending}
               >
-                {run.isPending ? "运行中…" : "扫描 Watchlist"}
+                {run.isPending ? "运行中…" : "扫描自选列表"}
               </Button>
             </FormActions>
             {run.error && <ErrorBanner error={run.error} />}
             <p className="mono text-[10px] text-ink-tertiary">
-              对当前 watchlist 全量逐只跑同一策略，对比筛选最适合的标的。
+              对当前自选列表全量逐只跑同一策略，对比筛选最适合的标的。
             </p>
           </div>
         </Frame>
@@ -1817,21 +1817,21 @@ function SweepTab() {
 
       <div className="lg:col-span-8 space-y-4 min-w-0">
         {!run.data && !run.isPending && !run.error && (
-          <Frame title="Watchlist 扫描" meta="">
+          <Frame title="自选列表扫描" meta="">
             <EmptyState
               title="尚未运行"
-              description="左侧选策略 + 区间，一键 watchlist sweep"
+              description="左侧选策略 + 区间，一键自选列表 sweep"
             />
           </Frame>
         )}
         {run.isPending && (
-          <Frame title="Watchlist 扫描" meta="计算中…">
+          <Frame title="自选列表扫描" meta="计算中…">
             <SectionSkeleton height={260} />
           </Frame>
         )}
         {run.data && (
           <Frame
-            title="Watchlist 扫描"
+            title="自选列表扫描"
             meta={`${run.data.items.length} 只 · 按 ${sortBy} 排序`}
           >
             <div className="px-3 pb-3">

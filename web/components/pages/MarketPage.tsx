@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2, Eye, GripVertical } from "lucide-react";
+import { Plus, Trash2, Eye, GripVertical, Search } from "lucide-react";
 import {
   DndContext,
   closestCenter,
@@ -47,6 +47,7 @@ import { CandleChart } from "@/components/domain/CandleChart";
 import { StockLink } from "@/components/domain/StockLink";
 import { useConfirm } from "@/components/ui/ConfirmProvider";
 import { Button } from "@/components/ui/Button";
+import { Select } from "@/components/domain/Select";
 import {
   ResizableTable,
   type ResizableColumn,
@@ -146,7 +147,7 @@ export default function MarketPage() {
         }
         meta={
           <span>
-            watchlist {watchlist.data?.total ?? 0} 只 · 已缓存{" "}
+            自选 {watchlist.data?.total ?? 0} 只 · 已缓存{" "}
             {cached.data?.total ?? 0} 只
           </span>
         }
@@ -195,15 +196,19 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
     queryFn: () => api<ListResult<WatchlistItem>>("/api/market/watchlist"),
   });
 
-  // 分页状态（仅本地客户端分页，watchlist 数据量小）
+  // 分页 + 筛选状态
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState<PageSize>(20);
+  const [search, setSearch] = useState("");
+  const [filterMarket, setFilterMarket] = useState("");
+  const [showAdd, setShowAdd] = useState(false);
 
   const add = useMutation({
     mutationFn: (body: { code: string; name: string; market: string }) =>
       api("/api/market/watchlist", { method: "POST", body }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["market"] });
+      setShowAdd(false);
     },
   });
 
@@ -248,25 +253,121 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
     reorder.mutate(next.map((w) => w.code));
   };
 
+  // 筛选
+  const marketOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const w of localOrder) set.add(w.market || "ASHARE");
+    return Array.from(set).sort();
+  }, [localOrder]);
+
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return localOrder.filter((w) => {
+      if (filterMarket && (w.market || "") !== filterMarket) return false;
+      if (q) {
+        const matched =
+          w.code.toLowerCase().includes(q) ||
+          (w.name || "").toLowerCase().includes(q);
+        if (!matched) return false;
+      }
+      return true;
+    });
+  }, [localOrder, search, filterMarket]);
+
+  const hasFilter = !!search || !!filterMarket;
+
+  // 筛选改变时回到第 0 页
+  useEffect(() => {
+    setPage(0);
+  }, [search, filterMarket]);
+
   // 分页越界保护
-  const total = localOrder.length;
+  const total = filteredItems.length;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const safePage = Math.min(page, totalPages - 1);
   const start = safePage * pageSize;
-  const pageItems = localOrder.slice(start, start + pageSize);
+  const pageItems = filteredItems.slice(start, start + pageSize);
+  const dragEnabled = !hasFilter;
+
+  const meta = hasFilter
+    ? `匹配 ${filteredItems.length} / ${localOrder.length} 只`
+    : "data/watchlist.db · portfolio.watchlist";
 
   return (
-    <Frame title="自选列表" meta="data/watchlist.db · portfolio.watchlist">
+    <Frame title="自选列表" meta={meta}>
       {list.isLoading && <SectionSkeleton height={200} />}
       {list.error && <ErrorBanner error={list.error} />}
       {list.data && (
-        <div className="px-3 pb-4">
-          {localOrder.length === 0 ? (
+        <div className="px-3 pb-4 space-y-3">
+          {/* 顶部筛选 + 添加按钮 */}
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="relative">
+              <Search
+                size={12}
+                strokeWidth={1.8}
+                className="absolute left-2 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none"
+              />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="搜索代码 / 名称"
+                className="w-[200px] h-7 pl-7 pr-2 mono text-[11.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-muted"
+              />
+            </div>
+
+            {marketOptions.length > 1 && (
+              <Select
+                size="sm"
+                value={filterMarket}
+                onChange={(v) => setFilterMarket(String(v))}
+                options={[
+                  { value: "", label: "全部市场" },
+                  ...marketOptions.map((m) => ({ value: m, label: m })),
+                ]}
+                wrapperClassName="w-[140px]"
+              />
+            )}
+
+            {hasFilter && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch("");
+                  setFilterMarket("");
+                }}
+                className="h-7 px-2 mono text-[10.5px] text-ink-tertiary hover:text-ink-secondary border border-line-subtle hover:border-line"
+              >
+                清除筛选
+              </button>
+            )}
+
+            <div className="ml-auto">
+              <Button
+                variant="ghost"
+                leftIcon={<Plus strokeWidth={1.5} />}
+                onClick={() => setShowAdd(true)}
+              >
+                添加自选
+              </Button>
+            </div>
+          </div>
+
+          {localOrder.length === 0 && (
             <EmptyState
-              title="Watchlist 为空"
-              description="下方添加股票后会出现在 daily_signal_scan 的扫描范围"
+              title="自选列表为空"
+              description="点 [添加自选] 加入股票后会出现在 daily_signal_scan 的扫描范围"
             />
-          ) : (
+          )}
+
+          {localOrder.length > 0 && filteredItems.length === 0 && (
+            <EmptyState
+              title="无匹配自选"
+              description="尝试清除筛选条件或调整搜索关键字"
+            />
+          )}
+
+          {filteredItems.length > 0 && (
             <>
               <DndContext
                 sensors={sensors}
@@ -277,7 +378,7 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
                   items={pageItems.map(keyOf)}
                   strategy={verticalListSortingStrategy}
                 >
-                  <div className="overflow-x-auto overflow-y-auto border border-line-subtle max-h-[calc(100vh-460px)] min-h-[260px]">
+                  <div className="overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-440px)] min-h-[300px]">
                     <table className="w-full text-[12px] min-w-[560px]">
                       <thead className="sticky top-0 z-[1] bg-surface">
                         <tr className="border-b border-line-subtle">
@@ -305,6 +406,7 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
                             onView={onView}
                             onRemove={() => remove.mutate(w.code)}
                             removing={remove.isPending}
+                            dragEnabled={dragEnabled}
                           />
                         ))}
                       </tbody>
@@ -327,19 +429,17 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
             </>
           )}
 
-          <div className="mt-4 pt-4 border-t border-line-subtle">
-            <WatchlistAddForm
-              onSubmit={(picked) => add.mutate({ ...picked, market: "ASHARE" })}
-              submitting={add.isPending}
-              disabledCodes={new Set(localOrder.map((w) => w.code))}
-            />
-            {add.error && (
-              <div className="mt-2">
-                <ErrorBanner error={add.error} />
-              </div>
-            )}
-          </div>
+          {add.error && <ErrorBanner error={add.error} />}
         </div>
+      )}
+
+      {showAdd && (
+        <WatchlistAddDialog
+          onClose={() => setShowAdd(false)}
+          onSubmit={(picked) => add.mutate({ ...picked, market: "ASHARE" })}
+          submitting={add.isPending}
+          disabledCodes={new Set(localOrder.map((w) => w.code))}
+        />
       )}
     </Frame>
   );
@@ -355,12 +455,14 @@ function SortableWatchRow({
   onView,
   onRemove,
   removing,
+  dragEnabled = true,
 }: {
   id: string;
   item: WatchlistItem;
   onView: (code: string) => void;
   onRemove: () => void;
   removing: boolean;
+  dragEnabled?: boolean;
 }) {
   const {
     attributes,
@@ -369,7 +471,7 @@ function SortableWatchRow({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id });
+  } = useSortable({ id, disabled: !dragEnabled });
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -388,10 +490,17 @@ function SortableWatchRow({
       <td className="w-7 align-middle">
         <button
           type="button"
-          aria-label="拖动重排"
-          {...attributes}
-          {...listeners}
-          className="w-7 h-9 flex items-center justify-center text-ink-muted hover:text-ink-primary cursor-grab active:cursor-grabbing"
+          aria-label={dragEnabled ? "拖动重排" : "筛选时不支持拖动"}
+          {...(dragEnabled ? attributes : {})}
+          {...(dragEnabled ? listeners : {})}
+          disabled={!dragEnabled}
+          title={dragEnabled ? undefined : "搜索/筛选生效中 — 清除后可拖动重排"}
+          className={cn(
+            "w-7 h-9 flex items-center justify-center text-ink-muted",
+            dragEnabled
+              ? "hover:text-ink-primary cursor-grab active:cursor-grabbing"
+              : "opacity-30 cursor-not-allowed",
+          )}
         >
           <GripVertical className="w-3.5 h-3.5" strokeWidth={1.5} />
         </button>
@@ -433,18 +542,20 @@ function SortableWatchRow({
 }
 
 // ─────────────────────────────────────────────────────────── //
-// 自选添加：单输入框 + 自动补全（代码 / 名称两通）
+// 自选添加：模态对话框 + 单输入框自动补全（代码 / 名称两通）
 // ─────────────────────────────────────────────────────────── //
 interface StockSuggestion {
   code: string;
   name: string;
 }
 
-function WatchlistAddForm({
+function WatchlistAddDialog({
+  onClose,
   onSubmit,
   submitting,
   disabledCodes,
 }: {
+  onClose: () => void;
   onSubmit: (picked: { code: string; name: string }) => void;
   submitting: boolean;
   disabledCodes: Set<string>;
@@ -545,78 +656,128 @@ function WatchlistAddForm({
   };
 
   const showDropdown = open && debouncedQ.trim().length >= 1;
+  const alreadyAdded =
+    !!picked && disabledCodes.has(picked.code);
 
   return (
-    <div ref={wrapRef} className="relative flex items-stretch gap-2">
-      <div className="relative flex-1 min-w-0">
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setPicked(null);
-            setOpen(true);
-            setHighlight(0);
-          }}
-          onFocus={() => setOpen(true)}
-          onKeyDown={onKeyDown}
-          placeholder="输入代码或名称（如 600519 / 贵州茅台）"
-          className="w-full h-8 px-2.5 text-[12px] mono bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
-          autoComplete="off"
-        />
-        {showDropdown && (
-          <div className="absolute z-30 left-0 right-0 top-full mt-1 max-h-[260px] overflow-y-auto bg-elevated border border-line-subtle shadow-[0_6px_20px_rgba(0,0,0,0.45)]">
-            {search.isLoading && (
-              <div className="px-3 py-2 text-[11px] text-ink-tertiary">
-                搜索中…
-              </div>
-            )}
-            {!search.isLoading && suggestions.length === 0 && (
-              <div className="px-3 py-2 text-[11px] text-ink-tertiary">
-                未找到匹配，可直接键入 6 位代码后回车
-              </div>
-            )}
-            {suggestions.map((s, i) => {
-              const already = disabledCodes.has(s.code);
-              return (
-                <button
-                  type="button"
-                  key={s.code}
-                  onMouseEnter={() => setHighlight(i)}
-                  onClick={() => !already && choose(s)}
-                  disabled={already}
-                  className={cn(
-                    "w-full text-left px-3 h-8 flex items-center gap-3 text-[12px]",
-                    i === highlight && !already && "bg-base",
-                    already && "opacity-50 cursor-not-allowed",
-                  )}
-                >
-                  <span className="mono text-ink-primary w-[64px]">
-                    {s.code}
-                  </span>
-                  <span className="text-ink-secondary truncate flex-1">
-                    {s.name || "—"}
-                  </span>
-                  {already && (
-                    <span className="mono text-[9.5px] text-ink-tertiary">
-                      已添加
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
-      <Button
-        variant="primary"
-        leftIcon={<Plus strokeWidth={2} />}
-        onClick={doSubmit}
-        disabled={submitting || (!picked && !/^\d{6}/.test(query.trim()))}
-        className="flex-shrink-0"
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-base/80 backdrop-blur"
+      role="dialog"
+      aria-modal="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={wrapRef}
+        className="w-[480px] bg-surface border border-line-subtle"
       >
-        添加
-      </Button>
+        <header className="flex items-center justify-between px-4 py-3 border-b border-line-subtle">
+          <h2 className="text-[14px] font-medium tracking-tight">
+            添加自选
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-ink-tertiary hover:text-ink-primary mono text-[14px]"
+            aria-label="关闭"
+          >
+            ✕
+          </button>
+        </header>
+
+        <div className="p-4 space-y-2">
+          <label className="block">
+            <span className="label-caps">代码 / 名称</span>
+            <div className="relative mt-1">
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setPicked(null);
+                  setOpen(true);
+                  setHighlight(0);
+                }}
+                onFocus={() => setOpen(true)}
+                onKeyDown={onKeyDown}
+                placeholder="输入代码或名称（如 600519 / 贵州茅台）"
+                autoFocus
+                className="w-full h-8 px-2.5 text-[12px] mono bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
+                autoComplete="off"
+              />
+              {showDropdown && (
+                <div className="absolute z-30 left-0 right-0 top-full mt-1 max-h-[260px] overflow-y-auto bg-elevated border border-line-subtle shadow-[0_6px_20px_rgba(0,0,0,0.45)]">
+                  {search.isLoading && (
+                    <div className="px-3 py-2 text-[11px] text-ink-tertiary">
+                      搜索中…
+                    </div>
+                  )}
+                  {!search.isLoading && suggestions.length === 0 && (
+                    <div className="px-3 py-2 text-[11px] text-ink-tertiary">
+                      未找到匹配，可直接键入 6 位代码后回车
+                    </div>
+                  )}
+                  {suggestions.map((s, i) => {
+                    const already = disabledCodes.has(s.code);
+                    return (
+                      <button
+                        type="button"
+                        key={s.code}
+                        onMouseEnter={() => setHighlight(i)}
+                        onClick={() => !already && choose(s)}
+                        disabled={already}
+                        className={cn(
+                          "w-full text-left px-3 h-8 flex items-center gap-3 text-[12px]",
+                          i === highlight && !already && "bg-base",
+                          already && "opacity-50 cursor-not-allowed",
+                        )}
+                      >
+                        <span className="mono text-ink-primary w-[64px]">
+                          {s.code}
+                        </span>
+                        <span className="text-ink-secondary truncate flex-1">
+                          {s.name || "—"}
+                        </span>
+                        {already && (
+                          <span className="mono text-[9.5px] text-ink-tertiary">
+                            已添加
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </label>
+          {alreadyAdded && (
+            <p className="mono text-[10.5px] text-warn">
+              该标的已在自选列表中
+            </p>
+          )}
+          <p className="mono text-[10px] text-ink-tertiary">
+            支持 ↑↓ 选择 / 回车确认；输入 6 位纯数字代码后回车也可直接添加
+          </p>
+        </div>
+
+        <footer className="flex items-center justify-end gap-2 px-4 py-3 border-t border-line-subtle bg-base/40">
+          <Button variant="ghost" onClick={onClose}>
+            取消
+          </Button>
+          <Button
+            variant="primary"
+            onClick={doSubmit}
+            disabled={
+              submitting ||
+              alreadyAdded ||
+              (!picked && !/^\d{6}/.test(query.trim()))
+            }
+          >
+            {submitting ? "添加中…" : "添加"}
+          </Button>
+        </footer>
+      </div>
     </div>
   );
 }
@@ -715,7 +876,7 @@ function DetailTab({ code }: { code: string | null }) {
       <Frame title="K 线详情" meta="选择一只股票">
         <EmptyState
           title="未选择股票"
-          description="去 Watchlist 或已缓存 Tab，点行右侧的 👁 图标"
+          description="去 自选 或 已缓存 Tab，点行右侧的 👁 图标"
         />
       </Frame>
     );
