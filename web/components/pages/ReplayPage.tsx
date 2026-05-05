@@ -329,6 +329,12 @@ export default function ReplayPage() {
             />
           </div>
 
+          <ApplicableCodesNotice
+            targetCode={targetCode}
+            accounts={accounts}
+            strategies={strategies.data?.items ?? []}
+          />
+
           {startMutation.error && <ErrorBanner error={startMutation.error} />}
 
           <FormActions align="between">
@@ -1603,6 +1609,59 @@ function Stat({
       <div className={cn("text-[14px] mt-0.5", color || "text-ink-primary")}>
         {value}
       </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+// 适用标的软约束警告 (Sprint 17) — 选了不在 strategy.applicable_codes 内的 code 时提示
+// ─────────────────────────────────────────────────────────── //
+function ApplicableCodesNotice({
+  targetCode,
+  accounts,
+  strategies,
+}: {
+  targetCode: string;
+  accounts: DraftAccount[];
+  strategies: Strategy[];
+}) {
+  const code = targetCode.trim();
+  if (!code || !/^\d{6}$/.test(code)) return null;
+  const stratById = new Map(strategies.map((s) => [s.id, s]));
+  const violations: { account: string; strategy: string; allowed: string[] }[] = [];
+  for (const a of accounts) {
+    const s = stratById.get(a.strategy_id);
+    const allowed = s?.applicable_codes;
+    if (
+      Array.isArray(allowed) &&
+      allowed.length > 0 &&
+      !allowed.includes(code)
+    ) {
+      violations.push({
+        account: a.name || "(未命名)",
+        strategy: s?.name ?? a.strategy_id,
+        allowed,
+      });
+    }
+  }
+  if (violations.length === 0) return null;
+  return (
+    <div
+      className="mono text-[11px] px-3 py-2 border border-warn/40 bg-warn/10 text-warn space-y-1"
+      data-testid="applicable-codes-notice"
+    >
+      <div className="font-medium">
+        ⚠ 适用标的不匹配（软约束 · 仍可演练，结果可能不准确）
+      </div>
+      {violations.map((v, i) => (
+        <div key={i} className="text-[10.5px] text-ink-secondary">
+          账户 <span className="text-ink-primary">{v.account}</span> 的策略{" "}
+          <span className="text-ink-primary">{v.strategy}</span> 仅声明适用于{" "}
+          <span className="text-ink-primary">{v.allowed.join(" / ")}</span>，
+          当前回放标的 <span className="text-ink-primary">{code}</span>{" "}
+          不在白名单内
+        </div>
+      ))}
     </div>
   );
 }
