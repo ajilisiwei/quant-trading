@@ -329,8 +329,13 @@ class IntradayReplaySession:
                 report.total_failed += 1
                 continue
 
-            # 取最近落库的本 bar 信号（从临时 signals.db 读最近一次 run 的）
-            new_signals = self._fetch_signals_for_run()
+            # 取最近落库的本 bar 信号 — 仅当本 bar **真有新触发**时才拉
+            #   当日去重压制下，stats.triggered_passed/blocked 为 0 时 scanner
+            #   不会写入新 row；这时不能拿 signals.db 最新 row（那是上根 bar 的），
+            #   否则前端会以为每根 bar 都触发，画一堆假 marker。
+            new_signals: list[dict[str, Any]] = []
+            if stats.triggered_passed > 0 or stats.triggered_blocked > 0:
+                new_signals = self._fetch_signals_for_run()
             # 拉每只订阅 code 在本 bar 的 close（前端画曲线 + 触发点）
             prices = self._snapshot_prices(ts)
 

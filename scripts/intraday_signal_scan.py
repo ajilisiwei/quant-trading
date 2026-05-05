@@ -95,6 +95,54 @@ def _load_watchlist() -> list[dict[str, str]]:
     return get_default_store().list_all()
 
 
+def _filter_already_seen_today(
+    sigs: list[dict[str, Any]],
+    target_time: datetime,
+    kind: str,
+) -> list[dict[str, Any]]:
+    """同一交易日内 (code, type, strategy) 只保留首发；后续重复触发剔除.
+
+    匹配口径：用 ``signal.date`` 字段（业务日期）而非 ``run_at``（写入墙钟时间），
+    因为回放/休市日联调写入时墙钟可能在不同日，但业务日期始终是 target_time.date().
+    """
+    if not sigs:
+        return sigs
+    try:
+        from signals.store import get_default_store
+
+        today = target_time.date().isoformat()
+        store = get_default_store()
+        prior_rows = store.list_signals(kind=kind, since=today)
+        seen: set[tuple[str, str, str]] = set()
+        for r in prior_rows:
+            sig_date = str(r.get("date") or "")
+            if sig_date != today:
+                continue
+            seen.add(
+                (
+                    str(r.get("code") or ""),
+                    str(r.get("type") or "HOLD"),
+                    str(r.get("strategy") or ""),
+                )
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("当日去重查询失败（视为不去重）: %s", exc)
+        return list(sigs)
+
+    out: list[dict[str, Any]] = []
+    for s in sigs:
+        key = (
+            str(s.get("code") or ""),
+            str(s.get("type") or "HOLD"),
+            str(s.get("strategy") or ""),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(s)
+    return out
+
+
 def _list_all_strategies() -> list[dict[str, Any]]:
     """列出所有候选 promoted DSL 策略 (v1 只扫 DSL，静态策略仅 EOD).
 
@@ -326,21 +374,41 @@ def run(
         logger.warning("风控过滤失败（视为全放行）: %s", exc)
         passed_filtered, blocked_filtered = all_passed, []
 
-    # 6. 落库（kind=intraday）
+    # 6. 当日同组合去重 — 只把"首发"信号 (code, type, strategy) 留下
+    #    避免单日条件长期为真时（如 close < 阈值）每根 5min bar 都重复触发 + 推送.
+    #    见 docs/sprints/sprint-16-deployment.md 的「噪音抑制」章节.
+    new_passed = _filter_already_seen_today(passed_filtered, target_time, "intraday")
+    new_blocked = _filter_already_seen_today(
+        blocked_filtered + all_blocked, target_time, "intraday"
+    )
+
+    # 7. 落库（kind=intraday）— 只落新组合
     try:
         from signals.store import get_default_store
 
-        get_default_store().record_run(
-            passed=passed_filtered,
-            blocked=blocked_filtered + all_blocked,
-            kind="intraday",
-            granularity=granularity.value,
-        )
+        if new_passed or new_blocked:
+            get_default_store().record_run(
+                passed=new_passed,
+                blocked=new_blocked,
+                kind="intraday",
+                granularity=granularity.value,
+            )
     except Exception as exc:  # noqa: BLE001
         logger.warning("写库失败: %s", exc)
 
-    # 7. 飞书推送（沙盒优先）
+    # 8. 飞书推送（沙盒优先）— 只推新组合
     pushed = False
+    suppressed = (
+        len(passed_filtered) - len(new_passed)
+        + len(blocked_filtered) + len(all_blocked) - len(new_blocked)
+    )
+    if suppressed > 0:
+        logger.info(
+            "intraday 当日去重压制 %d 条已发过的信号（仅留首发）", suppressed,
+        )
+    # 重定向到去重后变量
+    passed_filtered = new_passed
+    blocked_filtered = new_blocked
     if push and (passed_filtered or blocked_filtered):
         try:
             from signals.feishu import send_daily_summary

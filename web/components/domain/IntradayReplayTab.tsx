@@ -30,6 +30,12 @@ import { Frame } from "@/components/domain/Frame";
 import { Button } from "@/components/ui/Button";
 import { FormActions } from "@/components/ui/FormActions";
 import { Select } from "@/components/domain/Select";
+import { Pagination } from "@/components/domain/Pagination";
+import { usePagination } from "@/lib/usePagination";
+import {
+  ResizableTable,
+  type ResizableColumn,
+} from "@/components/ui/ResizableTable";
 import {
   EmptyState,
   ErrorBanner,
@@ -201,6 +207,33 @@ export function IntradayReplayTab() {
   };
 
   const triggeredBars = bars.filter((b) => b.triggered_passed > 0);
+
+  // 命中信号扁平化为表格行（每条 signal 一行 + bar 时间）
+  interface FlatSignal {
+    bar_time: string;
+    code: string;
+    name?: string | null;
+    side: string;
+    price: number;
+    strategy: string;
+    reason?: string;
+    blocked?: boolean;
+  }
+  const flatSignals = useMemo<FlatSignal[]>(() => {
+    const out: FlatSignal[] = [];
+    // 倒序：最新触发在最上
+    for (const b of [...bars].reverse()) {
+      for (const s of b.signals ?? []) {
+        out.push({ bar_time: b.bar_time, ...s });
+      }
+    }
+    return out;
+  }, [bars]);
+
+  const signalsPager = usePagination(flatSignals, {
+    defaultPageSize: 20,
+    resetKey: flatSignals.length,
+  });
 
   // 行情数据：每只 code 收集 (time, close) 序列；触发点单独标
   const priceSeries = useMemo(() => {
@@ -476,81 +509,47 @@ export function IntradayReplayTab() {
         </Frame>
       )}
 
-      {/* 命中信号事件流 */}
-      {(running || triggeredBars.length > 0) && (
+      {/* 命中信号表格 */}
+      {(running || flatSignals.length > 0) && (
         <Frame
           title="命中信号"
-          meta={`${triggeredBars.length} 根 bar 触发`}
+          meta={`${flatSignals.length} 条 · ${triggeredBars.length} 根 bar`}
         >
-          <div className="px-2 pb-3 pt-1">
-            {triggeredBars.length === 0 && running && (
-              <div className="text-[11px] text-ink-tertiary py-3 px-3">
+          <div className="px-3 pb-3 pt-1">
+            {flatSignals.length === 0 && running && (
+              <div className="text-[11px] text-ink-tertiary py-3">
                 等待信号…
               </div>
             )}
-            {triggeredBars.length === 0 && !running && bars.length > 0 && (
+            {flatSignals.length === 0 && !running && bars.length > 0 && (
               <EmptyState
                 title="无命中信号"
-                description="本日订阅的策略 × 标的均未触发"
+                description="本日订阅的策略 × 标的均未触发（同日同组合已被去重压制时也会显示无新触发）"
               />
             )}
-            {triggeredBars.length > 0 && (
-              <ul className="overflow-y-auto max-h-[calc(100vh-440px)] min-h-[160px] divide-y divide-line-subtle">
-                {triggeredBars
-                  .slice()
-                  .reverse()
-                  .map((b, i) => (
-                    <li
-                      key={`${b.bar_time}-${i}`}
-                      className="px-3 py-2 hover:bg-elevated/40"
-                    >
-                      <div className="flex items-center gap-3 mono text-[11.5px]">
-                        <span className="text-accent">💥</span>
-                        <span className="text-ink-tertiary w-[140px]">
-                          {b.bar_time.replace("T", " ").slice(5)}
-                        </span>
-                        <span className="text-ink-secondary">
-                          {b.triggered_passed} 信号
-                        </span>
-                      </div>
-                      {b.signals && b.signals.length > 0 && (
-                        <ul className="mt-1.5 ml-7 space-y-0.5">
-                          {b.signals.map((s, j) => (
-                            <li
-                              key={j}
-                              className="mono text-[11px] text-ink-secondary"
-                            >
-                              <span
-                                className={cn(
-                                  "px-1.5 h-4 inline-flex items-center mr-2 text-[10px]",
-                                  s.side === "BUY"
-                                    ? "bg-up/15 text-up"
-                                    : "bg-down/15 text-down",
-                                )}
-                              >
-                                {s.side}
-                              </span>
-                              <span className="text-ink-primary">
-                                {s.code}
-                              </span>
-                              <span className="text-ink-muted ml-1.5">
-                                @ {s.price.toFixed(2)}
-                              </span>
-                              <span className="text-ink-tertiary ml-1.5">
-                                · {s.strategy}
-                              </span>
-                              {s.reason && (
-                                <span className="text-ink-tertiary ml-2 truncate">
-                                  · {s.reason}
-                                </span>
-                              )}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </li>
-                  ))}
-              </ul>
+            {flatSignals.length > 0 && (
+              <>
+                <div className="overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-440px)] min-h-[300px]">
+                  <ResizableTable
+                    storageKey="replay.intraday.signals"
+                    columns={signalCols(wlNameByCode)}
+                    rows={signalsPager.sliced}
+                    rowKey={(r, i) =>
+                      `${r.bar_time}-${r.code}-${r.strategy}-${i}`
+                    }
+                    rowHeightPx={32}
+                  />
+                </div>
+                <Pagination
+                  pageIndex={signalsPager.pageIndex}
+                  pageSize={signalsPager.pageSize}
+                  total={flatSignals.length}
+                  totalPages={signalsPager.totalPages}
+                  onPageChange={signalsPager.setPageIndex}
+                  onPageSizeChange={signalsPager.setPageSize}
+                  className="mt-2"
+                />
+              </>
             )}
           </div>
         </Frame>
@@ -635,6 +634,102 @@ function Th({
       {children}
     </th>
   );
+}
+
+// ─────────────────────────────────────────────────────────── //
+// 命中信号表格列定义
+// ─────────────────────────────────────────────────────────── //
+interface SignalRow {
+  bar_time: string;
+  code: string;
+  name?: string | null;
+  side: string;
+  price: number;
+  strategy: string;
+  reason?: string;
+  blocked?: boolean;
+}
+
+function signalCols(
+  wlNameByCode: Record<string, string>,
+): ResizableColumn<SignalRow>[] {
+  return [
+    {
+      key: "bar_time",
+      header: "时间",
+      width: 130,
+      cell: (r) => (
+        <span className="mono text-ink-tertiary">
+          💥 {r.bar_time.replace("T", " ").slice(5, 16)}
+        </span>
+      ),
+    },
+    {
+      key: "side",
+      header: "方向",
+      width: 70,
+      cell: (r) => (
+        <span
+          className={cn(
+            "mono text-[10px] px-1.5 h-4 inline-flex items-center tracking-wider",
+            r.blocked
+              ? "border border-down/40 text-down bg-base"
+              : r.side === "BUY"
+                ? "bg-up/15 text-up"
+                : "bg-down/15 text-down",
+          )}
+        >
+          {r.blocked ? `BLK·${r.side}` : r.side}
+        </span>
+      ),
+    },
+    {
+      key: "code",
+      header: "标的",
+      width: 180,
+      cell: (r) => (
+        <span>
+          <span className="text-ink-primary">
+            {r.name || wlNameByCode[r.code] || r.code}
+          </span>
+          {(r.name || wlNameByCode[r.code]) && (
+            <span className="text-ink-muted ml-1.5 mono text-[11px]">
+              {r.code}
+            </span>
+          )}
+        </span>
+      ),
+    },
+    {
+      key: "price",
+      header: "价格",
+      width: 90,
+      align: "right",
+      cell: (r) => (
+        <span className="mono">
+          {Number.isFinite(r.price) ? `¥${r.price.toFixed(2)}` : "—"}
+        </span>
+      ),
+    },
+    {
+      key: "strategy",
+      header: "策略",
+      width: 130,
+      cell: (r) => (
+        <span className="mono text-[10.5px] text-ink-tertiary truncate">
+          {r.strategy}
+        </span>
+      ),
+    },
+    {
+      key: "reason",
+      header: "理由",
+      width: 280,
+      cell: (r) => (
+        <span className="text-ink-secondary truncate">{r.reason ?? "—"}</span>
+      ),
+    },
+  ];
 }
 
 // ─────────────────────────────────────────────────────────── //
