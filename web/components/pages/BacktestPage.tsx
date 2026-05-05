@@ -550,16 +550,13 @@ function PortfolioTab() {
 
   const currentStrat = strategies.data?.items.find((s) => s.id === strategyId);
 
-  // 切换策略时：把默认参数填入表单（不破坏用户已编辑过的字段）
+  // 切换策略时：完全重置 params 为新策略默认值
+  // 不能 merge 残留旧策略的 key（DSL 策略不接受未知 kwargs，会抛 TypeError）
   useEffect(() => {
     if (!currentStrat) return;
-    setParams((prev) => {
-      const next = { ...prev };
-      for (const p of currentStrat.params) {
-        if (next[p.name] === undefined) next[p.name] = Number(p.default);
-      }
-      return next;
-    });
+    const init: Record<string, number> = {};
+    for (const p of currentStrat.params) init[p.name] = Number(p.default);
+    setParams(init);
   }, [strategyId, currentStrat?.id]);
 
   const run = useMutation({
@@ -1707,13 +1704,12 @@ function SweepTab() {
   const currentStrat = strategies.data?.items.find((s) => s.id === strategyId);
   useEffect(() => {
     if (!currentStrat) return;
-    setParams((prev) => {
-      const next = { ...prev };
-      for (const p of currentStrat.params) {
-        if (next[p.name] === undefined) next[p.name] = Number(p.default);
-      }
-      return next;
-    });
+    // 切策略 = 完全重置 params 为新策略默认值
+    // 之前 merge 残留旧策略的 key（如 sma_cross 的 fast/slow），传给 DSL 策略时
+    // 会触发 ``compile_dsl.<locals>.__init__() got an unexpected keyword argument 'fast'``
+    const init: Record<string, number> = {};
+    for (const p of currentStrat.params) init[p.name] = Number(p.default);
+    setParams(init);
   }, [strategyId, currentStrat?.id]);
 
   const run = useMutation({

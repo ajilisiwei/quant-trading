@@ -52,6 +52,27 @@ _STRATEGY_REGISTRY: dict[str, type[bt.Strategy]] = {
 }
 
 
+def _filter_strategy_kwargs(
+    cls: type[bt.Strategy], raw: dict[str, Any]
+) -> dict[str, Any]:
+    """只保留 ``cls`` 声明过的 params，过滤掉未知 kwargs.
+
+    必要性：前端切换策略时如果残留上一个策略的参数（如 sma_cross 的 ``fast`` /
+    ``slow`` 没清掉就传给 DSL 策略），backtrader Strategy ``__init__`` 会抛
+    ``unexpected keyword argument 'fast'``. 在这里统一过滤更稳。``log_enabled``
+    是项目所有 Strategy 基类都接受的，单独保留.
+    """
+    try:
+        declared = set(cls.params._getkeys())  # type: ignore[attr-defined]
+    except Exception:  # noqa: BLE001
+        return dict(raw)
+    out: dict[str, Any] = {}
+    for k, v in raw.items():
+        if k in declared or k == "log_enabled":
+            out[k] = v
+    return out
+
+
 # ---------------------------------------------------------------------- #
 # Single
 # ---------------------------------------------------------------------- #
@@ -110,7 +131,9 @@ def backtest_single(body: SingleBacktestRequest) -> Envelope:
         stock_code=body.code, start_date=start, end_date=end, name=body.code
     )
     cerebro.adddata(feed, name=body.code)
-    safe_params = {**body.params, "log_enabled": False}
+    safe_params = _filter_strategy_kwargs(
+        cls, {**body.params, "log_enabled": False}
+    )
     cerebro.addstrategy(cls, **safe_params)
     attach_analyzers(cerebro)
     cerebro.addanalyzer(_TradeRecorder, _name="trade_recorder")
@@ -349,7 +372,10 @@ def backtest_portfolio(body: PortfolioRequest) -> Envelope:
                     code=Code.BAD_REQUEST,
                 )
         per_stock_params = (
-            {**s.params, "log_enabled": False}
+            _filter_strategy_kwargs(
+                per_stock_cls or cls,
+                {**s.params, "log_enabled": False},
+            )
             if s.params is not None
             else None
         )
@@ -364,7 +390,9 @@ def backtest_portfolio(body: PortfolioRequest) -> Envelope:
                 strategy_params=per_stock_params,
             )
         )
-    safe_params = {**body.params, "log_enabled": False}
+    safe_params = _filter_strategy_kwargs(
+        cls, {**body.params, "log_enabled": False}
+    )
     report = run_portfolio_backtest(
         strategy_cls=cls,
         stocks=specs,
@@ -680,7 +708,9 @@ def watchlist_sweep(body: SweepRequest) -> Envelope:
 
     start = body.start_date.replace("-", "")
     end = body.end_date.replace("-", "")
-    safe_params = {**body.params, "log_enabled": False}
+    safe_params = _filter_strategy_kwargs(
+        cls, {**body.params, "log_enabled": False}
+    )
 
     items: list[dict[str, Any]] = []
     for w in watchlist:

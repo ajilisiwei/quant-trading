@@ -122,6 +122,12 @@ def _run_single(
         cerebro.broker.set_slippage_perc(perc=slippage_pct)
     # PandasData feed 不能在多次 cerebro.run 中重用，需要重新 clone
     cerebro.adddata(feed)
+    # 过滤掉 cls 不声明的 kwargs（防止 DSL 策略遇到上一个静态策略残留参数 → TypeError）
+    try:
+        declared = set(strategy_cls.params._getkeys())  # type: ignore[attr-defined]
+        params = {k: v for k, v in params.items() if k in declared}
+    except Exception:  # noqa: BLE001
+        pass
     cerebro.addstrategy(strategy_cls, log_enabled=False, **params)
     attach_analyzers(cerebro, risk_free_rate=risk_free_rate)
     results = cerebro.run()
