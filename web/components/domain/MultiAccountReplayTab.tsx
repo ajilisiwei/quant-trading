@@ -858,7 +858,7 @@ function TargetStockPicker({
           }
           placeholder="手输 6 位代码（如 600519）"
           maxLength={6}
-          className="w-[180px] h-7 px-2 mono text-[11.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-muted"
+          className="w-[180px] h-7 px-2 mono text-[11.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-tertiary"
         />
         {value && !codeValid && (
           <span className="self-center text-[10.5px] text-down">

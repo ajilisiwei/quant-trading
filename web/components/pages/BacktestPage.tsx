@@ -31,6 +31,7 @@ import {
 } from "@/components/domain/States";
 import { EquityChart } from "@/components/domain/EquityChart";
 import { StockLink } from "@/components/domain/StockLink";
+import { StockCodeInput } from "@/components/domain/StockCodeInput";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { Button } from "@/components/ui/Button";
 import { FormActions } from "@/components/ui/FormActions";
@@ -173,13 +174,7 @@ function SingleTab() {
         <Frame title="单股配置" meta="参数 + 区间">
           <div className="px-4 pb-4 space-y-3">
             <Field label="标的代码">
-              <input
-                type="text"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="000001"
-                className="w-full h-8 px-2.5 mono text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
-              />
+              <StockCodeInput value={code} onChange={setCode} />
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="起始日期">
@@ -843,7 +838,7 @@ function StockRowEditor({
         value={row.name}
         onChange={(e) => onChange({ name: e.target.value })}
         placeholder="名称"
-        className="h-7 min-w-0 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
+        className="h-7 min-w-0 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:border-accent"
       />
       <Select
         value={row.strategy_id ?? ""}
@@ -1226,13 +1221,7 @@ function OptimizeTab() {
         <Frame title="网格搜索配置" meta="参数网格 + 指标">
           <div className="px-4 pb-4 space-y-3">
             <Field label="标的代码">
-              <input
-                type="text"
-                value={code}
-                onChange={(e) => setCode(e.target.value)}
-                placeholder="000001"
-                className="w-full h-8 px-2.5 mono text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
-              />
+              <StockCodeInput value={code} onChange={setCode} />
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="起始日期">

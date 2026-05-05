@@ -193,7 +193,7 @@ export default function ChatPage() {
                     submit();
                   }
                 }}
-                className="flex-1 resize-y px-3 py-2 mono text-[12.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-muted"
+                className="flex-1 resize-y px-3 py-2 mono text-[12.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-tertiary"
               />
               <Button
                 variant="primary"

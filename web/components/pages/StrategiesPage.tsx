@@ -241,7 +241,7 @@ export default function StrategiesPage() {
                         ? "用自然语言描述本次想改什么 · 例如「把 RSI 阈值改成 25」「加一个 ATR 止损」"
                         : "用自然语言描述策略 · 例如「RSI 跌破 30 买入，涨过 70 或持仓 10 天卖出，止损 5%」"
                     }
-                    className="w-full resize-y px-3 py-2 mono text-[12.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-muted"
+                    className="w-full resize-y px-3 py-2 mono text-[12.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-tertiary"
                   />
                   {/* Sprint 13 智能模板：基于 dry-run warnings 一键填充 */}
                   {activeAiId &&
@@ -1036,7 +1036,7 @@ function ApplicableCodesEditor({ strategy }: { strategy: NLStrategy }) {
                 }
               }}
               placeholder="手输 6 位代码"
-              className="h-7 w-[140px] px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-muted"
+              className="h-7 w-[140px] px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-tertiary"
             />
             <button
               type="button"

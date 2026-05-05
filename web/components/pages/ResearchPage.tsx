@@ -199,7 +199,7 @@ function ScanTab() {
                 value={minScore}
                 onChange={(e) => setMinScore(e.target.value)}
                 placeholder="不限"
-                className="h-7 w-full px-2 mono text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
+                className="h-7 w-full px-2 mono text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:border-accent"
               />
             </Field>
             <Field label="信号过滤">
@@ -444,7 +444,7 @@ function StockTab() {
                   if (e.key === "Enter") setSubmitted(code.trim());
                 }}
                 placeholder="600519"
-                className="h-7 w-full px-2 mono text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
+                className="h-7 w-full px-2 mono text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:border-accent"
               />
             </Field>
           </div>

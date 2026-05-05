@@ -641,7 +641,7 @@ function AccountActionsPanel({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={3}
-              className="w-full px-2.5 py-1.5 text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent resize-none"
+              className="w-full px-2.5 py-1.5 text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:border-accent resize-none"
               placeholder="账户用途 / 备注"
             />
           </Field>
@@ -928,7 +928,7 @@ function CreateAccountDialog({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               rows={2}
-              className="w-full px-2.5 py-1.5 text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent resize-none"
+              className="w-full px-2.5 py-1.5 text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:border-accent resize-none"
               placeholder="账户用途备注"
             />
           </Field>
@@ -1013,7 +1013,7 @@ function TextInput({
       placeholder={placeholder}
       autoFocus={autoFocus}
       className={cn(
-        "w-full h-8 px-2.5 text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent",
+        "w-full h-8 px-2.5 text-[12px] bg-base border border-line-subtle text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:border-accent",
         mono && "mono",
       )}
     />

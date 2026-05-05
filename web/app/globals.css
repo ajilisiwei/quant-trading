@@ -14,6 +14,16 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+
+  /* 统一 placeholder 颜色（兜底） —— ink-tertiary #6B7280
+     overrides 浏览器默认的过于透明（Firefox 默认 opacity 0.54）。
+     设计规范：placeholder 与 ink-secondary (#9CA3AF) 比再淡一档，
+     与 ink-muted (#4B5563) 比稍亮，确保对比度可读但不抢主文本注意力。 */
+  input::placeholder,
+  textarea::placeholder {
+    color: #6b7280;
+    opacity: 1;
+  }
 }
 
 @layer utilities {

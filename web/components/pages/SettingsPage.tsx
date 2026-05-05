@@ -482,7 +482,7 @@ function ConfirmDialog({
             onChange={(e) => setTyped(e.target.value)}
             placeholder={op.kind}
             autoFocus
-            className="w-full h-9 px-3 mono text-[12px] bg-base border border-line text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-down"
+            className="w-full h-9 px-3 mono text-[12px] bg-base border border-line text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:border-down"
           />
           {exec.error && <ErrorBanner error={exec.error} />}
           {resultLine && (

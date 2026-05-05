@@ -312,7 +312,7 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="搜索代码 / 名称"
-                className="w-[200px] h-7 pl-7 pr-2 mono text-[11.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-muted"
+                className="w-[200px] h-7 pl-7 pr-2 mono text-[11.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-tertiary"
               />
             </div>
 
@@ -703,7 +703,7 @@ function WatchlistAddDialog({
                 onKeyDown={onKeyDown}
                 placeholder="输入代码或名称（如 600519 / 贵州茅台）"
                 autoFocus
-                className="w-full h-8 px-2.5 text-[12px] mono bg-base border border-line-subtle text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent"
+                className="w-full h-8 px-2.5 text-[12px] mono bg-base border border-line-subtle text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:border-accent"
                 autoComplete="off"
               />
               {showDropdown && (

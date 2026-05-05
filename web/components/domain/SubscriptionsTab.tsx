@@ -209,7 +209,7 @@ export function SubscriptionsTab() {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="搜索代码 / 名称"
-                className="w-[200px] h-7 pl-7 pr-2 mono text-[11.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-muted"
+                className="w-[200px] h-7 pl-7 pr-2 mono text-[11.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-tertiary"
               />
             </div>
 

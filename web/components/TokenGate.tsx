@@ -78,7 +78,7 @@ export function TokenGate({ children }: { children: ReactNode }) {
             }}
             placeholder="粘贴 Bearer Token"
             disabled={submitting}
-            className="w-full h-9 px-3 mono text-[12px] bg-base border border-line text-ink-primary placeholder:text-ink-muted focus:outline-none focus:border-accent disabled:opacity-60"
+            className="w-full h-9 px-3 mono text-[12px] bg-base border border-line text-ink-primary placeholder:text-ink-tertiary focus:outline-none focus:border-accent disabled:opacity-60"
           />
 
           {errorMsg && (

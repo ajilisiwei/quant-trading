@@ -200,7 +200,7 @@ export function CommandPalette({ open, onClose }: Props) {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           placeholder="跳转页面 / 搜索股票（代码 600519 或名称 茅台）…"
-          className="w-full h-11 px-4 bg-transparent border-b border-line-subtle text-[13px] text-ink-primary placeholder:text-ink-muted focus:outline-none"
+          className="w-full h-11 px-4 bg-transparent border-b border-line-subtle text-[13px] text-ink-primary placeholder:text-ink-tertiary focus:outline-none"
         />
         <ul className="max-h-[60vh] overflow-y-auto py-1.5">
           {list.length === 0 && (
