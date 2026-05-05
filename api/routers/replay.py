@@ -674,4 +674,91 @@ def intraday_replay_report(task_id: str) -> Envelope:
     )
 
 
+# ====================================================================== #
+# 日级信号演练 (Sprint 17 Phase 2) — EOD × N 日
+# ====================================================================== #
+class DailySignalBody(BaseModel):
+    target_code: str = Field(..., min_length=6, max_length=6)
+    strategy_ids: list[str] = Field(..., min_length=1)
+    start_date: date_cls
+    end_date: date_cls
+    push: bool = True
+    skip_weekends: bool = True
+
+
+@router.post(
+    "/daily-signal",
+    response_model=Envelope,
+    summary="日级信号演练 (EOD × N 日)",
+)
+def start_daily_signal_replay(body: DailySignalBody) -> Envelope:
+    from replay.daily_signal_runner import (
+        DailySignalReplayConfig,
+        DailySignalReplaySession,
+        acquire_global_slot,
+        release_global_slot,
+    )
+
+    if not acquire_global_slot():
+        raise APIError(
+            "已有日级信号演练在跑，请等待完成", code=Code.CONFLICT
+        )
+
+    cfg = DailySignalReplayConfig(
+        target_code=body.target_code,
+        strategy_ids=tuple(body.strategy_ids),
+        start_date=body.start_date,
+        end_date=body.end_date,
+        push=body.push,
+        skip_weekends=body.skip_weekends,
+    )
+
+    def runner(update):
+        try:
+            with DailySignalReplaySession(
+                cfg, progress_cb=lambda t, d: update(t, d),
+            ) as sess:
+                report = sess.run()
+            return report.to_dict()
+        finally:
+            release_global_slot()
+
+    task_id = REGISTRY.submit("daily-signal-replay", runner)
+    return success(
+        {"task_id": task_id, "status": "running", "kind": "daily-signal-replay"}
+    )
+
+
+@router.get(
+    "/daily-signal/{task_id}/events",
+    summary="日级信号演练 SSE 进度流",
+)
+def daily_signal_replay_events(task_id: str):
+    def stream():
+        for ev in REGISTRY.subscribe(task_id):
+            yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get(
+    "/daily-signal/{task_id}/report",
+    response_model=Envelope,
+    summary="日级信号演练最终报告",
+)
+def daily_signal_replay_report(task_id: str) -> Envelope:
+    task = REGISTRY.get(task_id)
+    if task is None:
+        raise APIError("task_id 不存在", code=Code.NOT_FOUND)
+    if task.status not in ("succeeded", "failed"):
+        return success({"status": task.status})
+    return success({
+        "status": task.status, "report": task.result, "error": task.error,
+    })
+
+
 __all__ = ["router"]

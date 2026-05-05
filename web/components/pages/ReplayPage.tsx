@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { Play } from "lucide-react";
-import { api } from "@/lib/api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Play, Trash2 } from "lucide-react";
+import { api, subscribeSSE, type ServerEvent } from "@/lib/api";
 import { PageHeader } from "@/components/domain/PageHeader";
 import { Tabs } from "@/components/domain/Tabs";
 import { TabPanel } from "@/components/ui/TabPanel";
@@ -11,7 +11,19 @@ import { Frame } from "@/components/domain/Frame";
 import { IntradayReplayTab } from "@/components/domain/IntradayReplayTab";
 import { Button } from "@/components/ui/Button";
 import { FormActions } from "@/components/ui/FormActions";
-import { ErrorBanner } from "@/components/domain/States";
+import { Select } from "@/components/domain/Select";
+import { Pagination } from "@/components/domain/Pagination";
+import { usePagination } from "@/lib/usePagination";
+import {
+  ResizableTable,
+  type ResizableColumn,
+} from "@/components/ui/ResizableTable";
+import {
+  EmptyState,
+  ErrorBanner,
+  SectionSkeleton,
+} from "@/components/domain/States";
+import type { ListResult, Strategy, WatchlistItem } from "@/lib/types";
 import { cn } from "@/lib/cn";
 
 // ─────────────────────────────────────────────────────────── //
@@ -76,36 +88,458 @@ export default function ReplayPage() {
 }
 
 // ─────────────────────────────────────────────────────────── //
-// 日级信号演练 (Phase 2 stub) — POST /api/replay/daily-signal
+// 日级信号演练 — POST /api/replay/daily-signal + SSE
 // ─────────────────────────────────────────────────────────── //
+interface DailySignal {
+  date: string;
+  type: string;
+  code: string;
+  name: string;
+  price: number | null;
+  strategy: string;
+  reason: string;
+  blocked: boolean;
+  risk_rule?: string | null;
+  risk_reason?: string | null;
+}
+
+interface DailySignalSummary {
+  total_days: number;
+  days_with_signals: number;
+  total_passed: number;
+  total_blocked: number;
+  sandbox_messages: number;
+  elapsed_seconds: number;
+}
+
+const STATIC_STRATEGY_IDS = ["sma_cross", "mean_reversion", "macd", "donchian", "rsi_reversal"];
+
 function DailySignalReplayTab() {
+  const watchlist = useQuery({
+    queryKey: ["market", "watchlist"],
+    queryFn: () => api<ListResult<WatchlistItem>>("/api/market/watchlist"),
+  });
+  const strategies = useQuery({
+    queryKey: ["strategies"],
+    queryFn: () => api<{ items: Strategy[]; total: number }>("/api/strategies"),
+  });
+
+  const [targetCode, setTargetCode] = useState("");
+  const [strategyId, setStrategyId] = useState("sma_cross");
+  const [startDate, setStartDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 60);
+    return d.toISOString().slice(0, 10);
+  });
+  const [endDate, setEndDate] = useState(() =>
+    new Date().toISOString().slice(0, 10),
+  );
+  const [push, setPush] = useState(true);
+  const [taskId, setTaskId] = useState<string | null>(null);
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [signals, setSignals] = useState<DailySignal[]>([]);
+  const [summary, setSummary] = useState<DailySignalSummary | null>(null);
+  const [streamError, setStreamError] = useState<string | null>(null);
+  const closeRef = useRef<(() => void) | null>(null);
+
+  const codes = watchlist.data?.items ?? [];
+  // 默认选第一只自选股
+  useEffect(() => {
+    if (!targetCode && codes[0]) setTargetCode(codes[0].code);
+  }, [codes, targetCode]);
+
+  const wlNameByCode = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const w of codes) m[w.code] = w.name || "";
+    return m;
+  }, [codes]);
+
+  // EOD 演练只评估静态策略（DSL 在 EOD 不评估，由盘中演练覆盖）
+  const staticStrategies = (strategies.data?.items ?? []).filter(
+    (s) => STATIC_STRATEGY_IDS.includes(s.id),
+  );
+
+  const start = useMutation({
+    mutationFn: (body: object) =>
+      api<{ task_id: string }>("/api/replay/daily-signal", {
+        method: "POST",
+        body,
+      }),
+    onSuccess: (d) => setTaskId(d.task_id),
+  });
+
+  // SSE
+  useEffect(() => {
+    if (!taskId) return;
+    setRunning(true);
+    setSignals([]);
+    setProgress(null);
+    setSummary(null);
+    setStreamError(null);
+    const close = subscribeSSE(`/api/replay/daily-signal/${taskId}/events`, {
+      onEvent: (ev: ServerEvent) => {
+        const t = ev.type;
+        const d = (ev.data ?? {}) as Record<string, unknown>;
+        if (t === "day") {
+          if (d.index && d.total) {
+            setProgress({ done: Number(d.index), total: Number(d.total) });
+          }
+          const sigs = d.signals as DailySignal[] | undefined;
+          if (sigs && sigs.length > 0) {
+            setSignals((prev) => [...sigs, ...prev]);
+          }
+        } else if (t === "done") {
+          const s = d.summary as DailySignalSummary | undefined;
+          if (s) setSummary(s);
+          setRunning(false);
+        } else if (t === "error") {
+          setStreamError(String(d.error ?? "演练失败"));
+          setRunning(false);
+        }
+      },
+      onClose: () => setRunning(false),
+    });
+    closeRef.current = close;
+    return () => {
+      close();
+      closeRef.current = null;
+    };
+  }, [taskId]);
+
+  const valid =
+    /^\d{6}$/.test(targetCode.trim()) &&
+    !!strategyId &&
+    startDate <= endDate;
+
+  const handleStart = () => {
+    if (!valid) return;
+    start.mutate({
+      target_code: targetCode.trim(),
+      strategy_ids: [strategyId],
+      start_date: startDate,
+      end_date: endDate,
+      push,
+      skip_weekends: true,
+    });
+  };
+
+  const handleReset = () => {
+    closeRef.current?.();
+    setTaskId(null);
+    setRunning(false);
+    setProgress(null);
+    setSignals([]);
+    setSummary(null);
+    setStreamError(null);
+    start.reset();
+  };
+
+  const pager = usePagination(signals, {
+    defaultPageSize: 20,
+    resetKey: signals.length,
+  });
+
   return (
     <div className="space-y-4">
       <div className="px-3 py-2 mono text-[11px] text-ink-tertiary border-l-2 border-line-subtle bg-elevated/30">
         EOD × N 日 — 在历史 N 天数据上循环跑 daily_signal_scan，看每日产生的
-        BUY/SELL 信号 + 风控放行 / 拦截 + 飞书沙盒推送对账。和盘中演练对称的
-        日线版本.
+        BUY/SELL 信号 + 风控放行/拦截 + 飞书沙盒推送对账。和盘中演练对称的日线版本.
       </div>
-      <Frame title="日级信号演练" meta="即将上线">
-        <div className="px-4 pb-4 pt-2 mono text-[12px] text-ink-tertiary leading-relaxed">
-          此 tab 待实现（Phase 2）。当前可以用以下两个 tab 替代：
-          <ul className="list-disc pl-5 mt-2 space-y-1">
-            <li>
-              <span className="text-ink-secondary">休市日联调</span>：单日 EOD
-              触发，跑一遍完整链路看效果
-            </li>
-            <li>
-              <span className="text-ink-secondary">盘中演练</span>：单日 5min
-              触发，但仅 AI/DSL 策略
-            </li>
-            <li>
-              <span className="text-ink-secondary">策略评测 → 多账户回放</span>：
-              多日多账户 P&amp;L 回测（之前的"日级演练"，已迁过去）
-            </li>
-          </ul>
+
+      <Frame
+        title="日级信号演练配置"
+        meta="POST /api/replay/daily-signal · sandbox-only"
+      >
+        <div className="px-4 pb-4 pt-2 space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+            <Field className="md:col-span-3" label="标的（自选列表）">
+              {codes.length === 0 ? (
+                <div className="mono text-[11px] text-down">自选列表为空</div>
+              ) : (
+                <Select
+                  size="sm"
+                  value={targetCode}
+                  onChange={(v) => setTargetCode(String(v))}
+                  options={codes.map((w) => ({
+                    value: w.code,
+                    label: w.name ? `${w.name}(${w.code})` : w.code,
+                  }))}
+                  wrapperClassName="w-full"
+                />
+              )}
+            </Field>
+
+            <Field className="md:col-span-3" label="策略（仅静态）">
+              <Select
+                size="sm"
+                value={strategyId}
+                onChange={(v) => setStrategyId(String(v))}
+                options={staticStrategies.map((s) => ({
+                  value: s.id,
+                  label: s.name,
+                }))}
+                wrapperClassName="w-full"
+              />
+            </Field>
+
+            <Field className="md:col-span-2" label="起始">
+              <input
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="w-full h-7 px-2 mono text-[11.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+              />
+            </Field>
+            <Field className="md:col-span-2" label="结束">
+              <input
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="w-full h-7 px-2 mono text-[11.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+              />
+            </Field>
+            <Field className="md:col-span-2" label="飞书">
+              <label className="inline-flex items-center h-7 gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={push}
+                  onChange={(e) => setPush(e.target.checked)}
+                  className="w-3 h-3"
+                />
+                <span className="mono text-[11px] text-ink-secondary">
+                  沙盒推送
+                </span>
+              </label>
+            </Field>
+          </div>
+
+          {start.error && <ErrorBanner error={start.error} />}
+
+          <FormActions align="between">
+            <div className="text-[10.5px] mono text-ink-tertiary">
+              {valid
+                ? `${targetCode} · ${strategyId} · ${startDate} → ${endDate}`
+                : "选标的 / 策略 / 日期段"}
+            </div>
+            <div className="flex items-center gap-2">
+              {(summary || streamError) && !running && (
+                <Button variant="ghost" onClick={handleReset}>
+                  重置
+                </Button>
+              )}
+              <Button
+                variant="primary"
+                leftIcon={<Play strokeWidth={2} fill="currentColor" />}
+                onClick={handleStart}
+                disabled={running || !valid || start.isPending}
+              >
+                {start.isPending
+                  ? "提交中…"
+                  : running
+                    ? "演练中…"
+                    : "开始演练"}
+              </Button>
+            </div>
+          </FormActions>
         </div>
       </Frame>
+
+      {(running || progress || summary || streamError) && (
+        <Frame
+          title="进度"
+          meta={taskId ? taskId.slice(0, 8) : ""}
+        >
+          <div className="px-4 pb-4 pt-2 space-y-3">
+            {progress && (
+              <div>
+                <div className="flex items-center justify-between mono text-[10.5px] text-ink-tertiary mb-1">
+                  <span>
+                    {progress.done} / {progress.total} 个交易日
+                  </span>
+                  <span>
+                    {((progress.done / progress.total) * 100).toFixed(0)}%
+                  </span>
+                </div>
+                <div className="h-1.5 bg-line-subtle">
+                  <div
+                    className="h-full bg-accent transition-all"
+                    style={{
+                      width: `${(progress.done / progress.total) * 100}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+            {streamError && <ErrorBanner error={new Error(streamError)} />}
+            {summary && (
+              <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mono text-[11.5px]">
+                <Stat label="总交易日" value={summary.total_days} />
+                <Stat
+                  label="放行"
+                  value={summary.total_passed}
+                  color="text-up"
+                />
+                <Stat
+                  label="拦截"
+                  value={summary.total_blocked}
+                  color="text-down"
+                />
+                <Stat label="沙盒推送" value={summary.sandbox_messages} />
+                <Stat
+                  label="耗时"
+                  value={`${summary.elapsed_seconds.toFixed(2)}s`}
+                />
+              </div>
+            )}
+          </div>
+        </Frame>
+      )}
+
+      {(running || signals.length > 0) && (
+        <Frame
+          title="命中信号"
+          meta={`${signals.length} 条`}
+        >
+          <div className="px-3 pb-3 pt-1">
+            {signals.length === 0 && running && (
+              <div className="text-[11px] text-ink-tertiary py-3">
+                等待信号…
+              </div>
+            )}
+            {signals.length === 0 && !running && summary && (
+              <EmptyState
+                title="无命中信号"
+                description="本时段所选标的 × 策略未触发任何信号"
+              />
+            )}
+            {signals.length > 0 && (
+              <>
+                <div className="overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-440px)] min-h-[300px]">
+                  <ResizableTable
+                    storageKey="replay.daily-signal.signals"
+                    columns={dailySignalCols(wlNameByCode)}
+                    rows={pager.sliced}
+                    rowKey={(r, i) => `${r.date}-${r.code}-${r.strategy}-${i}`}
+                    rowHeightPx={32}
+                  />
+                </div>
+                <Pagination
+                  pageIndex={pager.pageIndex}
+                  pageSize={pager.pageSize}
+                  total={signals.length}
+                  totalPages={pager.totalPages}
+                  onPageChange={pager.setPageIndex}
+                  onPageSizeChange={pager.setPageSize}
+                  className="mt-2"
+                />
+              </>
+            )}
+          </div>
+        </Frame>
+      )}
     </div>
+  );
+}
+
+function dailySignalCols(
+  wlNameByCode: Record<string, string>,
+): ResizableColumn<DailySignal>[] {
+  return [
+    {
+      key: "date",
+      header: "日期",
+      width: 110,
+      cell: (r) => (
+        <span className="mono text-ink-tertiary">📅 {r.date}</span>
+      ),
+    },
+    {
+      key: "type",
+      header: "方向",
+      width: 80,
+      cell: (r) => (
+        <span
+          className={cn(
+            "mono text-[10px] px-1.5 h-4 inline-flex items-center tracking-wider",
+            r.blocked
+              ? "border border-down/40 text-down bg-base"
+              : r.type === "BUY"
+                ? "bg-up/15 text-up"
+                : "bg-down/15 text-down",
+          )}
+        >
+          {r.blocked ? `BLK·${r.type}` : r.type}
+        </span>
+      ),
+    },
+    {
+      key: "code",
+      header: "标的",
+      width: 180,
+      cell: (r) => (
+        <span>
+          <span className="text-ink-primary">
+            {r.name || wlNameByCode[r.code] || r.code}
+          </span>
+          {(r.name || wlNameByCode[r.code]) && (
+            <span className="text-ink-muted ml-1.5 mono text-[11px]">
+              {r.code}
+            </span>
+          )}
+        </span>
+      ),
+    },
+    {
+      key: "price",
+      header: "价格",
+      width: 90,
+      align: "right",
+      cell: (r) => (
+        <span className="mono">
+          {r.price != null ? `¥${r.price.toFixed(2)}` : "—"}
+        </span>
+      ),
+    },
+    {
+      key: "strategy",
+      header: "策略",
+      width: 130,
+      cell: (r) => (
+        <span className="mono text-[10.5px] text-ink-tertiary truncate">
+          {r.strategy}
+        </span>
+      ),
+    },
+    {
+      key: "reason",
+      header: "理由",
+      width: 280,
+      cell: (r) => (
+        <span className="text-ink-secondary truncate">
+          {r.blocked
+            ? `${r.risk_rule ?? "RISK"} · ${r.risk_reason ?? ""}`
+            : r.reason || "—"}
+        </span>
+      ),
+    },
+  ];
+}
+
+function Field({
+  label,
+  children,
+  className,
+}: {
+  label: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <label className={cn("block", className)}>
+      <span className="label-caps">{label}</span>
+      <div className="mt-1">{children}</div>
+    </label>
   );
 }
 
@@ -307,6 +741,3 @@ function Stat({
   );
 }
 
-// 占位避免 IDE 警告（保留 useEffect / useMemo 给后续 Phase 2）
-void useEffect;
-void useMemo;
