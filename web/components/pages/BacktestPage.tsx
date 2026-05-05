@@ -1689,6 +1689,13 @@ function formatParams(p?: Record<string, unknown>): string {
 // ─────────────────────────────────────────────────────────── //
 type SortKey = "alpha" | "return" | "sharpe" | "dd";
 
+const SORT_LABELS: Record<SortKey, string> = {
+  alpha: "超额",
+  return: "收益",
+  sharpe: "夏普",
+  dd: "回撤",
+};
+
 function SweepTab() {
   const strategies = useQuery({
     queryKey: ["strategies"],
@@ -1857,7 +1864,7 @@ function SweepTab() {
         {run.data && (
           <Frame
             title="自选列表扫描"
-            meta={`${run.data.items.length} 只 · 按 ${sortBy} 排序`}
+            meta={`${run.data.items.length} 只 · 按 ${SORT_LABELS[sortBy]} 排序`}
           >
             <div className="px-3 pb-3">
               <div className="mb-2 flex items-center gap-2 mono text-[11px] text-ink-tertiary">
@@ -1868,13 +1875,13 @@ function SweepTab() {
                     type="button"
                     onClick={() => setSortBy(k)}
                     className={cn(
-                      "h-6 px-2 border tracking-wider uppercase",
+                      "h-6 px-2 border tracking-wider",
                       sortBy === k
                         ? "border-accent text-accent bg-accent/[0.08]"
                         : "border-line-subtle text-ink-tertiary hover:text-ink-secondary",
                     )}
                   >
-                    {k}
+                    {SORT_LABELS[k]}
                   </button>
                 ))}
               </div>
@@ -1885,9 +1892,19 @@ function SweepTab() {
                       <th className="label-caps text-left py-2 pl-3 font-medium">代码</th>
                       <th className="label-caps text-left py-2 font-medium">名称</th>
                       <th className="label-caps text-right py-2 font-medium">收益%</th>
-                      <th className="label-caps text-right py-2 font-medium">B&H%</th>
-                      <th className="label-caps text-right py-2 font-medium">α%</th>
-                      <th className="label-caps text-right py-2 font-medium">Sharpe</th>
+                      <th
+                        className="label-caps text-right py-2 font-medium"
+                        title="Buy & Hold 基准：同期持有不动的收益率"
+                      >
+                        基准%
+                      </th>
+                      <th
+                        className="label-caps text-right py-2 font-medium"
+                        title="α (Alpha) = 策略收益 − 基准收益"
+                      >
+                        超额%
+                      </th>
+                      <th className="label-caps text-right py-2 font-medium">夏普</th>
                       <th className="label-caps text-right py-2 font-medium">回撤%</th>
                       <th className="label-caps text-right py-2 pr-3 font-medium">成交数</th>
                     </tr>
