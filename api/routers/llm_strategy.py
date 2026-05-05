@@ -136,6 +136,34 @@ def list_replays(strategy_id: int) -> Envelope:
 # ---------------------------------------------------------------------- #
 # Promote / 删除
 # ---------------------------------------------------------------------- #
+class ApplicableCodesBody(BaseModel):
+    codes: list[str] = Field(default_factory=list)
+
+
+@router.put(
+    "/{strategy_id}/applicable-codes",
+    response_model=Envelope,
+    summary="编辑策略的适用标的（仅 DSL 字段，不重跑 LLM）",
+)
+def update_applicable_codes(strategy_id: int, body: ApplicableCodesBody) -> Envelope:
+    """声明该 DSL 适用于哪些股票. 空列表 = 无限制（任何 code 都可订阅）."""
+    store = get_strategy_store()
+    s = store.get(strategy_id)
+    if s is None:
+        raise APIError("策略不存在", code=Code.NOT_FOUND)
+    # 校验 + 写回 DSL JSON
+    new_dsl = dict(s.dsl)
+    new_dsl["applicable_codes"] = body.codes if body.codes else None
+    try:
+        validated = validate_dsl_payload(new_dsl)
+    except ValueError as exc:
+        raise APIError(f"代码校验失败：{exc}", code=Code.BAD_REQUEST) from exc
+    store.update_dsl(strategy_id, validated.to_json())
+    refreshed = store.get(strategy_id)
+    assert refreshed is not None
+    return success(refreshed.to_dict())
+
+
 @router.post(
     "/{strategy_id}/promote",
     response_model=Envelope,

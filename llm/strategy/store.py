@@ -169,6 +169,14 @@ class StrategyStore:
                 (1 if promoted else 0, strategy_id),
             )
 
+    def update_dsl(self, strategy_id: int, dsl: dict[str, Any]) -> None:
+        """整体覆盖 DSL JSON. Sprint 17 用于编辑 applicable_codes 等元字段."""
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE nl_strategies SET dsl = ? WHERE id = ?",
+                (json.dumps(dsl, ensure_ascii=False), strategy_id),
+            )
+
     def save_dry_run(self, strategy_id: int, dry_run: dict[str, Any] | None) -> None:
         """落库 dry-run 结果（Sprint 13），让 GET /strategy/{id} 也能返回."""
 

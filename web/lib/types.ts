@@ -258,6 +258,12 @@ export interface Strategy {
   raw_name?: string;
   /** AI 策略：版本号 */
   version?: number;
+  /**
+   * 适用标的白名单（仅 AI/DSL 策略）。
+   * - `null` / `undefined` / 空数组 = 无限制（任何 code 都可订阅）
+   * - 非空 = 订阅其它 code 时前端会发警告（软约束）
+   */
+  applicable_codes?: string[] | null;
 }
 
 export interface PerfReport {

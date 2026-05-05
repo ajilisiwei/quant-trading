@@ -140,6 +140,8 @@ def _list_promoted_dsl_strategies() -> list[dict[str, Any]]:
                     "raw_id": s.id,
                     "raw_name": s.name,
                     "params": params,
+                    # 适用标的白名单（None / 空 = 无限制）
+                    "applicable_codes": s.dsl.get("applicable_codes") or None,
                 }
             )
         return items

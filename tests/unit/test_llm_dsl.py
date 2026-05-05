@@ -31,6 +31,46 @@ def test_valid_dsl_compiles():
     assert cls.__name__.startswith("DslStrategy_")
 
 
+# ---------------------------------------------------------------------- #
+# Sprint 17 — 适用标的白名单 (applicable_codes)
+# ---------------------------------------------------------------------- #
+@pytest.mark.unit
+def test_applicable_codes_default_none():
+    dsl = validate_dsl_payload(_minimal_dsl())
+    assert dsl.applicable_codes is None
+    assert dsl.to_json().get("applicable_codes") is None
+
+
+@pytest.mark.unit
+def test_applicable_codes_valid_six_digits():
+    dsl = validate_dsl_payload(
+        _minimal_dsl(applicable_codes=["600506", "002245"])
+    )
+    assert dsl.applicable_codes == ["600506", "002245"]
+
+
+@pytest.mark.unit
+def test_applicable_codes_dedup_and_strip():
+    dsl = validate_dsl_payload(
+        _minimal_dsl(applicable_codes=["600506", " 002245 ", "600506"])
+    )
+    assert dsl.applicable_codes == ["600506", "002245"]
+
+
+@pytest.mark.unit
+def test_applicable_codes_empty_normalizes_to_none():
+    dsl = validate_dsl_payload(_minimal_dsl(applicable_codes=[]))
+    assert dsl.applicable_codes is None
+
+
+@pytest.mark.unit
+def test_applicable_codes_rejects_invalid():
+    with pytest.raises(ValueError, match="6 位数字代码"):
+        validate_dsl_payload(_minimal_dsl(applicable_codes=["abc"]))
+    with pytest.raises(ValueError, match="6 位数字代码"):
+        validate_dsl_payload(_minimal_dsl(applicable_codes=["12345"]))
+
+
 @pytest.mark.unit
 def test_indicator_whitelist_rejects_unknown():
     with pytest.raises(ValueError):

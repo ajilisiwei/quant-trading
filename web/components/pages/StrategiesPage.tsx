@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Wand2, Rocket, Trash2, History, GitBranch } from "lucide-react";
 import { api } from "@/lib/api";
@@ -571,6 +571,8 @@ function StrategyDetail({
         )}
         {strategy.dry_run && <DryRunPanel dryRun={strategy.dry_run} />}
 
+        <ApplicableCodesEditor strategy={strategy} />
+
         <div>
           <button
             type="button"
@@ -856,4 +858,225 @@ function _buildIterationTemplate(strategy: NLStrategy): string {
   }
   lines.push("- <在这里补充你自己的偏好>");
   return lines.join("\n");
+}
+
+// ─────────────────────────────────────────────────────────── //
+// 适用标的编辑器 (Sprint 17)
+// ─────────────────────────────────────────────────────────── //
+function ApplicableCodesEditor({ strategy }: { strategy: NLStrategy }) {
+  const qc = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const initial = useMemo(() => {
+    const raw = (strategy.dsl as { applicable_codes?: string[] | null })
+      .applicable_codes;
+    return Array.isArray(raw) ? raw : [];
+  }, [strategy.dsl]);
+  const [draft, setDraft] = useState<string[]>(initial);
+
+  // 切策略 → 重置 draft
+  useEffect(() => {
+    setDraft(initial);
+    setEditing(false);
+  }, [strategy.id, initial]);
+
+  const watchlist = useQuery({
+    queryKey: ["market", "watchlist"],
+    queryFn: () =>
+      api<{ items: { code: string; name: string }[] }>(
+        "/api/market/watchlist",
+      ),
+    enabled: editing,
+  });
+
+  const save = useMutation({
+    mutationFn: (codes: string[]) =>
+      api<NLStrategy>(
+        `/api/llm/strategy/${strategy.id}/applicable-codes`,
+        { method: "PUT", body: { codes } },
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["llm"] });
+      qc.invalidateQueries({ queryKey: ["strategies"] });
+      setEditing(false);
+    },
+  });
+
+  const wlByCode = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const w of watchlist.data?.items ?? []) m[w.code] = w.name || "";
+    return m;
+  }, [watchlist.data]);
+
+  const [pickValue, setPickValue] = useState("");
+  const [manualCode, setManualCode] = useState("");
+
+  const addCode = (code: string) => {
+    const c = code.trim();
+    if (!/^\d{6}$/.test(c)) return;
+    if (draft.includes(c)) return;
+    setDraft([...draft, c]);
+  };
+  const removeCode = (code: string) => {
+    setDraft(draft.filter((c) => c !== code));
+  };
+
+  const dirty = useMemo(() => {
+    const a = [...draft].sort();
+    const b = [...initial].sort();
+    return a.length !== b.length || a.some((v, i) => v !== b[i]);
+  }, [draft, initial]);
+
+  const renderChips = (codes: string[]) =>
+    codes.map((c) => (
+      <span
+        key={c}
+        className="inline-flex items-center gap-1 mono text-[11px] px-1.5 h-5 bg-elevated border border-line-subtle text-ink-secondary"
+      >
+        {c}
+        {wlByCode[c] && (
+          <span className="text-ink-tertiary">· {wlByCode[c]}</span>
+        )}
+        {editing && (
+          <button
+            type="button"
+            onClick={() => removeCode(c)}
+            className="text-ink-tertiary hover:text-down ml-0.5"
+            aria-label={`移除 ${c}`}
+          >
+            ×
+          </button>
+        )}
+      </span>
+    ));
+
+  return (
+    <div className="px-3 py-2 bg-base border border-line-subtle">
+      <div className="flex items-baseline justify-between mb-1.5">
+        <div>
+          <span className="mono text-[10.5px] text-ink-tertiary">
+            适用标的
+          </span>
+          <span className="ml-2 mono text-[10px] text-ink-muted">
+            软约束 · 仅在订阅其它 code 时给警告（不阻断）
+          </span>
+        </div>
+        {!editing && (
+          <button
+            type="button"
+            onClick={() => setEditing(true)}
+            className="mono text-[10.5px] text-accent hover:text-accent-hover"
+          >
+            编辑 ✎
+          </button>
+        )}
+      </div>
+
+      {!editing && (
+        <>
+          {initial.length === 0 ? (
+            <div className="mono text-[11px] text-ink-tertiary">
+              未限制 · 任意自选 code 都可订阅此策略
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">{renderChips(initial)}</div>
+          )}
+        </>
+      )}
+
+      {editing && (
+        <div className="space-y-2">
+          <div className="flex flex-wrap gap-1.5 min-h-[24px]">
+            {draft.length === 0 ? (
+              <span className="mono text-[10.5px] text-ink-tertiary">
+                空 = 无限制
+              </span>
+            ) : (
+              renderChips(draft)
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            {/* 从自选列表选 */}
+            {(watchlist.data?.items?.length ?? 0) > 0 && (
+              <select
+                value={pickValue}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  if (v) addCode(v);
+                  setPickValue("");
+                }}
+                className="h-7 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
+              >
+                <option value="">— 从自选列表选 —</option>
+                {(watchlist.data?.items ?? [])
+                  .filter((w) => !draft.includes(w.code))
+                  .map((w) => (
+                    <option key={w.code} value={w.code}>
+                      {w.code} · {w.name || w.code}
+                    </option>
+                  ))}
+              </select>
+            )}
+
+            {/* 手输 6 位代码 */}
+            <input
+              type="text"
+              value={manualCode}
+              maxLength={6}
+              onChange={(e) =>
+                setManualCode(e.target.value.replace(/[^\d]/g, "").slice(0, 6))
+              }
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && /^\d{6}$/.test(manualCode)) {
+                  e.preventDefault();
+                  addCode(manualCode);
+                  setManualCode("");
+                }
+              }}
+              placeholder="手输 6 位代码"
+              className="h-7 w-[140px] px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-muted"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                if (/^\d{6}$/.test(manualCode)) {
+                  addCode(manualCode);
+                  setManualCode("");
+                }
+              }}
+              disabled={!/^\d{6}$/.test(manualCode)}
+              className="h-7 px-2 mono text-[10.5px] border border-line-subtle hover:border-accent text-ink-secondary hover:text-accent disabled:opacity-50"
+            >
+              添加
+            </button>
+          </div>
+
+          {save.error && (
+            <ErrorBanner error={save.error as Error} />
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(initial);
+                setEditing(false);
+              }}
+              className="h-7 px-2.5 mono text-[11px] text-ink-tertiary hover:text-ink-secondary border border-line-subtle hover:border-line"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={() => save.mutate(draft)}
+              disabled={!dirty || save.isPending}
+              className="h-7 px-2.5 mono text-[11px] bg-accent hover:bg-accent-hover text-[#08090A] disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {save.isPending ? "保存中…" : "保存"}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }

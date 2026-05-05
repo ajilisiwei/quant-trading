@@ -151,6 +151,14 @@ export function SubscriptionsTab() {
     return map;
   }, [strategies.data]);
 
+  const applicableByStrategy = useMemo(() => {
+    const map: Record<string, string[] | null> = {};
+    for (const s of strategies.data?.items ?? []) {
+      map[s.id] = s.applicable_codes ?? null;
+    }
+    return map;
+  }, [strategies.data]);
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return items.filter((s) => {
@@ -298,6 +306,7 @@ export function SubscriptionsTab() {
                   rows={pager.sliced}
                   wlNameByCode={wlNameByCode}
                   stratNameById={stratNameById}
+                  applicableByStrategy={applicableByStrategy}
                   onToggle={(id, enabled) => toggle.mutate({ id, enabled })}
                   onRemove={(id) => remove.mutate(id)}
                   togglePending={toggle.isPending}
@@ -344,6 +353,7 @@ interface SubscriptionTableProps {
   rows: SignalSubscription[];
   wlNameByCode: Record<string, string>;
   stratNameById: Record<string, string>;
+  applicableByStrategy: Record<string, string[] | null>;
   onToggle: (id: number, enabled: boolean) => void;
   onRemove: (id: number) => void;
   togglePending: boolean;
@@ -354,20 +364,35 @@ function SubscriptionTable({
   rows,
   wlNameByCode,
   stratNameById,
+  applicableByStrategy,
   onToggle,
   onRemove,
   togglePending,
   removePending,
 }: SubscriptionTableProps) {
+  const isOutOfScope = (r: SignalSubscription): boolean => {
+    const list = applicableByStrategy[r.strategy_id];
+    return Array.isArray(list) && list.length > 0 && !list.includes(r.code);
+  };
+
   const cols: ResizableColumn<SignalSubscription>[] = [
     {
       key: "code",
       header: "标的",
-      width: 200,
+      width: 220,
       cell: (r) => {
         const name = wlNameByCode[r.code] || "";
+        const oos = isOutOfScope(r);
         return (
-          <span>
+          <span className="inline-flex items-center gap-1.5">
+            {oos && (
+              <span
+                className="mono text-[10px] text-warn"
+                title={`策略仅声明适用于 ${(applicableByStrategy[r.strategy_id] ?? []).join(" / ")}`}
+              >
+                ⚠
+              </span>
+            )}
             <span className="text-ink-primary">{name || r.code}</span>
             {name && (
               <span className="text-ink-muted ml-1.5 mono text-[11px]">
@@ -518,6 +543,15 @@ function AddSubscriptionDialog({
   const valid = code && strategyId;
   const isDsl = strategyId.startsWith("dsl_");
 
+  // 适用标的白名单警告：选中的策略声明了 applicable_codes，但 code 不在内
+  const selectedStrategy = strategies.find((s) => s.id === strategyId);
+  const applicableCodes = selectedStrategy?.applicable_codes ?? null;
+  const codeOutOfScope =
+    !!code &&
+    Array.isArray(applicableCodes) &&
+    applicableCodes.length > 0 &&
+    !applicableCodes.includes(code);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-base/80 backdrop-blur"
@@ -596,6 +630,21 @@ function AddSubscriptionDialog({
                 : "静态策略仅在【EOD】扫描中评估；选择盘中不会有效"}
             </p>
           </Field>
+
+          {codeOutOfScope && (
+            <div
+              className="mono text-[11px] px-3 py-2 border border-warn/40 bg-warn/10 text-warn"
+              data-testid="applicable-codes-warning"
+            >
+              ⚠ 该策略声明仅适用于{" "}
+              <span className="text-ink-primary">
+                {applicableCodes!.join(" / ")}
+              </span>
+              ；当前选中{" "}
+              <span className="text-ink-primary">{code}</span>{" "}
+              不在白名单内，结果可能不准确。仍可强制订阅，但请确认这是有意为之。
+            </div>
+          )}
         </div>
 
         <footer className="flex items-center justify-end gap-2 px-4 py-3 border-t border-line-subtle bg-base/40">

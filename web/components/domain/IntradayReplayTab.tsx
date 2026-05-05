@@ -921,6 +921,14 @@ function AddSubDialog({
   const [strategyId, setStrategyId] = useState(strategies[0]?.id ?? "");
   const valid = code && strategyId;
 
+  const selectedStrategy = strategies.find((s) => s.id === strategyId);
+  const applicableCodes = selectedStrategy?.applicable_codes ?? null;
+  const codeOutOfScope =
+    !!code &&
+    Array.isArray(applicableCodes) &&
+    applicableCodes.length > 0 &&
+    !applicableCodes.includes(code);
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-base/80 backdrop-blur"
@@ -982,6 +990,17 @@ function AddSubDialog({
           <p className="mono text-[10px] text-ink-tertiary">
             盘中回放只评估 AI/DSL 策略；静态策略仅 EOD 扫描。
           </p>
+          {codeOutOfScope && (
+            <div className="mono text-[11px] px-3 py-2 border border-warn/40 bg-warn/10 text-warn">
+              ⚠ 该策略声明仅适用于{" "}
+              <span className="text-ink-primary">
+                {applicableCodes!.join(" / ")}
+              </span>
+              ；当前选中{" "}
+              <span className="text-ink-primary">{code}</span>{" "}
+              不在白名单内，回放结果可能不准确。
+            </div>
+          )}
         </div>
         <footer className="flex items-center justify-end gap-2 px-4 py-3 border-t border-line-subtle bg-base/40">
           <Button variant="ghost" onClick={onClose}>

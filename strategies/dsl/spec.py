@@ -283,6 +283,32 @@ class StrategyDSL(BaseModel):
     # 参数元数据（可选，给前端表单用）：每个 param 的 label / description / unit / min / max.
     # key 必须与 ``params`` 里的字段名一致；漏配的字段前端会用 key 名兜底。
     param_meta: dict[str, ParamMeta] = Field(default_factory=dict)
+    # 适用标的白名单（Sprint 17）：声明该 DSL 调参面向哪几只股票。
+    # ``None`` / 空 = 无限制（任意 code 都可订阅）；非空时订阅其它 code 时
+    # 前端 / 后端会发警告（软约束，不阻断）.
+    # 每个 code 必须 6 位数字字符串.
+    applicable_codes: list[str] | None = None
+
+    @model_validator(mode="after")
+    def _validate_applicable_codes(self) -> "StrategyDSL":
+        if self.applicable_codes is None:
+            return self
+        cleaned: list[str] = []
+        seen: set[str] = set()
+        for c in self.applicable_codes:
+            s = str(c).strip()
+            if not s:
+                continue
+            if not s.isdigit() or len(s) != 6:
+                raise ValueError(
+                    f"applicable_codes 元素必须是 6 位数字代码，得到 {c!r}"
+                )
+            if s in seen:
+                continue
+            seen.add(s)
+            cleaned.append(s)
+        self.applicable_codes = cleaned or None
+        return self
     # 兼容字段（任选其一）
     entry: Predicate | None = None
     exit: Predicate | None = None
