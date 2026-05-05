@@ -77,7 +77,7 @@ export const PAGE_REGISTRY: Record<string, PageMeta> = {
   },
   "/backtest": {
     href: "/backtest",
-    title: "回测",
+    title: "策略评测",
     icon: Activity,
     Component: lazy(() => import("@/components/pages/BacktestPage")),
   },
@@ -89,7 +89,7 @@ export const PAGE_REGISTRY: Record<string, PageMeta> = {
   },
   "/replay": {
     href: "/replay",
-    title: "回放",
+    title: "实盘演练",
     icon: History,
     Component: lazy(() => import("@/components/pages/ReplayPage")),
   },

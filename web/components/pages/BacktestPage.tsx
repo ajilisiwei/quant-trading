@@ -43,18 +43,19 @@ export default function BacktestPage() {
   return (
     <div>
       <PageHeader
-        title="回测"
+        title="策略评测"
         badges={
           <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
-            SYNC
+            CEREBRO · 快速
           </span>
         }
         meta={
           <span>
-            快速验证<span className="text-ink-secondary"> 单个策略 </span>的指标 ·
-            <span className="text-ink-tertiary"> 不走 broker / 风控 / 通知</span>
+            目标：<span className="text-ink-secondary">找好策略</span>。
+            <span className="text-ink-tertiary"> 走 backtrader cerebro，简化撮合，不写真账户 / 不走风控 / 不发飞书。</span>
             <span className="mx-2 text-ink-muted">|</span>
-            单股 / 组合 同步；网格搜索 异步 + SSE
+            要验完整生产链路（账户/风控/飞书/snapshot）请去
+            <span className="text-accent"> 实盘演练</span>
           </span>
         }
       />
@@ -64,18 +65,46 @@ export default function BacktestPage() {
           active={tab}
           onChange={(id) => setTab(id as TabId)}
           tabs={[
-            { id: "single", label: "单股" },
-            { id: "portfolio", label: "组合" },
-            { id: "optimize", label: "网格搜索" },
-            { id: "sweep", label: "全表扫描" },
+            { id: "single", label: "单股评测" },
+            { id: "portfolio", label: "组合评测" },
+            { id: "optimize", label: "参数寻优" },
+            { id: "sweep", label: "全表筛选" },
           ]}
         />
       </div>
 
-      <TabPanel active={tab === "single"}><SingleTab /></TabPanel>
-      <TabPanel active={tab === "portfolio"}><PortfolioTab /></TabPanel>
-      <TabPanel active={tab === "optimize"}><OptimizeTab /></TabPanel>
-      <TabPanel active={tab === "sweep"}><SweepTab /></TabPanel>
+      <TabPanel active={tab === "single"}>
+        <TabIntro>
+          1 只 code × 1 个策略 × 时间段 → 收益曲线 + 指标。最快验证某策略是否值得。
+        </TabIntro>
+        <SingleTab />
+      </TabPanel>
+      <TabPanel active={tab === "portfolio"}>
+        <TabIntro>
+          N 只 code（带权重）× 各 code 单独配策略 → 组合曲线 vs 等权基准。验证组合策略.
+        </TabIntro>
+        <PortfolioTab />
+      </TabPanel>
+      <TabPanel active={tab === "optimize"}>
+        <TabIntro>
+          单股 × 1 策略 × 参数网格笛卡尔积 → 收益排名表。下方含 Walk-Forward（滚动 IS / OOS 验证防过拟合）.
+        </TabIntro>
+        <OptimizeTab />
+      </TabPanel>
+      <TabPanel active={tab === "sweep"}>
+        <TabIntro>
+          自选列表 × 同一策略同一参数 → 排名筛选「这个策略在哪只股票上最有效」.
+        </TabIntro>
+        <SweepTab />
+      </TabPanel>
+    </div>
+  );
+}
+
+function TabIntro({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="mb-3 px-3 py-2 mono text-[11px] text-ink-tertiary border-l-2 border-line-subtle bg-elevated/30">
+      {children}
     </div>
   );
 }
