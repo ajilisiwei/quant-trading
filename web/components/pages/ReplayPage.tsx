@@ -22,6 +22,9 @@ import type {
   Strategy,
 } from "@/lib/types";
 import { PageHeader } from "@/components/domain/PageHeader";
+import { Tabs } from "@/components/domain/Tabs";
+import { TabPanel } from "@/components/ui/TabPanel";
+import { IntradayReplayTab } from "@/components/domain/IntradayReplayTab";
 import { Frame } from "@/components/domain/Frame";
 import {
   MultiEquityChart,
@@ -79,9 +82,12 @@ function isoDaysAgo(n: number): string {
 // ─────────────────────────────────────────────────────────── //
 // 主页
 // ─────────────────────────────────────────────────────────── //
+type ReplayTabId = "daily" | "intraday";
+
 export default function ReplayPage() {
   const qc = useQueryClient();
   const confirm = useConfirm();
+  const [tab, setTab] = useState<ReplayTabId>("daily");
   const [startDate, setStartDate] = useState(DEFAULT_START);
   const [endDate, setEndDate] = useState(DEFAULT_END);
   const [accounts, setAccounts] = useState<DraftAccount[]>(DEFAULT_ACCOUNTS);
@@ -255,6 +261,22 @@ export default function ReplayPage() {
           </span>
         }
       />
+
+      <Tabs
+        active={tab}
+        onChange={(id) => setTab(id as ReplayTabId)}
+        tabs={[
+          { id: "daily", label: "日级回放" },
+          { id: "intraday", label: "盘中回放" },
+        ]}
+      />
+
+      <TabPanel active={tab === "intraday"}>
+        <IntradayReplayTab />
+      </TabPanel>
+
+      <TabPanel active={tab === "daily"}>
+      <div className="space-y-5">
 
       {/* 配置区 */}
       <div ref={configRef}>
@@ -455,6 +477,9 @@ export default function ReplayPage() {
           )}
         </div>
       </Frame>
+
+      </div>
+      </TabPanel>
     </div>
   );
 }

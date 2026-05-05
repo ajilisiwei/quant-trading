@@ -552,4 +552,126 @@ def replay_live_day(body: LiveDayBody) -> Envelope:
     return success(_live_day_payload(body.target_date, eod_result, match_result, sandbox_before))
 
 
+# ====================================================================== #
+# 盘中分钟级回放 (Sprint 17 时间机器)
+# ====================================================================== #
+class IntradaySubscriptionBody(BaseModel):
+    code: str = Field(..., min_length=1, max_length=16)
+    strategy_id: str = Field(..., min_length=1, max_length=64)
+
+
+class IntradayReplayBody(BaseModel):
+    target_date: date_cls
+    granularity: str = Field("5min", description="5min / 15min / 30min / 60min")
+    speed: str = Field("instant", description="instant / 60x / 10x / realtime")
+    subscriptions: list[IntradaySubscriptionBody] = Field(..., min_length=1)
+    push: bool = True
+
+    @field_validator("granularity")
+    @classmethod
+    def _validate_gran(cls, v: str) -> str:
+        if v not in ("5min", "15min", "30min", "60min", "1min"):
+            raise ValueError(f"非法 granularity: {v!r}")
+        return v
+
+    @field_validator("speed")
+    @classmethod
+    def _validate_speed(cls, v: str) -> str:
+        if v not in ("instant", "60x", "10x", "realtime"):
+            raise ValueError(f"非法 speed: {v!r} (合法: instant/60x/10x/realtime)")
+        return v
+
+
+@router.post(
+    "/intraday",
+    response_model=Envelope,
+    summary="盘中分钟级回放 (时间机器)",
+)
+def start_intraday_replay(body: IntradayReplayBody) -> Envelope:
+    """异步触发分钟级回放。返回 ``task_id``，用 SSE
+    ``GET /api/replay/intraday/{task_id}/events`` 监听进度。
+    """
+    from data.granularity import Granularity
+    from replay.intraday_runner import (
+        IntradayReplayConfig,
+        IntradayReplaySession,
+        SubscriptionPair,
+        acquire_global_slot,
+        release_global_slot,
+    )
+
+    if not acquire_global_slot():
+        raise APIError(
+            "已有盘中回放任务在运行，请等待完成后再触发",
+            code=Code.CONFLICT,
+        )
+
+    try:
+        cfg = IntradayReplayConfig(
+            target_date=body.target_date,
+            granularity=Granularity.from_str(body.granularity),
+            speed=body.speed,  # type: ignore[arg-type]
+            subscriptions=tuple(
+                SubscriptionPair(code=s.code, strategy_id=s.strategy_id)
+                for s in body.subscriptions
+            ),
+            push=body.push,
+        )
+    except ValueError as exc:
+        release_global_slot()
+        raise APIError(str(exc), code=Code.BAD_REQUEST) from exc
+
+    def runner(update):
+        try:
+            with IntradayReplaySession(
+                cfg,
+                progress_cb=lambda t, d: update(t, d),
+            ) as sess:
+                report = sess.run()
+            return report.to_dict()
+        finally:
+            release_global_slot()
+
+    task_id = REGISTRY.submit("intraday-replay", runner)
+    return success(
+        {"task_id": task_id, "status": "running", "kind": "intraday-replay"}
+    )
+
+
+@router.get(
+    "/intraday/{task_id}/events",
+    summary="盘中回放 SSE 进度流",
+)
+def intraday_replay_events(task_id: str):
+    def stream():
+        for ev in REGISTRY.subscribe(task_id):
+            yield f"data: {json.dumps(ev, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.get(
+    "/intraday/{task_id}/report",
+    response_model=Envelope,
+    summary="盘中回放最终报告",
+)
+def intraday_replay_report(task_id: str) -> Envelope:
+    task = REGISTRY.get(task_id)
+    if task is None:
+        raise APIError("task_id 不存在", code=Code.NOT_FOUND)
+    if task.status not in ("succeeded", "failed"):
+        return success({"status": task.status})
+    return success(
+        {
+            "status": task.status,
+            "report": task.result,
+            "error": task.error,
+        }
+    )
+
+
 __all__ = ["router"]
