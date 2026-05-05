@@ -76,6 +76,19 @@ class IndicatorPredicate(BaseModel):
             )
         if self.op not in OP_WHITELIST:
             raise ValueError(f"op '{self.op}' 不在白名单 {sorted(OP_WHITELIST)}")
+        # period 校验 —— RSI/ATR/bollinger 在 period=1 时会出现 0/0
+        # ZeroDivisionError（无法计算相对强度 / std 等）。
+        # SMA(1)/EMA(1)/bias_ma(1) 数学上等价当前价，是合法用法；不限制。
+        # ($param 引用不在此处校验)
+        period_ge2_required = {"rsi", "atr", "bollinger_upper", "bollinger_lower"}
+        if (
+            self.indicator in period_ge2_required
+            and isinstance(self.period, int)
+            and self.period < 2
+        ):
+            raise ValueError(
+                f"indicator '{self.indicator}' 的 period 必须 ≥ 2，得到 {self.period}"
+            )
         return self
 
 

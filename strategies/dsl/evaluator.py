@@ -124,6 +124,25 @@ def evaluate_dsl(
 
     # 提前算所有可能用到的指标列（pandas 一次性，比逐谓词重算快）
     cache = _compute_indicator_cache(d, dsl)
+
+    # 数据不足以填满最大 indicator period 时，结果是 NaN → 信号永远不会触发，
+    # 用户却得不到任何提示。在这里检测最大需要 period，发现 < 时记一条 warning
+    # 进 debug，evaluator 仍然继续跑（不阻断）。
+    needs: set[tuple[str, ...]] = set()
+    _walk_predicates_for_indicators(dsl, dsl.params, needs)
+    max_period = 0
+    for spec in needs:
+        for x in spec[1:]:
+            try:
+                max_period = max(max_period, int(x))
+            except (TypeError, ValueError):
+                pass
+    insufficient = max_period > 0 and len(d) < max_period
+    insufficient_msg = (
+        f"history({len(d)}) < max_indicator_period({max_period}); 信号可能因 NaN 永不触发"
+        if insufficient
+        else None
+    )
     last_idx = len(d) - 1
     ctx = _Ctx(
         df=d,
@@ -145,7 +164,7 @@ def evaluate_dsl(
                         reason="全局 stop_loss 或 take_profit 触发",
                     )
                 ],
-                debug={"trigger": "global_stop"},
+                debug={"trigger": "global_stop", **({"warning": insufficient_msg} if insufficient_msg else {})},
             )
         for ex in dsl.exits or []:
             if _eval_predicate(ex.when, ctx):
@@ -159,7 +178,7 @@ def evaluate_dsl(
                             reason=f"出场 {ex.label or '-'} 触发",
                         )
                     ],
-                    debug={"trigger": "exit", "label": ex.label},
+                    debug={"trigger": "exit", "label": ex.label, **({"warning": insufficient_msg} if insufficient_msg else {})},
                 )
 
     # ── 加仓 / 首仓 ──────────────────────────────────────────────────── #
@@ -186,10 +205,10 @@ def evaluate_dsl(
                     reason=f"加仓 {leg.label or f'leg{i + 1}'} 触发（size {size_pct:.0%}）",
                 )
             ],
-            debug={"trigger": "entry", "leg": i + 1, "label": leg.label},
+            debug={"trigger": "entry", "leg": i + 1, "label": leg.label, **({"warning": insufficient_msg} if insufficient_msg else {})},
         )
 
-    return EvalResult(debug={"trigger": "none"})
+    return EvalResult(debug={"trigger": "none", **({"warning": insufficient_msg} if insufficient_msg else {})})
 
 
 # ---------------------------------------------------------------------- #
@@ -223,8 +242,14 @@ def _compute_indicator_cache(df: pd.DataFrame, dsl: StrategyDSL) -> dict[str, pd
 
     cache: dict[str, pd.Series] = {}
     close = df["close"]
-    high = df["high"] if "high" in df else close
-    low = df["low"] if "low" in df else close
+    # high/low 缺失时不再静默回退到 close，因为 break_n_day_high 等事件在
+    # 这种 fallback 下会得出错误结果。日线/分钟级 parquet 都应有 OHLC。
+    if "high" not in df:
+        raise ValueError("evaluator: DataFrame 缺少 'high' 列；OHLC 数据不完整")
+    if "low" not in df:
+        raise ValueError("evaluator: DataFrame 缺少 'low' 列；OHLC 数据不完整")
+    high = df["high"]
+    low = df["low"]
     volume = df["volume"] if "volume" in df else pd.Series(0, index=df.index)
 
     cache["close"] = close

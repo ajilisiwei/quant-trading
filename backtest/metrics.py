@@ -18,17 +18,27 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class PerformanceReport:
-    """一次回测的绩效汇总."""
+    """一次回测的绩效汇总.
+
+    .. note::
+       ``win_rate`` 字段单位是 **百分比 0~100**（不是 0~1 小数），保留旧名以兼容
+       已有 caller；新代码请用 ``win_rate_pct`` alias，语义更清晰。
+    """
 
     total_return_pct: float
     annual_return_pct: float
     max_drawdown_pct: float
     sharpe_ratio: float
-    win_rate: float
+    win_rate: float  # 0~100 百分比，老字段名（保留兼容）
     total_trades: int
     avg_holding_days: float
     initial_cash: float
     final_value: float
+
+    @property
+    def win_rate_pct(self) -> float:
+        """语义清晰的别名：胜率（0~100 百分比）。"""
+        return self.win_rate
 
     def as_dict(self) -> dict[str, float | int]:
         return {
@@ -37,6 +47,7 @@ class PerformanceReport:
             "max_drawdown_pct": round(self.max_drawdown_pct, 4),
             "sharpe_ratio": round(self.sharpe_ratio, 4),
             "win_rate": round(self.win_rate, 4),
+            "win_rate_pct": round(self.win_rate, 4),
             "total_trades": self.total_trades,
             "avg_holding_days": round(self.avg_holding_days, 2),
             "initial_cash": round(self.initial_cash, 2),
@@ -129,13 +140,19 @@ def analyze_performance(
     drawdown = analyzers.drawdown.get_analysis()
     max_dd = _safe_float(drawdown.get("max", {}).get("drawdown", 0.0))
 
-    # 夏普比率
-    sharpe_dict = analyzers.sharpe.get_analysis()
-    sharpe = _safe_float(sharpe_dict.get("sharperatio", 0.0))
-
-    # 交易统计
+    # 交易统计（先算，因为 sharpe 要用到）
     trade_analysis = analyzers.trades.get_analysis()
     total_trades, win_rate, avg_holding = _extract_trade_stats(trade_analysis)
+
+    # 夏普比率 —— 当 total_trades=0 时 backtrader 会返回 None / NaN，
+    # 之前 _safe_float 把它降级到 0.0 → 与"虽有交易但风险调整后正好 0"无法区分.
+    # 这里显式区分：零交易时 sharpe = NaN 让上层（排序 / UI）自行决定怎么显示
+    sharpe_dict = analyzers.sharpe.get_analysis()
+    sharpe_raw = sharpe_dict.get("sharperatio")
+    if total_trades == 0:
+        sharpe = float("nan")
+    else:
+        sharpe = _safe_float(sharpe_raw, default=0.0)
 
     return PerformanceReport(
         total_return_pct=total_return_pct,

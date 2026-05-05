@@ -47,7 +47,13 @@ _NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 def compile_dsl(dsl: StrategyDSL) -> type[bt.Strategy]:
     """把 :class:`StrategyDSL` 编译为 ``bt.Strategy`` 子类."""
 
-    cls_name = _sanitize_class_name(dsl.name)
+    # 类名加 DSL 内容哈希后缀，避免 "同 name 不同版本" 编译出同名 class
+    # → 信号收集 / debug 日志会把它们误认为同一个策略
+    import hashlib
+    import json as _json
+    blob = _json.dumps(dsl.model_dump(), sort_keys=True, default=str).encode()
+    short_hash = hashlib.md5(blob).hexdigest()[:8]
+    cls_name = f"{_sanitize_class_name(dsl.name)}_{short_hash}"
 
     # 把 params 拍平成 backtrader 接受的 (name, value) 元组
     params_tuple = tuple((k, v) for k, v in dsl.params.items()) + (

@@ -205,7 +205,17 @@ def filter_signals(
     """批量过滤信号，返回 (放行列表, 拦截列表).
 
     被拦截的信号会附加 ``risk_reason`` 与 ``risk_rule`` 两个字段，便于推送展示。
+
+    .. note::
+       ``context=None`` 会让所有依赖持仓状态的规则（position_limit / daily_loss）
+       自动跳过 —— 这是合理 fallback（无账户上下文也能过其余规则），但 caller
+       通常应传 context；漏传会导致风控盲区。本函数会发一条 logger.warning 提示。
     """
+    if context is None and signals:
+        logger.warning(
+            "filter_signals: context=None，position_limit/daily_loss 规则将被跳过 "
+            "(收到 %d 条信号)", len(signals)
+        )
     passed: list[dict[str, Any]] = []
     blocked: list[dict[str, Any]] = []
     for sig in signals:
