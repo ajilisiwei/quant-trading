@@ -117,6 +117,21 @@ def scan() -> Envelope:
 
     rules = load_risk_rules()
     passed, blocked = filter_signals(signals, rules=rules)
+
+    # 当日同组合去重 — 避免一天内多次手动触发同 (code, type, strategy) 时重复推送
+    from signals.store import dedup_today_signals
+    from utils.clock import today as clock_today
+
+    today_iso = clock_today().isoformat()
+    new_passed = dedup_today_signals(passed, today_iso, kind="eod")
+    new_blocked = dedup_today_signals(blocked, today_iso, kind="eod")
+    suppressed = (
+        (len(passed) - len(new_passed)) + (len(blocked) - len(new_blocked))
+    )
+    if suppressed > 0:
+        logger.info("EOD 当日去重压制 %d 条已发过的信号", suppressed)
+    passed, blocked = new_passed, new_blocked
+
     duration_ms = int((time.perf_counter() - started) * 1000)
     SCAN_CACHE.store(passed, blocked, 120, duration_ms)
 
@@ -134,6 +149,7 @@ def scan() -> Envelope:
             "duration_ms": duration_ms,
             "items": [_serialize(s) for s in passed],
             "blocked_items": [_serialize(b) for b in blocked],
+            "deduped": suppressed,
         }
     )
 
@@ -185,6 +201,15 @@ def scan_async() -> Envelope:
 
         rules = load_risk_rules()
         passed, blocked = filter_signals(signals, rules=rules)
+
+        # 当日同组合去重（与同步 /scan 一致）
+        from signals.store import dedup_today_signals
+        from utils.clock import today as clock_today
+
+        today_iso = clock_today().isoformat()
+        passed = dedup_today_signals(passed, today_iso, kind="eod")
+        blocked = dedup_today_signals(blocked, today_iso, kind="eod")
+
         duration_ms = int((time.perf_counter() - started) * 1000)
         SCAN_CACHE.store(passed, blocked, 120, duration_ms)
         run_id = get_default_store().record_run(passed=passed, blocked=blocked)

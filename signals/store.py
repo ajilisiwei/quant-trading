@@ -445,3 +445,57 @@ def get_default_store() -> SignalStore:
     if _DEFAULT is None:
         _DEFAULT = SignalStore()
     return _DEFAULT
+
+
+# ---------------------------------------------------------------------- #
+# 当日同组合去重（共享 helper, daily / intraday scanner 都用）
+# ---------------------------------------------------------------------- #
+def dedup_today_signals(
+    sigs: Iterable[dict[str, Any]],
+    target_date_iso: str,
+    kind: str,
+) -> list[dict[str, Any]]:
+    """同一交易日内 ``(code, type, strategy)`` 只保留首发，后续重复触发剔除.
+
+    匹配口径：用 ``signal.date`` 字段（业务日期）而非 ``run_at``（写入墙钟时间），
+    因为回放/休市日联调时 record_run 写入的 run_at 来自 VirtualClock，
+    可能与今天的墙钟不在同一日 → 用 sig.date 精确匹配业务日期.
+
+    :param sigs: 待去重的信号 dict 列表
+    :param target_date_iso: 当前业务日期 ``YYYY-MM-DD``
+    :param kind: ``"eod"`` / ``"intraday"``，按此过滤已落库的对照集
+    """
+    sigs_list = list(sigs)
+    if not sigs_list:
+        return []
+    seen: set[tuple[str, str, str]] = set()
+    try:
+        store = get_default_store()
+        prior_rows = store.list_signals(kind=kind, since=target_date_iso)
+        for r in prior_rows:
+            sig_date = str(r.get("date") or "")
+            if sig_date != target_date_iso:
+                continue
+            seen.add(
+                (
+                    str(r.get("code") or ""),
+                    str(r.get("type") or "HOLD"),
+                    str(r.get("strategy") or ""),
+                )
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("当日去重查询失败（视为不去重）: %s", exc)
+        return list(sigs_list)
+
+    out: list[dict[str, Any]] = []
+    for s in sigs_list:
+        key = (
+            str(s.get("code") or ""),
+            str(s.get("type") or "HOLD"),
+            str(s.get("strategy") or ""),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(s)
+    return out

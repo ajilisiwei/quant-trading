@@ -102,45 +102,13 @@ def _filter_already_seen_today(
 ) -> list[dict[str, Any]]:
     """同一交易日内 (code, type, strategy) 只保留首发；后续重复触发剔除.
 
-    匹配口径：用 ``signal.date`` 字段（业务日期）而非 ``run_at``（写入墙钟时间），
-    因为回放/休市日联调写入时墙钟可能在不同日，但业务日期始终是 target_time.date().
+    封装到 :func:`signals.store.dedup_today_signals`（共享给 daily scanner 复用）.
     """
-    if not sigs:
-        return sigs
-    try:
-        from signals.store import get_default_store
+    from signals.store import dedup_today_signals
 
-        today = target_time.date().isoformat()
-        store = get_default_store()
-        prior_rows = store.list_signals(kind=kind, since=today)
-        seen: set[tuple[str, str, str]] = set()
-        for r in prior_rows:
-            sig_date = str(r.get("date") or "")
-            if sig_date != today:
-                continue
-            seen.add(
-                (
-                    str(r.get("code") or ""),
-                    str(r.get("type") or "HOLD"),
-                    str(r.get("strategy") or ""),
-                )
-            )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("当日去重查询失败（视为不去重）: %s", exc)
-        return list(sigs)
-
-    out: list[dict[str, Any]] = []
-    for s in sigs:
-        key = (
-            str(s.get("code") or ""),
-            str(s.get("type") or "HOLD"),
-            str(s.get("strategy") or ""),
-        )
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(s)
-    return out
+    return dedup_today_signals(
+        sigs, target_time.date().isoformat(), kind=kind
+    )
 
 
 def _list_all_strategies() -> list[dict[str, Any]]:

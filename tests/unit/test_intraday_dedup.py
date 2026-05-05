@@ -1,4 +1,4 @@
-"""scripts.intraday_signal_scan 的当日去重逻辑."""
+"""信号当日去重 — intraday + eod 共享 dedup_today_signals helper."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import pytest
 
 from scripts.intraday_signal_scan import _filter_already_seen_today
 from signals import store as sig_store_mod
+from signals.store import dedup_today_signals
 
 
 @pytest.fixture
@@ -106,3 +107,30 @@ def test_within_same_batch_dedup(isolated_store) -> None:
         [sig1, sig2], datetime(2026, 4, 30, 14, 45), "intraday"
     )
     assert len(out) == 1
+
+
+# ---------------------------------------------------------------------- #
+# EOD 场景 — daily_signal_scan 调 dedup_today_signals 直接验证
+# ---------------------------------------------------------------------- #
+def test_eod_dedup_across_kinds(isolated_store) -> None:
+    """同一 (code, type, strategy) 但不同 kind（eod vs intraday）互不干扰."""
+    sig = {"type": "BUY", "code": "600506", "strategy": "sma_cross", "date": "2026-04-30"}
+    # 先写 intraday
+    isolated_store.record_run(
+        passed=[sig], blocked=[], kind="intraday", granularity="5min",
+    )
+    # EOD 查 eod kind 应该看不到 intraday → 不去重
+    out = dedup_today_signals([sig], "2026-04-30", kind="eod")
+    assert out == [sig]
+
+
+def test_eod_dedup_blocks_repeat_within_eod(isolated_store) -> None:
+    sig = {"type": "BUY", "code": "600506", "strategy": "sma_cross", "date": "2026-04-30"}
+    isolated_store.record_run(passed=[sig], blocked=[], kind="eod")
+    out = dedup_today_signals([sig], "2026-04-30", kind="eod")
+    assert out == []
+
+
+def test_dedup_today_signals_passes_through_when_empty(isolated_store) -> None:
+    out = dedup_today_signals([], "2026-04-30", kind="eod")
+    assert out == []

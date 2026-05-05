@@ -590,6 +590,21 @@ def main(lookback_days: int = LOOKBACK_DAYS) -> None:
         len(blocked),
     )
 
+    # 当日同组合去重：(code, type, strategy) 已发就压制，避免单日条件长期为真时
+    # 重复推送（dsl_2 close<21 全段持续为真 → 189 天每天发同一信号的噪音）.
+    # 与 intraday_signal_scan 同款修复（见 docs/sprints/sprint-16-deployment.md "噪音抑制"）.
+    from signals.store import dedup_today_signals
+
+    today_iso = clock_today().isoformat()
+    new_passed = dedup_today_signals(passed, today_iso, kind="eod")
+    new_blocked = dedup_today_signals(blocked, today_iso, kind="eod")
+    suppressed = (len(passed) - len(new_passed)) + (len(blocked) - len(new_blocked))
+    if suppressed > 0:
+        logger.info(
+            "EOD 当日去重压制 %d 条已发过的信号（仅留首发）", suppressed,
+        )
+    passed, blocked = new_passed, new_blocked
+
     # 模拟成交（资金/持仓不足会再被拦掉一层）
     executed = _execute_passed_signals(broker, passed)
 
