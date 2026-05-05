@@ -96,6 +96,9 @@ services:
     image: quant-trading-cron:latest
     container_name: qt-cron
     restart: unless-stopped
+    # 由 docker-init (tini) 担任 PID 1 处理僵尸进程；
+    # supercronic 自带的 reaper 在 v0.2.33 + 某些内核会 fatal，所以改用 init: true
+    init: true
     environment:
       <<: *common-env
     volumes:

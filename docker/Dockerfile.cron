@@ -26,5 +26,7 @@ COPY docker/crontab /app/docker/crontab
 
 ENV PYTHONPATH=/app
 
-# supercronic -passthrough-logs：脚本 stdout/stderr 直接转发到容器日志
-CMD ["supercronic", "-passthrough-logs", "/app/docker/crontab"]
+# -no-reap：v0.2.33 的 PID 1 reaper 在某些内核下会立即 fatal "Failed to fork exec"。
+#   compose 那边用 init: true（docker-init / tini）替代 supercronic 自带 reaper。
+# -passthrough-logs：脚本 stdout/stderr 直接转发到容器日志，方便 docker logs 查看
+CMD ["supercronic", "-no-reap", "-passthrough-logs", "/app/docker/crontab"]
