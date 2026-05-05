@@ -274,6 +274,11 @@ class DailySignalReplaySession:
 
         rules = load_risk_rules()
 
+        # 虚拟持仓状态 —— 跟踪 (code, strategy) 是否已经发过 BUY 但还没 SELL，
+        # 用于过滤"已持仓还发 BUY"和"已空仓还发 SELL"的伪信号（每日独立扫描的副作用）。
+        # 真实 cron 跑法没有这个上下文，所以会重复推送；演练里强制模拟连续持仓。
+        held: set[tuple[str, str]] = set()
+
         for i, d in enumerate(all_days, 1):
             clock.set_to(datetime.combine(d, dt_time(15, 0, 0)))
             try:
@@ -284,6 +289,26 @@ class DailySignalReplaySession:
             except Exception as exc:  # noqa: BLE001
                 logger.warning("daily scan @ %s 失败: %s", d, exc)
                 continue
+
+            # 跨日去重：基于虚拟持仓状态过滤
+            if hits:
+                filtered: list[dict[str, Any]] = []
+                for s in hits:
+                    key = (str(s.get("code", "")), str(s.get("strategy", "")))
+                    sig_type = str(s.get("type", "")).upper()
+                    if sig_type == "BUY":
+                        if key in held:
+                            continue  # 已持仓，BUY 多余
+                        held.add(key)
+                        filtered.append(s)
+                    elif sig_type == "SELL":
+                        if key not in held:
+                            continue  # 空仓，SELL 多余
+                        held.discard(key)
+                        filtered.append(s)
+                    else:
+                        filtered.append(s)
+                hits = filtered
 
             if not hits:
                 self._emit(
