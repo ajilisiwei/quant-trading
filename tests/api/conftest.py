@@ -21,6 +21,7 @@ from data import (
     signal_subscription_store as sub_store_mod,
     watchlist_store as wl_store_mod,
 )
+from llm.strategy import store as strategy_store_mod
 
 
 TEST_TOKEN = "test-token-fixture"
@@ -72,6 +73,12 @@ def client(
         db_path=tmp_path / "signal_subscription.db"
     )
     monkeypatch.setattr(sub_store_mod, "_DEFAULT", isolated_sub)
+    # 隔离 LLM strategy store — 防 test_llm_strategy_applicable 等测试
+    # 把临时策略写入生产 data/llm.db
+    isolated_strat = strategy_store_mod.StrategyStore(
+        db_path=tmp_path / "llm.db"
+    )
+    monkeypatch.setattr(strategy_store_mod, "_default_store", isolated_strat)
     app.dependency_overrides[get_broker] = lambda: broker
     try:
         with TestClient(app) as c:
@@ -82,3 +89,4 @@ def client(
         wl_store_mod._DEFAULT = None
         accounts_mod._DEFAULT = None
         sub_store_mod._DEFAULT = None
+        strategy_store_mod._default_store = None
