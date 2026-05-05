@@ -88,6 +88,26 @@ REGISTERED_STRATEGIES: tuple[StrategySpec, ...] = (
 STRATEGY_BY_ID: dict[str, StrategySpec] = {s.id: s for s in REGISTERED_STRATEGIES}
 
 
+def _resolve_dsl_spec(strategy_id: str) -> StrategySpec | None:
+    """把 promote 后的 DSL strategy_id 解析为 StrategySpec.
+
+    DSL 编译类已在 ``api.routers.backtest._STRATEGY_REGISTRY`` 注册（promote 时塞入），
+    可以直接走 cerebro 路径。EOD scanner 用此 helper 把 DSL strategy_id 转成
+    StrategySpec 后跟静态策略一样跑.
+    """
+    if not strategy_id.startswith("dsl_"):
+        return None
+    try:
+        from api.routers.backtest import _STRATEGY_REGISTRY  # noqa: PLC0415
+
+        cls = _STRATEGY_REGISTRY.get(strategy_id)
+        if cls is None:
+            return None
+        return StrategySpec(id=strategy_id, cls=cls, name=strategy_id)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 # ---------------------------------------------------------------------- #
 # 信号采集 Analyzer
 # ---------------------------------------------------------------------- #
@@ -311,9 +331,11 @@ def _scan_all(
         for sid in target.strategy_ids:
             spec = STRATEGY_BY_ID.get(sid)
             if spec is None:
-                # DSL 或未知 id — EOD 阶段不评估（intraday 才会跑 DSL）
+                # 静态字典里没有 → 看是否是 promote 过的 DSL（cerebro 注册表）
+                spec = _resolve_dsl_spec(sid)
+            if spec is None:
                 logger.debug(
-                    "EOD 跳过非 backtrader 策略 strategy_id=%s code=%s",
+                    "EOD 跳过未知策略 strategy_id=%s code=%s",
                     sid, code,
                 )
                 continue

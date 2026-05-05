@@ -210,24 +210,32 @@ class DailySignalReplaySession:
         from scripts.daily_signal_scan import (
             REGISTERED_STRATEGIES,
             STRATEGY_BY_ID,
+            StrategySpec,
             _scan_all,
         )
         from utils.clock import get_clock
 
-        # 决策需要的 strategy_specs（仅静态策略走 backtrader 路径；
-        # DSL 策略 daily_signal_scan 当前不评估，会被 _scan_all 内部跳过）
-        spec_lookup = STRATEGY_BY_ID
-        target_specs = tuple(
-            spec_lookup[s]
-            for s in self._config.strategy_ids
-            if s in spec_lookup
-        )
+        # 解析 strategy_ids → StrategySpec：
+        # - 静态策略：从 STRATEGY_BY_ID 直接取
+        # - AI/DSL 策略：promote 后的 class 在 api.routers.backtest._STRATEGY_REGISTRY
+        #   构造 StrategySpec 包一层即可走 cerebro
+        from api.routers.backtest import _STRATEGY_REGISTRY as cerebro_registry
+
+        target_specs: list[StrategySpec] = []
+        for sid in self._config.strategy_ids:
+            spec = STRATEGY_BY_ID.get(sid)
+            if spec is not None:
+                target_specs.append(spec)
+                continue
+            cls = cerebro_registry.get(sid)
+            if cls is not None:
+                target_specs.append(StrategySpec(id=sid, cls=cls, name=sid))
+                continue
+            logger.warning("daily-signal: 未识别 strategy_id=%s（静态/DSL 都不在）", sid)
+
         if not target_specs:
-            # 用户只传了 DSL；scanner v1 不评估 DSL 在 EOD → 早返回
-            logger.warning(
-                "daily-signal: 所有 strategy_id 都不是静态策略 — EOD 不评估 DSL"
-            )
-            target_specs = tuple()
+            logger.warning("daily-signal: 所有 strategy_id 都解析失败")
+            target_specs = []
 
         watchlist = [
             {"code": self._config.target_code, "name": ""},
@@ -258,7 +266,7 @@ class DailySignalReplaySession:
             try:
                 hits, _prices = _scan_all(
                     watchlist,
-                    strategies=target_specs or REGISTERED_STRATEGIES,
+                    strategies=tuple(target_specs) if target_specs else REGISTERED_STRATEGIES,
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("daily scan @ %s 失败: %s", d, exc)

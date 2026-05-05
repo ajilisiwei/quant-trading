@@ -112,8 +112,6 @@ interface DailySignalSummary {
   elapsed_seconds: number;
 }
 
-const STATIC_STRATEGY_IDS = ["sma_cross", "mean_reversion", "macd", "donchian", "rsi_reversal"];
-
 function DailySignalReplayTab() {
   const watchlist = useQuery({
     queryKey: ["market", "watchlist"],
@@ -155,10 +153,8 @@ function DailySignalReplayTab() {
     return m;
   }, [codes]);
 
-  // EOD 演练只评估静态策略（DSL 在 EOD 不评估，由盘中演练覆盖）
-  const staticStrategies = (strategies.data?.items ?? []).filter(
-    (s) => STATIC_STRATEGY_IDS.includes(s.id),
-  );
+  // EOD 演练支持所有 cerebro-compatible 策略（静态 + promoted DSL）
+  const allStrategies = strategies.data?.items ?? [];
 
   const start = useMutation({
     mutationFn: (body: object) =>
@@ -270,12 +266,12 @@ function DailySignalReplayTab() {
               )}
             </Field>
 
-            <Field className="md:col-span-3" label="策略（仅静态）">
+            <Field className="md:col-span-3" label="策略">
               <Select
                 size="sm"
                 value={strategyId}
                 onChange={(v) => setStrategyId(String(v))}
-                options={staticStrategies.map((s) => ({
+                options={allStrategies.map((s) => ({
                   value: s.id,
                   label: s.name,
                 }))}
