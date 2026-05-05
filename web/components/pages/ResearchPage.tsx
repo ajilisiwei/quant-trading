@@ -746,7 +746,7 @@ function PlaybooksTab() {
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
       <div className="lg:col-span-4">
         <Frame title="策略目录" meta={`${list.data.total} 套`}>
-          <div className="border-t border-line-subtle">
+          <div className="overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-260px)] min-h-[300px]">
             {list.data.items.map((p) => (
               <button
                 key={p.id}
