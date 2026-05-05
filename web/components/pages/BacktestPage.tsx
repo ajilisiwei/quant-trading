@@ -34,8 +34,9 @@ import { StockLink } from "@/components/domain/StockLink";
 import { ExportCsvButton } from "@/components/ui/ExportCsvButton";
 import { Button } from "@/components/ui/Button";
 import { FormActions } from "@/components/ui/FormActions";
+import MultiAccountReplayTab from "@/components/domain/MultiAccountReplayTab";
 
-type TabId = "single" | "portfolio" | "optimize" | "sweep";
+type TabId = "single" | "portfolio" | "optimize" | "sweep" | "multi-account";
 
 export default function BacktestPage() {
   const [tab, setTab] = useState<TabId>("single");
@@ -69,6 +70,7 @@ export default function BacktestPage() {
             { id: "portfolio", label: "组合评测" },
             { id: "optimize", label: "参数寻优" },
             { id: "sweep", label: "全表筛选" },
+            { id: "multi-account", label: "多账户回放" },
           ]}
         />
       </div>
@@ -96,6 +98,13 @@ export default function BacktestPage() {
           自选列表 × 同一策略同一参数 → 排名筛选「这个策略在哪只股票上最有效」.
         </TabIntro>
         <SweepTab />
+      </TabPanel>
+      <TabPanel active={tab === "multi-account"}>
+        <TabIntro>
+          多账户 + 各账户单独配策略 × N 日 → 走真 PaperBroker 撮合（fee/T+1/风控）。
+          产物 = 净值曲线 + 各账户绩效。是评测中精度最高的档位（其它 tab 用 cerebro 简化撮合）.
+        </TabIntro>
+        <MultiAccountReplayTab />
       </TabPanel>
     </div>
   );
