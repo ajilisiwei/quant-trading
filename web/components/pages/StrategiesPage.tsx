@@ -14,6 +14,7 @@ import type {
 } from "@/lib/types";
 import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
+import { Select } from "@/components/domain/Select";
 import { ErrorBanner, EmptyState, SectionSkeleton } from "@/components/domain/States";
 import { Markdown } from "@/components/ui/Markdown";
 import { useConfirm } from "@/components/ui/ConfirmProvider";
@@ -998,24 +999,25 @@ function ApplicableCodesEditor({ strategy }: { strategy: NLStrategy }) {
           <div className="flex items-center gap-2 flex-wrap">
             {/* 从自选列表选 */}
             {(watchlist.data?.items?.length ?? 0) > 0 && (
-              <select
+              <Select
+                size="sm"
                 value={pickValue}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  if (v) addCode(v);
+                onChange={(v) => {
+                  const s = String(v);
+                  if (s) addCode(s);
                   setPickValue("");
                 }}
-                className="h-7 px-2 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent"
-              >
-                <option value="">— 从自选列表选 —</option>
-                {(watchlist.data?.items ?? [])
-                  .filter((w) => !draft.includes(w.code))
-                  .map((w) => (
-                    <option key={w.code} value={w.code}>
-                      {w.code} · {w.name || w.code}
-                    </option>
-                  ))}
-              </select>
+                options={[
+                  { value: "", label: "— 从自选列表选 —" },
+                  ...(watchlist.data?.items ?? [])
+                    .filter((w) => !draft.includes(w.code))
+                    .map((w) => ({
+                      value: w.code,
+                      label: `${w.code} · ${w.name || w.code}`,
+                    })),
+                ]}
+                wrapperClassName="w-[200px]"
+              />
             )}
 
             {/* 手输 6 位代码 */}
