@@ -211,3 +211,52 @@ def test_intraday_replay_global_lock_blocks_second(
         assert resp.status_code == 409
     finally:
         _GLOBAL_LOCK.release()
+
+
+def test_intraday_replay_session_restores_global_singletons(tmp_path) -> None:
+    """回放结束必须还原所有被替换的全局单例，否则生产 API
+    访问已删的临时 db 会 OperationalError.
+    """
+    from datetime import date
+
+    from broker import accounts as accounts_mod
+    from data import (
+        feed as feed_mod,
+        signal_subscription_store as sub_mod,
+        watchlist_store as wl_mod,
+    )
+    from data.granularity import Granularity
+    from signals import store as sig_store_mod
+
+    from replay.intraday_runner import (
+        IntradayReplayConfig,
+        IntradayReplaySession,
+        SubscriptionPair,
+    )
+
+    before = {
+        "feed": feed_mod._DEFAULT,
+        "wl": wl_mod._DEFAULT,
+        "sub": sub_mod._DEFAULT,
+        "sig": sig_store_mod._DEFAULT,
+        "accounts": accounts_mod._DEFAULT,
+    }
+
+    cfg = IntradayReplayConfig(
+        target_date=date(2026, 4, 30),
+        granularity=Granularity.MIN_5,
+        speed="instant",
+        subscriptions=(SubscriptionPair(code="600506", strategy_id="dsl_5"),),
+        push=False,
+    )
+    with IntradayReplaySession(cfg) as sess:
+        sess.run()
+
+    # close() 后所有单例必须 is 同一对象（不是被新的实例覆盖了）
+    assert feed_mod._DEFAULT is before["feed"], "ParquetFeed 单例未还原"
+    assert wl_mod._DEFAULT is before["wl"], "WatchlistStore 单例未还原"
+    assert sub_mod._DEFAULT is before["sub"], "SubscriptionStore 单例未还原"
+    assert sig_store_mod._DEFAULT is before["sig"], "SignalStore 单例未还原"
+    assert accounts_mod._DEFAULT is before["accounts"], (
+        "AccountManager 单例未还原"
+    )

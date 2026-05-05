@@ -131,6 +131,8 @@ class IntradayReplaySession:
         self._progress_cb = progress_cb
         self._cleanup_dir: Path | None = None
         self._closed = False
+        # 单例还原表：回放结束必须把所有被替换的全局单例还原回原值
+        self._singleton_restores: list[tuple[Any, str, Any]] = []
 
     # ------------------------------------------------------------------ #
     # context manager
@@ -145,11 +147,26 @@ class IntradayReplaySession:
         if self._closed:
             return
         self._closed = True
+        # 1. 先还原所有全局单例（必须在删临时目录之前，否则有进程访问已删 db）
+        for module, attr, prev in self._singleton_restores:
+            try:
+                setattr(module, attr, prev)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "还原单例失败 %s.%s: %s", module.__name__, attr, exc
+                )
+        self._singleton_restores.clear()
+        # 2. 删临时目录
         if self._cleanup_dir is not None and self._cleanup_dir.exists():
             try:
                 shutil.rmtree(self._cleanup_dir)
             except OSError:
                 logger.warning("清理临时目录失败 %s", self._cleanup_dir)
+
+    def _swap_singleton(self, module: Any, attr: str, new_value: Any) -> None:
+        """记录原值后替换全局单例；close 时自动还原."""
+        self._singleton_restores.append((module, attr, getattr(module, attr, None)))
+        setattr(module, attr, new_value)
 
     # ------------------------------------------------------------------ #
     # public
@@ -203,38 +220,39 @@ class IntradayReplaySession:
         from data import feed as feed_mod
         from data.feed import ParquetFeed
 
-        feed_mod._DEFAULT = ParquetFeed(base_dir=tmp)
+        self._swap_singleton(feed_mod, "_DEFAULT", ParquetFeed(base_dir=tmp))
 
-        # 4. 隔离 watchlist + signal_subscription + signal_store + strategy_store + accounts
-        from broker import accounts as accounts_mod
+        # 4. 隔离 watchlist + signal_subscription + signal_store
         from data import (
             signal_subscription_store as sub_mod,
             watchlist_store as wl_mod,
         )
-        from llm.strategy import store as strat_mod
         from signals import store as sig_store_mod
 
-        wl_mod._DEFAULT = wl_mod.WatchlistStore(
+        new_wl = wl_mod.WatchlistStore(
             db_path=tmp / "watchlist.db",
             seed_config=tmp / "_no_seed.yaml",  # 不存在 → 空表
         )
+        self._swap_singleton(wl_mod, "_DEFAULT", new_wl)
         # 把订阅 codes 加入临时 watchlist（仅供 name 反查；非必须）
         for code in codes_needed:
             try:
-                wl_mod._DEFAULT.add(code=code, name="")
+                new_wl.add(code=code, name="")
             except Exception:  # noqa: BLE001
                 pass
 
-        sub_mod._DEFAULT = sub_mod.SubscriptionStore(
+        new_sub = sub_mod.SubscriptionStore(
             db_path=tmp / "signal_subscription.db"
         )
+        self._swap_singleton(sub_mod, "_DEFAULT", new_sub)
         for s in self._config.subscriptions:
-            sub_mod._DEFAULT.upsert(
+            new_sub.upsert(
                 code=s.code, strategy_id=s.strategy_id, kind="intraday"
             )
 
-        sig_store_mod._DEFAULT = sig_store_mod.SignalStore(
-            db_path=tmp / "signals.db"
+        self._swap_singleton(
+            sig_store_mod, "_DEFAULT",
+            sig_store_mod.SignalStore(db_path=tmp / "signals.db"),
         )
 
         # 临时 strategy store（如果回放时希望访问已有 promoted DSL，
@@ -242,11 +260,8 @@ class IntradayReplaySession:
         # —— 决策：保留生产 strategy store，不隔离。回放只是"读"策略定义，
         # 不会写入新策略 / 改 promoted 标志。
 
-        # 5. 临时 AccountManager（避免 broker.* 调用污染生产）
-        accounts_mod._DEFAULT = accounts_mod.AccountManager(
-            registry_path=tmp / "accounts.db",
-            accounts_dir=tmp / "accounts",
-        )
+        # 5. AccountManager 不替换 — scanner 不会写账户，沿用生产 default 即可.
+        # 之前替换会导致回放结束删临时目录后，生产 API 访问 _DEFAULT 时打不开 db.
 
         # 6. 飞书沙盒强制开
         import os
