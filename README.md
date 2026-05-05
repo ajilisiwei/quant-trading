@@ -20,9 +20,11 @@ quant-trading/
 ├── config/           # 配置文件与 Settings
 ├── utils/            # 通用工具
 ├── notebooks/        # Jupyter 分析笔记
-├── scripts/          # 定时任务入口 (cron)
+├── scripts/          # 定时任务入口 (cron / supercronic)
 ├── examples/         # 可执行示例
 ├── docs/web/         # Web UI 设计文档与原型
+├── docker/           # Dockerfile.api/web/cron + crontab + run-job.sh
+├── docker-compose.yml# 三服务编排（api / web / cron）
 └── tests/            # 单元测试 (覆盖率 ≥ 95%)
 ```
 
@@ -181,24 +183,118 @@ pytest --cov=config --cov=data --cov=signals --cov=scripts \
 pytest -m unit
 ```
 
-## 定时任务（cron 示例）
+## 部署：Docker Compose（推荐）
+
+整个系统打包为三个容器，由 `docker-compose.yml` 编排：
+
+| 服务 | 镜像 | 端口 | 角色 |
+|------|------|------|------|
+| `api` | `quant-trading-api`（FastAPI + uvicorn） | `8765` | REST 后端 + SSE 流 |
+| `web` | `quant-trading-web`（Next.js 15 standalone） | `3000` | 前端控制台 |
+| `cron` | `quant-trading-cron`（api 镜像 + supercronic） | — | 按 `docker/crontab` 跑所有 `scripts/*.py` |
+
+数据完全外置 —— `data/` `logs/` `config/` 都通过 bind mount 挂宿主机，**容器删了数据还在**。
+
+### 1. 准备环境变量
+
+```bash
+cp .env.example .env
+$EDITOR .env       # 至少填 QT_FEISHU_WEBHOOK
+```
+
+可选：通过 `QT_API_PORT` / `QT_WEB_PORT` 改宿主端口（默认 8765 / 3000）。
+
+### 2. 启动
+
+```bash
+docker compose up -d --build
+```
+
+首次构建约 3–5 分钟（akshare/pandas/pyarrow + Next.js 编译）。之后 layer cache 命中，重建只需几秒。
+
+启动后：
+
+- 控制台：http://localhost:3000
+- API：http://localhost:8765/api/health
+- cron 容器后台运行 supercronic，按 `docker/crontab` 调度
+
+### 3. 运维常用命令
+
+```bash
+# 查看实时日志
+docker compose logs -f api
+docker compose logs -f cron        # 看每条定时任务的执行结果
+
+# 重启某个服务
+docker compose restart api
+
+# 改完 docker/crontab 后只重启 cron（无需重建镜像）
+docker compose restart cron
+
+# 进容器排查
+docker compose exec api bash
+
+# 一次性手动跑某个脚本（不影响 cron）
+./docker/run-job.sh daily_signal_scan
+./docker/run-job.sh intraday_signal_scan --period 5min
+
+# 全停 + 清掉容器（数据保留在宿主机 ./data）
+docker compose down
+
+# 升级代码后重建
+git pull && docker compose up -d --build
+```
+
+### 4. 数据卷与目录结构
+
+```
+quant-trading/
+├── data/                # ← 全部 SQLite + Parquet 数据，挂载到 /app/data
+│   ├── *.db             #   accounts / signals / llm / signal_subscription / pending
+│   ├── daily/           #   日线 Parquet
+│   ├── intraday/        #   分钟级 Parquet
+│   └── cache/           #   akshare 抓取缓存（新闻/财报）
+├── logs/                # ← 容器日志补录，挂载到 /app/logs
+├── config/              # ← config.yaml 等只读配置，挂为 :ro
+└── docker/
+    ├── Dockerfile.api
+    ├── Dockerfile.web
+    ├── Dockerfile.cron
+    ├── crontab          # ← 改这里，重启 cron 容器即生效
+    └── run-job.sh       # ← 手动跑脚本入口
+```
+
+**只要保留 `data/` 目录的备份，就能完整迁移到任意一台 Docker 主机。**
+
+### 5. 定时任务调度（docker/crontab）
+
+容器时区固定为 `Asia/Shanghai`。默认排程覆盖：
+
+| 时间 | 任务 |
+|------|------|
+| 09:35 周一–五 | 开盘集合竞价撮合 + 盘中数据拉取（首次）|
+| 09:35–14:55 每 5 分钟 周一–五 | 盘中信号扫描 |
+| 11:35 / 13:35 / 15:05 周一–五 | 分钟级行情数据归档 |
+| 15:30 周一–五 | EOD 信号扫描 |
+| 17:00 周一–五 | EOD 流水（撮合 + 持仓快照）|
+| 17:30 周一–五 | 日报 + 账户报推送飞书 |
+| 18:00 周一–五 | 信号事后表现追踪 |
+| 19:00 周日 | 周报 |
+| 02:00 / 09:00 每月 1 号 | 月度 IC 因子分析 + 月报 |
+| 09:30 1 月 1 号 | 年报 |
+
+A 股交易日历由代码层判断 —— **非交易日 cron 仍会触发，脚本内部快速 noop**，不会推送或落库。
+
+### 6. 不用 Docker 的本地裸跑
+
+如果你不想跑 Docker，仍然支持原始 `python -m scripts.*` + 系统 cron / launchd。示例：
 
 ```cron
-# A 股 15:00 收盘后 30 分钟推送每日简报
 30 15 * * 1-5 cd /path/to/quant-trading && \
-  QT_FEISHU_WEBHOOK="https://open.feishu.cn/..." \
-  .venv/bin/python -m scripts.daily_report >> logs/daily.log 2>&1
-
-# 收盘后 35 分钟扫描策略信号 + 模拟成交 + 推送
-35 15 * * 1-5 cd /path/to/quant-trading && \
-  QT_FEISHU_WEBHOOK="https://open.feishu.cn/..." \
   .venv/bin/python -m scripts.daily_signal_scan >> logs/scan.log 2>&1
-
-# 收盘后 50 分钟推送账户简报（即使没新信号也会发）
-50 15 * * 1-5 cd /path/to/quant-trading && \
-  QT_FEISHU_WEBHOOK="https://open.feishu.cn/..." \
-  .venv/bin/python -m scripts.account_report >> logs/account.log 2>&1
 ```
+
+具体每个脚本的 cron 写法见对应 `scripts/*.py` 文件头 docstring。
 
 ## 技术栈
 

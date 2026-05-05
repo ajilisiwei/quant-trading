@@ -1,0 +1,83 @@
+# syntax=docker/dockerfile:1.6
+# ---------------------------------------------------------------------------- #
+# FastAPI 后端镜像 —— 同时供 cron 容器复用（命令切到 supercronic 即可）
+# ---------------------------------------------------------------------------- #
+FROM python:3.11-slim AS base
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1 \
+    TZ=Asia/Shanghai
+
+# 系统依赖：
+#   - tzdata：上证交易日历 + cron 都吃 Asia/Shanghai
+#   - build-essential / gcc：scipy/pyarrow 在某些平台需要
+#   - libgomp1：scipy/numpy openmp 运行时
+#   - curl：healthcheck
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        tzdata \
+        ca-certificates \
+        curl \
+        build-essential \
+        gcc \
+        libgomp1 \
+    && ln -snf /usr/share/zoneinfo/$TZ /etc/localtime \
+    && echo $TZ > /etc/timezone \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# ---------------------------------------------------------------------------- #
+# 依赖层 —— 只 copy pyproject 单独跑 pip install，最大化 layer cache
+# ---------------------------------------------------------------------------- #
+COPY pyproject.toml README.md ./
+RUN pip install --upgrade pip setuptools wheel \
+    && pip install \
+        akshare>=1.13.0 \
+        pandas>=2.1.0 \
+        pyarrow>=15.0.0 \
+        pyyaml>=6.0 \
+        ruamel.yaml>=0.18.0 \
+        python-dotenv>=1.0.0 \
+        requests>=2.31.0 \
+        "httpx[socks]>=0.27.0" \
+        tqdm>=4.66.0 \
+        fastapi>=0.115.0 \
+        "uvicorn[standard]>=0.30.0" \
+        pydantic>=2.7.0 \
+        python-multipart>=0.0.9 \
+        sse-starlette>=2.1.0 \
+        backtrader==1.9.78.123 \
+        scipy>=1.11.0
+
+# ---------------------------------------------------------------------------- #
+# 项目代码层
+# ---------------------------------------------------------------------------- #
+COPY api ./api
+COPY backtest ./backtest
+COPY broker ./broker
+COPY config ./config
+COPY data ./data
+COPY llm ./llm
+COPY markets ./markets
+COPY replay ./replay
+COPY research ./research
+COPY risk ./risk
+COPY scripts ./scripts
+COPY signals ./signals
+COPY strategies ./strategies
+COPY utils ./utils
+
+# 安装本项目（packages 在 pyproject.toml 已声明）
+RUN pip install --no-deps -e .
+
+# 运行时数据目录（compose 会把宿主机 ./data ./logs 挂上来覆盖）
+RUN mkdir -p /app/data /app/logs
+
+EXPOSE 8765
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD curl -fsS http://localhost:8765/api/health || exit 1
+
+CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8765", "--workers", "1"]

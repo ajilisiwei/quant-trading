@@ -1,0 +1,115 @@
+# =========================================================================== #
+# Quant Trading —— Docker Compose 编排
+#
+# 服务拓扑：
+#   web (3000)  ──►  api (8765)  ──►  data/ (sqlite + parquet, 宿主机挂载)
+#                       ▲
+#                       │ 共享 data/
+#   cron (supercronic) ─┘
+#
+# 启动：     docker compose up -d --build
+# 重建：     docker compose up -d --build --force-recreate
+# 查日志：   docker compose logs -f api / web / cron
+# 进容器：   docker compose exec api bash
+# 一次性跑脚本：docker compose run --rm cron python -m scripts.daily_signal_scan
+# =========================================================================== #
+
+x-common-env: &common-env
+  TZ: Asia/Shanghai
+  PYTHONPATH: /app
+  # 必填：飞书 webhook，从宿主机 .env 透传
+  QT_FEISHU_WEBHOOK: ${QT_FEISHU_WEBHOOK:-}
+  QT_FEISHU_SANDBOX: ${QT_FEISHU_SANDBOX:-0}
+  QT_INTRADAY_PERIOD: ${QT_INTRADAY_PERIOD:-5min}
+  QT_INTRADAY_PUSH: ${QT_INTRADAY_PUSH:-1}
+  QT_API_TOKEN: ${QT_API_TOKEN:-}
+  # LLM (可选)
+  QT_LLM_PROVIDER: ${QT_LLM_PROVIDER:-}
+  QT_LLM_API_KEY: ${QT_LLM_API_KEY:-}
+  QT_LLM_BASE_URL: ${QT_LLM_BASE_URL:-}
+  QT_LLM_MODEL: ${QT_LLM_MODEL:-}
+
+x-data-volumes: &data-volumes
+  # 数据 + 缓存 全部挂宿主机，容器删了数据还在
+  - ./data:/app/data
+  - ./logs:/app/logs
+  - ./config:/app/config:ro
+
+services:
+  # ------------------------------------------------------------------------- #
+  # FastAPI 后端 ── :8765
+  # ------------------------------------------------------------------------- #
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+    image: quant-trading-api:latest
+    container_name: qt-api
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+    volumes: *data-volumes
+    ports:
+      - "${QT_API_PORT:-8765}:8765"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8765/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      - qt-net
+
+  # ------------------------------------------------------------------------- #
+  # Next.js 前端 ── :3000
+  # ------------------------------------------------------------------------- #
+  web:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.web
+      args:
+        # 容器内访问 api 用服务名；浏览器侧 SSR 也走这条
+        NEXT_PUBLIC_API_BASE: http://api:8765
+    image: quant-trading-web:latest
+    container_name: qt-web
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      NEXT_PUBLIC_API_BASE: http://api:8765
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${QT_WEB_PORT:-3000}:3000"
+    networks:
+      - qt-net
+
+  # ------------------------------------------------------------------------- #
+  # 定时任务 (supercronic) —— 复用 api 镜像
+  # ------------------------------------------------------------------------- #
+  cron:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.cron
+      args:
+        API_IMAGE: quant-trading-api:latest
+    image: quant-trading-cron:latest
+    container_name: qt-cron
+    restart: unless-stopped
+    environment:
+      <<: *common-env
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+      - ./config:/app/config:ro
+      # crontab 单独挂载 —— 改完重启 cron 容器即可生效，不用重建镜像
+      - ./docker/crontab:/app/docker/crontab:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - qt-net
+
+networks:
+  qt-net:
+    driver: bridge

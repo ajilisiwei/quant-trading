@@ -1,0 +1,51 @@
+# =========================================================================== #
+# 定时任务计划表（容器时区已设为 Asia/Shanghai，支持 supercronic）
+#
+# 改完此文件无需重建镜像，重启 cron 容器即可：
+#   docker compose restart cron
+#
+# 列含义：分 时 日 月 周  命令
+# A 股交易时段：09:30–11:30 / 13:00–15:00（周一至周五）
+# 注意：A 股交易日历由代码层面判断，cron 只负责"按时拉一下"，非交易日内部会快速 noop。
+# =========================================================================== #
+
+# --- 分钟级行情数据拉取 -------------------------------------------------- #
+# 早盘后 09:35 / 中场后 11:35 / 午盘后 13:35 / 收盘后 15:05 各拉一次
+35 9   * * 1-5    cd /app && python -m scripts.intraday_data_pipeline
+35 11  * * 1-5    cd /app && python -m scripts.intraday_data_pipeline
+35 13  * * 1-5    cd /app && python -m scripts.intraday_data_pipeline
+5  15  * * 1-5    cd /app && python -m scripts.intraday_data_pipeline
+
+# --- 盘中信号扫描 (每 5 分钟，09:35 起) -------------------------------- #
+# A 股 09:30 开盘，5min K 线第一根在 09:35；14:55 是收盘前最后一根
+35-55/5   9   * * 1-5   cd /app && python -m scripts.intraday_signal_scan
+*/5      10   * * 1-5   cd /app && python -m scripts.intraday_signal_scan
+0-30/5   11   * * 1-5   cd /app && python -m scripts.intraday_signal_scan
+*/5      13   * * 1-5   cd /app && python -m scripts.intraday_signal_scan
+*/5      14   * * 1-5   cd /app && python -m scripts.intraday_signal_scan
+
+# --- 09:35 开盘集合竞价撮合（处理隔夜挂单） ----------------------------- #
+35 9   * * 1-5    cd /app && python -m scripts.eod_match
+
+# --- EOD（收盘后）—— 信号扫描 + 流水落库 + 日报推送 -------------------- #
+# 数据要时间消化，错峰安排：
+#   15:30  EOD 信号扫描
+#   17:00  EOD 流水（撮合 + 持仓快照）
+#   17:30  日报飞书推送（最迟，确保前面都跑完）
+30 15  * * 1-5    cd /app && python -m scripts.daily_signal_scan
+0  17  * * 1-5    cd /app && python -m scripts.eod_pipeline
+30 17  * * 1-5    cd /app && python -m scripts.daily_report
+30 17  * * 1-5    cd /app && python -m scripts.account_report
+
+# --- 信号事后表现追踪（T+1/T+3/T+5 命中率统计） ------------------------ #
+0 18   * * 1-5    cd /app && python -m scripts.signal_followup
+
+# --- 周报 / 月报 / 年报 ------------------------------------------------- #
+# 周日 19:00 周报
+0 19   * * 0     cd /app && python -m scripts.period_report --period weekly
+# 每月 1 号 09:00 月报
+0  9   1 * *     cd /app && python -m scripts.period_report --period monthly
+# 每月 1 号 02:00 IC 因子分析
+0  2   1 * *     cd /app && python -m scripts.ic_monthly
+# 1 月 1 号 09:30 年报
+30 9   1 1 *     cd /app && python -m scripts.period_report --period yearly

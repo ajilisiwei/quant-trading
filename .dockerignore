@@ -1,0 +1,75 @@
+# Git
+.git
+.gitignore
+.gitattributes
+
+# Python 缓存 / venv
+__pycache__/
+*.py[cod]
+*.egg-info/
+*.egg
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# Node / Next.js（web/ Dockerfile 会自己 COPY，不依赖宿主 node_modules）
+web/node_modules/
+web/.next/
+web/out/
+
+# 数据 —— 容器内通过 bind mount 由宿主机注入，镜像里不打包
+data/raw/
+data/processed/
+data/cache/
+data/intraday/
+data/daily/
+data/eod_logs/
+data/match_logs/
+data/replay_history/
+data/halts/
+data/accounts/
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+logs/
+
+# 项目内文档 / 笔记
+notebooks/
+docs/
+e2e_results/
+.claude/
+.codex/
+.cursor/
+
+# 测试样本（镜像不需要跑测试）
+tests/
+
+# 编辑器
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# 环境
+.env
+.env.*
+!.env.example
+
+# 临时 / 备份
+*.bak
+*.tmp
+backup_*/
+
+# Docker 自身（compose / 顶层 Dockerfile 不进镜像；docker/ 子目录里有 crontab 需要保留）
+docker-compose*.yml
+.dockerignore

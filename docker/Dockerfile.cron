@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1.6
+# ---------------------------------------------------------------------------- #
+# 定时任务容器 —— 在 api 镜像基础上加 supercronic
+#   * supercronic：crontab 兼容、容器友好（前台、日志直出 stdout，无 PID 1 问题）
+#   * 共用 api 镜像所有依赖与代码（构建层缓存复用）
+# ---------------------------------------------------------------------------- #
+ARG API_IMAGE=quant-trading-api:latest
+FROM ${API_IMAGE} AS base
+
+ARG SUPERCRONIC_VERSION=v0.2.33
+ARG TARGETARCH=amd64
+
+# 安装 supercronic（约 6MB 静态二进制）
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+        amd64)  url="https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-amd64" ;; \
+        arm64)  url="https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-arm64" ;; \
+        *) echo "unsupported arch ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "$url" -o /usr/local/bin/supercronic; \
+    chmod +x /usr/local/bin/supercronic
+
+# crontab 文件由 compose 通过 bind mount 提供 —— 改 cron 计划无需重建镜像
+# （也保留默认值便于直接 docker run）
+COPY docker/crontab /app/docker/crontab
+
+ENV PYTHONPATH=/app
+
+# supercronic -passthrough-logs：脚本 stdout/stderr 直接转发到容器日志
+CMD ["supercronic", "-passthrough-logs", "/app/docker/crontab"]

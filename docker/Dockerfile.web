@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1.6
+# ---------------------------------------------------------------------------- #
+# Next.js 15 前端镜像 —— standalone 模式
+# ---------------------------------------------------------------------------- #
+FROM node:20-alpine AS deps
+RUN apk add --no-cache libc6-compat
+WORKDIR /app
+RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
+
+# 只 copy lockfile 单独装依赖，最大化 cache 命中
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+
+# ---------------------------------------------------------------------------- #
+FROM node:20-alpine AS builder
+WORKDIR /app
+RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
+
+ARG NEXT_PUBLIC_API_BASE=http://api:8765
+ENV NEXT_PUBLIC_API_BASE=$NEXT_PUBLIC_API_BASE
+ENV NEXT_TELEMETRY_DISABLED=1
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY web/ ./
+RUN pnpm build
+
+# ---------------------------------------------------------------------------- #
+FROM node:20-alpine AS runner
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0 \
+    TZ=Asia/Shanghai
+
+RUN apk add --no-cache tzdata curl \
+    && cp /usr/share/zoneinfo/$TZ /etc/localtime \
+    && echo $TZ > /etc/timezone \
+    && addgroup -S -g 1001 nodejs \
+    && adduser -S -u 1001 -G nodejs nextjs
+
+# Next.js standalone 三件套
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+COPY --from=builder --chown=nextjs:nodejs /app/public ./public
+
+USER nextjs
+EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD curl -fsS http://localhost:3000/ -o /dev/null || exit 1
+
+CMD ["node", "server.js"]
