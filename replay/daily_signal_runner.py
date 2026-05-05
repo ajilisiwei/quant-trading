@@ -162,8 +162,14 @@ class DailySignalReplaySession:
         self._cleanup_dir = tmp
         logger.info("daily-signal replay 临时目录: %s", tmp)
 
-        # 隔离 watchlist + signal_store
-        from data import watchlist_store as wl_mod
+        # 隔离 watchlist + signal_store + signal_subscription
+        # 关键：必须隔离订阅表为空 → resolve_scan_targets 走 fallback (自选 ×
+        # strategies)，否则生产订阅表非空时会强制 subscription 模式，
+        # 没匹配的 (code, strategy) 就 targets=0 → 0 信号
+        from data import (
+            signal_subscription_store as sub_mod,
+            watchlist_store as wl_mod,
+        )
         from signals import store as sig_mod
 
         new_wl = wl_mod.WatchlistStore(
@@ -176,6 +182,13 @@ class DailySignalReplaySession:
         except Exception:  # noqa: BLE001
             pass
         self._swap_singleton(wl_mod, "_DEFAULT", new_wl)
+
+        # 临时空订阅表 → fallback 模式
+        self._swap_singleton(
+            sub_mod,
+            "_DEFAULT",
+            sub_mod.SubscriptionStore(db_path=tmp / "signal_subscription.db"),
+        )
 
         self._swap_singleton(
             sig_mod, "_DEFAULT", sig_mod.SignalStore(db_path=tmp / "signals.db")
