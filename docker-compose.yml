@@ -14,20 +14,11 @@
 # 一次性跑脚本：docker compose run --rm cron python -m scripts.daily_signal_scan
 # =========================================================================== #
 
+# 容器内固定的非业务变量；业务变量（QT_*）整套从宿主机 .env 透传，
+# 见各 service 的 env_file: .env —— 这样新增 QT_* 不用改 compose
 x-common-env: &common-env
   TZ: Asia/Shanghai
   PYTHONPATH: /app
-  # 必填：飞书 webhook，从宿主机 .env 透传
-  QT_FEISHU_WEBHOOK: ${QT_FEISHU_WEBHOOK:-}
-  QT_FEISHU_SANDBOX: ${QT_FEISHU_SANDBOX:-0}
-  QT_INTRADAY_PERIOD: ${QT_INTRADAY_PERIOD:-5min}
-  QT_INTRADAY_PUSH: ${QT_INTRADAY_PUSH:-1}
-  QT_API_TOKEN: ${QT_API_TOKEN:-}
-  # LLM (可选)
-  QT_LLM_PROVIDER: ${QT_LLM_PROVIDER:-}
-  QT_LLM_API_KEY: ${QT_LLM_API_KEY:-}
-  QT_LLM_BASE_URL: ${QT_LLM_BASE_URL:-}
-  QT_LLM_MODEL: ${QT_LLM_MODEL:-}
 
 x-data-volumes: &data-volumes
   # 数据 + 缓存 全部挂宿主机，容器删了数据还在
@@ -46,6 +37,10 @@ services:
     image: quant-trading-api:latest
     container_name: qt-api
     restart: unless-stopped
+    # 整个 .env 透传到容器；同名变量会被 environment: 覆盖（这里 environment 只
+    # 设置容器内固定的 TZ / PYTHONPATH）
+    env_file:
+      - .env
     environment:
       <<: *common-env
     volumes: *data-volumes
@@ -99,6 +94,9 @@ services:
     # 由 docker-init (tini) 担任 PID 1 处理僵尸进程；
     # supercronic 自带的 reaper 在 v0.2.33 + 某些内核会 fatal，所以改用 init: true
     init: true
+    # 同 api：.env 整体透传
+    env_file:
+      - .env
     environment:
       <<: *common-env
     volumes:
