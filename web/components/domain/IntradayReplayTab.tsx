@@ -55,6 +55,8 @@ interface BarEventData {
   bars_loaded?: number;
   triggered_passed: number;
   triggered_blocked?: number;
+  skipped_warmup?: number;
+  skipped_no_data?: number;
   signals?: Array<{
     code: string;
     name?: string | null;
@@ -64,6 +66,7 @@ interface BarEventData {
     reason?: string;
     blocked?: boolean;
   }>;
+  prices?: Array<{ code: string; close: number; change_pct?: number }>;
   index?: number;
   total?: number;
 }
@@ -198,6 +201,48 @@ export function IntradayReplayTab() {
   };
 
   const triggeredBars = bars.filter((b) => b.triggered_passed > 0);
+
+  // 行情数据：每只 code 收集 (time, close) 序列；触发点单独标
+  const priceSeries = useMemo(() => {
+    const series: Record<string, Array<{ time: string; close: number }>> = {};
+    for (const b of bars) {
+      const t = b.bar_time;
+      for (const p of b.prices ?? []) {
+        const arr = series[p.code] ?? (series[p.code] = []);
+        arr.push({ time: t, close: p.close });
+      }
+    }
+    return series;
+  }, [bars]);
+
+  const triggerMarks = useMemo(() => {
+    // {code → [{time, price, side}]}
+    const marks: Record<
+      string,
+      Array<{ time: string; price: number; side: string }>
+    > = {};
+    for (const b of bars) {
+      for (const s of b.signals ?? []) {
+        const arr = marks[s.code] ?? (marks[s.code] = []);
+        arr.push({ time: b.bar_time, price: s.price, side: s.side });
+      }
+    }
+    return marks;
+  }, [bars]);
+
+  // 数据警告：如果跑了 ≥3 根 bar 但 bars_loaded 全是 0 / no_data 居多，提示数据缺失
+  const dataWarning = useMemo(() => {
+    if (bars.length < 3) return null;
+    const allEmpty = bars.every((b) => (b.bars_loaded ?? 0) === 0);
+    if (allEmpty) {
+      return `所选日期 ${date} 没有分钟数据 — 请换最近一个交易日，或先去【行情】页拉数据`;
+    }
+    const noDataCount = bars.filter((b) => (b.skipped_no_data ?? 0) > 0).length;
+    if (noDataCount > bars.length / 2) {
+      return `${noDataCount}/${bars.length} 根 bar 跳过（部分 code 该日缺数据）`;
+    }
+    return null;
+  }, [bars, date]);
 
   return (
     <div className="space-y-4">
@@ -336,7 +381,7 @@ export function IntradayReplayTab() {
       </Frame>
 
       {/* 进度 + 报告 */}
-      {(running || progress || report) && (
+      {(running || progress || report || streamError) && (
         <Frame
           title="进度"
           meta={taskId ? taskId.slice(0, 8) : ""}
@@ -347,6 +392,13 @@ export function IntradayReplayTab() {
                 <div className="flex items-center justify-between mono text-[10.5px] text-ink-tertiary mb-1">
                   <span>
                     {progress.done} / {progress.total} bar
+                    {bars.length > 0 && (
+                      <span className="ml-2 text-accent">
+                        当前 {bars[bars.length - 1].bar_time
+                          .replace("T", " ")
+                          .slice(11, 16)}
+                      </span>
+                    )}
                   </span>
                   <span>
                     {((progress.done / progress.total) * 100).toFixed(0)}%
@@ -365,8 +417,20 @@ export function IntradayReplayTab() {
 
             {streamError && <ErrorBanner error={new Error(streamError)} />}
 
+            {dataWarning && (
+              <div
+                className="mono text-[11px] px-3 py-2 border border-warn/40 bg-warn/10 text-warn"
+                data-testid="data-warning"
+              >
+                ⚠ {dataWarning}
+              </div>
+            )}
+
             {report && (
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-2 mono text-[11.5px]">
+              <div
+                className="grid grid-cols-2 md:grid-cols-5 gap-2 mono text-[11.5px]"
+                data-testid="replay-report"
+              >
                 <Stat label="总 bar" value={report.total_bars} />
                 <Stat
                   label="放行"
@@ -388,6 +452,26 @@ export function IntradayReplayTab() {
                 />
               </div>
             )}
+          </div>
+        </Frame>
+      )}
+
+      {/* 行情曲线 + 触发点 */}
+      {Object.keys(priceSeries).length > 0 && (
+        <Frame
+          title="行情曲线 + 触发点"
+          meta={`${Object.keys(priceSeries).length} 只标的 · 💥 = 信号触发`}
+        >
+          <div className="px-3 pb-3 pt-2 space-y-3">
+            {Object.entries(priceSeries).map(([code, points]) => (
+              <PriceMiniChart
+                key={code}
+                code={code}
+                name={wlNameByCode[code] || code}
+                points={points}
+                marks={triggerMarks[code] ?? []}
+              />
+            ))}
           </div>
         </Frame>
       )}
@@ -550,6 +634,177 @@ function Th({
     >
       {children}
     </th>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+// 行情迷你曲线 (SVG 折线 + 触发点 marker)
+// ─────────────────────────────────────────────────────────── //
+interface PriceMiniChartProps {
+  code: string;
+  name: string;
+  points: Array<{ time: string; close: number }>;
+  marks: Array<{ time: string; price: number; side: string }>;
+}
+
+function PriceMiniChart({ code, name, points, marks }: PriceMiniChartProps) {
+  const W = 880;
+  const H = 120;
+  const PAD_L = 50;
+  const PAD_R = 12;
+  const PAD_T = 8;
+  const PAD_B = 18;
+  const innerW = W - PAD_L - PAD_R;
+  const innerH = H - PAD_T - PAD_B;
+
+  if (points.length === 0) return null;
+
+  const closes = points.map((p) => p.close);
+  const minY = Math.min(...closes);
+  const maxY = Math.max(...closes);
+  const span = Math.max(maxY - minY, 0.01);
+  // 留 10% 空间
+  const yMin = minY - span * 0.1;
+  const yMax = maxY + span * 0.1;
+  const ySpan = yMax - yMin;
+
+  const xOf = (i: number) =>
+    PAD_L + (points.length === 1 ? innerW / 2 : (i / (points.length - 1)) * innerW);
+  const yOf = (close: number) =>
+    PAD_T + innerH - ((close - yMin) / ySpan) * innerH;
+
+  const path = points
+    .map((p, i) => `${i === 0 ? "M" : "L"} ${xOf(i)} ${yOf(p.close)}`)
+    .join(" ");
+
+  // mark: 找最近的 point index
+  const timeIdx: Record<string, number> = {};
+  points.forEach((p, i) => {
+    timeIdx[p.time] = i;
+  });
+  const markedDots = marks
+    .map((m) => {
+      const i = timeIdx[m.time];
+      if (i == null) return null;
+      return { ...m, i };
+    })
+    .filter((m): m is NonNullable<typeof m> => m !== null);
+
+  // 头尾时间标签
+  const firstT = points[0].time.replace("T", " ").slice(11, 16);
+  const lastT = points[points.length - 1].time.replace("T", " ").slice(11, 16);
+  const lastClose = closes[closes.length - 1];
+  const firstClose = closes[0];
+  const changePct = ((lastClose - firstClose) / firstClose) * 100;
+
+  return (
+    <div data-testid={`price-chart-${code}`}>
+      <div className="flex items-baseline justify-between mb-1 mono text-[11.5px]">
+        <div>
+          <span className="text-ink-primary">{name}</span>
+          <span className="text-ink-muted ml-1.5">{code}</span>
+          <span className="text-ink-tertiary ml-3">
+            {firstT} → {lastT}
+          </span>
+        </div>
+        <div>
+          <span className="text-ink-primary">{lastClose.toFixed(2)}</span>
+          <span
+            className={cn(
+              "ml-2 text-[11px]",
+              changePct >= 0 ? "text-up" : "text-down",
+            )}
+          >
+            {changePct >= 0 ? "▲" : "▼"} {Math.abs(changePct).toFixed(2)}%
+          </span>
+          {markedDots.length > 0 && (
+            <span className="ml-2 text-accent text-[11px]">
+              💥 {markedDots.length} 触发
+            </span>
+          )}
+        </div>
+      </div>
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        width="100%"
+        height={H}
+        className="block bg-base border border-line-subtle"
+        preserveAspectRatio="none"
+      >
+        {/* y 轴格线 + 标签 */}
+        {[yMin, (yMin + yMax) / 2, yMax].map((y, i) => (
+          <g key={i}>
+            <line
+              x1={PAD_L}
+              y1={yOf(y)}
+              x2={W - PAD_R}
+              y2={yOf(y)}
+              stroke="#1A1D21"
+              strokeDasharray="2 3"
+            />
+            <text
+              x={PAD_L - 4}
+              y={yOf(y) + 3}
+              textAnchor="end"
+              fontSize={9}
+              fill="#6B7280"
+              fontFamily="JetBrains Mono, ui-monospace"
+            >
+              {y.toFixed(2)}
+            </text>
+          </g>
+        ))}
+        {/* 折线 */}
+        <path
+          d={path}
+          fill="none"
+          stroke="#10B981"
+          strokeWidth={1.5}
+        />
+        {/* 数据点 */}
+        {points.map((p, i) => (
+          <circle
+            key={i}
+            cx={xOf(i)}
+            cy={yOf(p.close)}
+            r={1.5}
+            fill="#10B981"
+            opacity={0.5}
+          />
+        ))}
+        {/* 触发点高亮 */}
+        {markedDots.map((m, i) => (
+          <g key={`mark-${i}`}>
+            <circle
+              cx={xOf(m.i)}
+              cy={yOf(m.price)}
+              r={5}
+              fill={m.side === "BUY" ? "#22C55E" : "#EF4444"}
+              opacity={0.9}
+            />
+            <circle
+              cx={xOf(m.i)}
+              cy={yOf(m.price)}
+              r={9}
+              fill="none"
+              stroke={m.side === "BUY" ? "#22C55E" : "#EF4444"}
+              opacity={0.4}
+            />
+            <text
+              x={xOf(m.i)}
+              y={yOf(m.price) - 12}
+              textAnchor="middle"
+              fontSize={9}
+              fill={m.side === "BUY" ? "#22C55E" : "#EF4444"}
+              fontFamily="JetBrains Mono, ui-monospace"
+              fontWeight="600"
+            >
+              {m.side}
+            </text>
+          </g>
+        ))}
+      </svg>
+    </div>
   );
 }
 

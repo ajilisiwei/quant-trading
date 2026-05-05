@@ -70,10 +70,13 @@ class BarResult:
     skipped_no_data: int
     failed: int
     signals: tuple[dict[str, Any], ...] = ()  # 命中的信号
+    # 每只订阅 code 在本 bar 的收盘价（用于前端画行情曲线）
+    prices: tuple[dict[str, Any], ...] = ()  # [{code, close, change_pct?}]
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["signals"] = [dict(s) for s in self.signals]
+        d["prices"] = [dict(p) for p in self.prices]
         return d
 
 
@@ -328,6 +331,8 @@ class IntradayReplaySession:
 
             # 取最近落库的本 bar 信号（从临时 signals.db 读最近一次 run 的）
             new_signals = self._fetch_signals_for_run()
+            # 拉每只订阅 code 在本 bar 的 close（前端画曲线 + 触发点）
+            prices = self._snapshot_prices(ts)
 
             bar = BarResult(
                 bar_time=ts.isoformat(timespec="seconds"),
@@ -338,6 +343,7 @@ class IntradayReplaySession:
                 skipped_no_data=stats.skipped_no_data,
                 failed=stats.failed,
                 signals=tuple(new_signals),
+                prices=tuple(prices),
             )
             report.bars.append(bar)
             report.total_passed += stats.triggered_passed
@@ -390,6 +396,41 @@ class IntradayReplaySession:
             & (pd.to_datetime(df["date"]) < cutoff)
         ]
         return [pd.Timestamp(d).to_pydatetime() for d in day["date"].tolist()]
+
+    def _snapshot_prices(self, ts: datetime) -> list[dict[str, Any]]:
+        """读每只订阅 code 在 ``ts`` 时刻的最后一根 bar close."""
+        from data.feed import get_default_feed
+
+        feed = get_default_feed()
+        out: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for sub in self._config.subscriptions:
+            if sub.code in seen:
+                continue
+            seen.add(sub.code)
+            try:
+                df = feed.get_recent_bars(
+                    sub.code,
+                    self._config.granularity,
+                    count=2,
+                    end_time=ts,
+                )
+            except Exception:  # noqa: BLE001
+                continue
+            if df is None or df.empty:
+                continue
+            close = float(df.iloc[-1]["close"])
+            entry = {"code": sub.code, "close": round(close, 4)}
+            # 当 bar 含 change_pct 字段就带上
+            if "change_pct" in df.columns:
+                try:
+                    entry["change_pct"] = round(
+                        float(df.iloc[-1]["change_pct"]), 3
+                    )
+                except (TypeError, ValueError):
+                    pass
+            out.append(entry)
+        return out
 
     def _fetch_signals_for_run(self) -> list[dict[str, Any]]:
         """读临时 signals.db 最近一次 run 的 intraday 信号."""
