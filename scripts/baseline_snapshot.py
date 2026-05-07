@@ -193,6 +193,28 @@ PERIOD_PRESETS = {
     "24m": 730,
 }
 
+# Backtrader 的 broker 不直接支持印花税 / 过户费分项，用『等效双边均摊』近似：
+#   v1: commission=0.025% (Sprint 17 之前口径，无印花税无滑点)
+#   v2: commission=0.05% （≈ 0.025% 双边佣金 + 0.05% 单边印花税 ÷2 摊到双边
+#       + 0.001% 过户费）
+#       slippage_pct=0.5%（默认；蓝筹 / ST 等差异在 PaperBroker 真实路径里区分，
+#       baseline 用统一近似值，简化对比）
+FEE_PRESETS = {
+    "v1": {
+        "commission": 0.00025,
+        "slippage_pct": 0.0,
+        "description": "Sprint 17 之前口径：仅佣金 0.025%（无印花税 / 无滑点）",
+    },
+    "v2": {
+        "commission": 0.0005,
+        "slippage_pct": 0.005,
+        "description": (
+            "Sprint 18 P0-4 真实费率近似：佣金 + 印花税双边均摊 ≈ 0.05%，"
+            "滑点 0.5%（PaperBroker 真实路径用 FeeModel/SlippageModel 分项）"
+        ),
+    },
+}
+
 
 def _resolve_period(label: str, today: date) -> tuple[str, str]:
     """返回 ``(start_date_iso, end_date_iso)``."""
@@ -211,6 +233,9 @@ def _run_one(
     code: str,
     period_label: str,
     today: date,
+    *,
+    commission: float,
+    slippage_pct: float,
 ) -> BaselineRun:
     start_iso, end_iso = _resolve_period(period_label, today)
     run = BaselineRun(
@@ -234,6 +259,8 @@ def _run_one(
             end_date=end_iso,
             strategy_id=strategy_id,
             initial_cash=100_000.0,
+            commission=commission,
+            slippage_pct=slippage_pct,
         )
         envelope = backtest_single(body)
         # backtest_single 返回 Envelope —— 取 data.report
@@ -382,7 +409,31 @@ def main() -> int:
         "--max-runs", type=int, default=200,
         help="单次最多跑多少组合（防止失控；默认 200）",
     )
+    parser.add_argument(
+        "--fee-preset", choices=list(FEE_PRESETS.keys()), default="v1",
+        help=(
+            "费率 preset：v1=Sprint 17 仅佣金，v2=A 股真实费率近似"
+            "（默认 v1，与 sprint-17-final.json 对齐）"
+        ),
+    )
+    parser.add_argument(
+        "--commission", type=float,
+        help="覆盖 preset 的佣金率",
+    )
+    parser.add_argument(
+        "--slippage-pct", type=float,
+        help="覆盖 preset 的滑点率",
+    )
     args = parser.parse_args()
+
+    # 应用 preset，CLI 显式参数可覆盖
+    preset = FEE_PRESETS[args.fee_preset]
+    commission = args.commission if args.commission is not None else preset["commission"]
+    slippage_pct = args.slippage_pct if args.slippage_pct is not None else preset["slippage_pct"]
+    logger.info(
+        "fee preset=%s commission=%g slippage_pct=%g (%s)",
+        args.fee_preset, commission, slippage_pct, preset["description"],
+    )
 
     today = date.today()
     output_path = Path(args.output)
@@ -443,6 +494,8 @@ def main() -> int:
             code=code,
             period_label=period,
             today=today,
+            commission=commission,
+            slippage_pct=slippage_pct,
         )
         runs.append(run)
         if run.ok:
@@ -454,14 +507,21 @@ def main() -> int:
 
     # 4. 输出
     fee_ver, fee_desc = _detect_fee_model_version()
+    # baseline 的 fee_model_version 跟随 --fee-preset，不依赖 broker 代码探测
+    bt_fee_version = 1 if args.fee_preset == "v1" else 2
     snapshot = {
         "metadata": {
             "captured_at": datetime.now().isoformat(timespec="seconds"),
             "label": args.label,
             "today": today.isoformat(),
             "git_commit": _git_commit_short(),
-            "fee_model_version": fee_ver,
-            "fee_model_description": fee_desc,
+            "fee_model_version": bt_fee_version,
+            "fee_model_description": preset["description"],
+            "fee_preset": args.fee_preset,
+            "commission_used": commission,
+            "slippage_pct_used": slippage_pct,
+            "broker_code_fee_model_version": fee_ver,
+            "broker_code_fee_description": fee_desc,
             "akshare_version": _akshare_version(),
             "periods": args.periods,
             "strategies_count": len(strategies),
