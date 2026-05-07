@@ -26,6 +26,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from broker.fees import (
+    FEE_MODEL_V1,
+    FeeModel,
+    SlippageModel,
+    default_fee_model,
+    default_slippage_model,
+    v1_fee_model,
+)
 from broker.protocol import AccountSnapshot, Trade
 from risk.types import Position, RiskContext
 from utils.clock import today_str
@@ -147,11 +155,28 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE trades ADD COLUMN market TEXT NOT NULL DEFAULT 'ASHARE'")
     if cols and "currency" not in cols:
         conn.execute("ALTER TABLE trades ADD COLUMN currency TEXT NOT NULL DEFAULT 'RMB'")
+    # Sprint 18 P0-4：印花税 / 过户费 / 滑点 / fee_model_version 4 列
+    # 旧数据 fee_model_version=1（仅佣金、无印花税 / 无滑点），新数据写 2
+    if cols and "stamp_tax" not in cols:
+        conn.execute("ALTER TABLE trades ADD COLUMN stamp_tax REAL NOT NULL DEFAULT 0")
+    if cols and "transfer_fee" not in cols:
+        conn.execute("ALTER TABLE trades ADD COLUMN transfer_fee REAL NOT NULL DEFAULT 0")
+    if cols and "slippage_pct" not in cols:
+        conn.execute("ALTER TABLE trades ADD COLUMN slippage_pct REAL NOT NULL DEFAULT 0")
+    if cols and "fee_model_version" not in cols:
+        conn.execute(
+            "ALTER TABLE trades ADD COLUMN fee_model_version INTEGER NOT NULL DEFAULT 1"
+        )
 
     # daily_snapshots
     cols = _table_columns(conn, "daily_snapshots")
     if cols and "currency" not in cols:
         conn.execute("ALTER TABLE daily_snapshots ADD COLUMN currency TEXT NOT NULL DEFAULT 'RMB'")
+    # Sprint 18 P0-4：snapshot 也记录使用的 fee_model_version，便于后续诊断
+    if cols and "fee_model_version" not in cols:
+        conn.execute(
+            "ALTER TABLE daily_snapshots ADD COLUMN fee_model_version INTEGER NOT NULL DEFAULT 1"
+        )
 
     # 在所有列就位后再建依赖新列的索引
     conn.execute(
@@ -171,15 +196,36 @@ class PaperBroker:
         initial_cash: float = DEFAULT_INITIAL_CASH,
         commission: float = DEFAULT_COMMISSION,
         currency: str = "RMB",
+        *,
+        fee_model: FeeModel | None = None,
+        slippage_model: SlippageModel | None = None,
     ) -> None:
+        """模拟券商.
+
+        :param commission: 佣金率（仅 v1 兼容路径用；fee_model 传入后被忽略）。
+        :param fee_model: A 股费率模型（默认 v2：佣金 + 印花税 + 过户费 + 5 元最低）。
+            传 ``None`` + 默认 commission → 自动构造 v1 仅佣金模型，保证旧测试 / 老
+            回测在不传该参数时表现不变（fee_model_version=1）。
+        :param slippage_model: 滑点模型（默认 None = 无滑点，保持回测决定性）。
+            注意：传 None 时 trades.slippage_pct=0，不影响任何老路径。
+
+        Sprint 18 P0-4 升级：
+        - 默认行为不变（不传 fee_model 仍是 v1 仅佣金，等价于历史 commission 参数）
+        - 显式传入 ``fee_model=v2_fee_model()`` 后，新写入的 trades:
+            commission ≥ 5 元、stamp_tax/transfer_fee 单独存、fee_model_version=2
+        - 旧 trade 的 fee_model_version 保持 1（schema 默认值）
+        """
         if initial_cash < 0:
             raise ValueError(f"initial_cash 不能为负: {initial_cash}")
         if commission < 0 or commission > 1:
             raise ValueError(f"commission 必须在 [0, 1] 之间: {commission}")
 
         self.db_path = Path(db_path)
-        self.commission = commission
+        self.commission = commission  # 兼容字段，v1 路径用
         self.currency = currency
+        # 费用 / 滑点模型：未指定时构造 v1 仅佣金（兼容老行为，fee_model_version=1）
+        self.fee_model: FeeModel = fee_model or v1_fee_model(commission_rate=commission)
+        self.slippage_model: SlippageModel | None = slippage_model
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
         # 初始化表 + 首次写入初始资金；旧 db 同时跑一次结构升级
@@ -310,10 +356,17 @@ class PaperBroker:
         with closing(self._connect()) as conn:
             rows = conn.execute(
                 "SELECT id, code, name, side, price, qty, commission, "
-                "cash_delta, note, submitted_at, market, currency FROM trades "
+                "cash_delta, note, submitted_at, market, currency, "
+                "stamp_tax, transfer_fee, slippage_pct, fee_model_version "
+                "FROM trades "
                 "ORDER BY id DESC LIMIT ? OFFSET ?",
                 (max(0, limit), max(0, offset)),
             ).fetchall()
+
+        def _opt(r: sqlite3.Row, key: str, default: Any = 0) -> Any:
+            """老 schema row 缺列时返回 default."""
+            return r[key] if key in r.keys() and r[key] is not None else default
+
         return [
             Trade(
                 id=int(r["id"]),
@@ -328,6 +381,10 @@ class PaperBroker:
                 submitted_at=datetime.fromisoformat(r["submitted_at"]),
                 market=(r["market"] if "market" in r.keys() else None) or "ASHARE",
                 currency=(r["currency"] if "currency" in r.keys() else None) or "RMB",
+                stamp_tax=float(_opt(r, "stamp_tax", 0.0)),
+                transfer_fee=float(_opt(r, "transfer_fee", 0.0)),
+                slippage_pct=float(_opt(r, "slippage_pct", 0.0)),
+                fee_model_version=int(_opt(r, "fee_model_version", FEE_MODEL_V1)),
             )
             for r in rows
         ]
@@ -416,9 +473,23 @@ class PaperBroker:
                     f"A 股下单数量必须是 100 的整数倍且 ≥ 100，收到 {qty_f}"
                 )
 
-        gross = price * qty_f
-        commission = gross * self.commission
-        cash_delta = -(gross + commission) if side_norm == "BUY" else (gross - commission)
+        # ── 滑点：base price → fill price ── #
+        slippage_pct: float = 0.0
+        fill_price = price
+        if self.slippage_model is not None:
+            fill_price, slippage_pct = self.slippage_model.fill_price_with_pct(
+                code, side_norm, price, name=name,
+            )
+        gross = fill_price * qty_f
+
+        # ── 费用：佣金 + 印花税（SELL）+ 过户费 ── #
+        breakdown = self.fee_model.compute(side_norm, gross)
+        commission = breakdown.commission
+        stamp_tax = breakdown.stamp_tax
+        transfer_fee = breakdown.transfer_fee
+        total_fee = breakdown.total
+
+        cash_delta = -(gross + total_fee) if side_norm == "BUY" else (gross - total_fee)
         submitted_at = self._now_iso()
         today_str = self._today_str()
 
@@ -430,9 +501,10 @@ class PaperBroker:
             if side_norm == "BUY":
                 if cash_now + cash_delta < -1e-6:
                     raise InsufficientCash(
-                        f"BUY 需要 {gross + commission:.2f} 现金，账户仅有 {cash_now:.2f}"
+                        f"BUY 需要 {gross + total_fee:.2f} 现金，账户仅有 {cash_now:.2f}"
                     )
-                self._apply_buy(conn, code, name, qty_f, price, market, currency)
+                # 持仓成本用 fill_price（实际成交价，含滑点）
+                self._apply_buy(conn, code, name, qty_f, fill_price, market, currency)
                 # T+1：当日买入的部分进 qty 但**不**进 available_qty
                 if enforce_ashare_rules and is_ashare:
                     conn.execute(
@@ -465,16 +537,19 @@ class PaperBroker:
                 "UPDATE account SET value = value + ? WHERE key='cash'",
                 (cash_delta,),
             )
-            # 写流水
+            # 写流水（含 P0-4 新列：stamp_tax / transfer_fee / slippage_pct /
+            # fee_model_version；price 字段写 fill_price 而非 base_price，
+            # 表达"实际成交价"，与 cash_delta / cost basis 一致）
             cur = conn.execute(
                 "INSERT INTO trades (code, name, side, price, qty, commission, "
-                "cash_delta, note, submitted_at, market, currency) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "cash_delta, note, submitted_at, market, currency, "
+                "stamp_tax, transfer_fee, slippage_pct, fee_model_version) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     code,
                     name,
                     side_norm,
-                    price,
+                    fill_price,
                     qty_f,
                     commission,
                     cash_delta,
@@ -482,19 +557,28 @@ class PaperBroker:
                     submitted_at,
                     market,
                     currency,
+                    stamp_tax,
+                    transfer_fee,
+                    slippage_pct,
+                    self.fee_model.version,
                 ),
             )
             trade_id = int(cur.lastrowid or 0)
 
         logger.info(
-            "成交 %s %s(%s) %s @ %.4f comm=%.4f cash_delta=%+.2f [%s/%s]",
+            "成交 %s %s(%s) %s @ %.4f (slip=%+.3f%%) comm=%.4f stamp=%.4f "
+            "fee_total=%.4f cash_delta=%+.2f v%d [%s/%s]",
             side_norm,
             name,
             code,
             qty_f,
-            price,
+            fill_price,
+            slippage_pct * 100,
             commission,
+            stamp_tax,
+            total_fee,
             cash_delta,
+            self.fee_model.version,
             market,
             currency,
         )
@@ -503,7 +587,7 @@ class PaperBroker:
             code=code,
             name=name,
             side=side_norm,
-            price=price,
+            price=fill_price,
             qty=qty_f,
             commission=commission,
             cash_delta=cash_delta,
@@ -511,6 +595,10 @@ class PaperBroker:
             submitted_at=datetime.fromisoformat(submitted_at),
             market=market,
             currency=currency,
+            stamp_tax=stamp_tax,
+            transfer_fee=transfer_fee,
+            slippage_pct=slippage_pct,
+            fee_model_version=self.fee_model.version,
         )
 
     def _apply_buy(
@@ -607,13 +695,15 @@ class PaperBroker:
         with self._connect() as conn:
             conn.execute(
                 "INSERT INTO daily_snapshots (date, portfolio_value, cash, "
-                "positions_value, created_at, currency) VALUES (?, ?, ?, ?, ?, ?) "
+                "positions_value, created_at, currency, fee_model_version) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(date) DO UPDATE SET "
                 "portfolio_value = excluded.portfolio_value, "
                 "cash = excluded.cash, "
                 "positions_value = excluded.positions_value, "
                 "created_at = excluded.created_at, "
-                "currency = excluded.currency",
+                "currency = excluded.currency, "
+                "fee_model_version = excluded.fee_model_version",
                 (
                     snap_date,
                     portfolio_value,
@@ -621,6 +711,7 @@ class PaperBroker:
                     positions_value,
                     self._now_iso(),
                     self.currency,
+                    self.fee_model.version,
                 ),
             )
         return AccountSnapshot(

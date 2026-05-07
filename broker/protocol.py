@@ -41,6 +41,12 @@ class Trade:
     :param qty: 数量。A 股为整数（如 100 股），加密货币为浮点（如 0.0001 BTC）。
         类型 ``float`` 兼容两者；调用方应根据 :attr:`market` / :attr:`currency`
         决定显示精度。
+
+    Sprint 18 P0-4 升级（fee_model_version=2）：
+    :param stamp_tax: 印花税（仅 SELL 非 0）；旧 v1 trade 为 0
+    :param transfer_fee: 过户费；旧 v1 trade 为 0
+    :param slippage_pct: 滑点百分比（BUY 为正 / SELL 为负），signed；旧 v1 为 0
+    :param fee_model_version: 1=旧仅佣金；2=印花税+过户费+滑点
     """
 
     id: int
@@ -55,6 +61,11 @@ class Trade:
     submitted_at: datetime
     market: str = "ASHARE"  # 默认 A 股，向后兼容
     currency: str = "RMB"   # 计价币
+    # Sprint 18 P0-4
+    stamp_tax: float = 0.0
+    transfer_fee: float = 0.0
+    slippage_pct: float = 0.0
+    fee_model_version: int = 1
 
 
 @dataclass(frozen=True)
