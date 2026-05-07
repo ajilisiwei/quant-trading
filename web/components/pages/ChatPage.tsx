@@ -35,6 +35,9 @@ export default function ChatPage() {
   const [activeId, setActiveId] = useState<number | null>(null);
   const [input, setInput] = useState("");
   const [pendingError, setPendingError] = useState<string | null>(null);
+  // 仅在「首次加载」自动选中最近会话；后续用户主动 setActiveId(null)
+  // （如点击"新会话"）不应被这个 effect 反弹回去。
+  const didAutoSelectRef = useRef(false);
 
   const sessions = useQuery({
     queryKey: ["llm", "sessions", "qa"],
@@ -58,11 +61,16 @@ export default function ChatPage() {
     enabled: activeId !== null,
   });
 
-  // 自动选中第一条会话
+  // 自动选中第一条会话（仅首次加载）
   useEffect(() => {
-    if (activeId == null && sessions.data && sessions.data.items.length > 0) {
+    if (didAutoSelectRef.current) return;
+    if (!sessions.data) return; // 还没拉到，等下一轮
+    if (activeId == null && sessions.data.items.length > 0) {
       setActiveId(sessions.data.items[0].id);
     }
+    // 不论选中或会话列表为空，都把"已尝试自动选"状态固化，
+    // 避免用户点"新会话"清空 activeId 后被反弹回最近会话.
+    didAutoSelectRef.current = true;
   }, [sessions.data, activeId]);
 
   const ask = useMutation({
@@ -257,19 +265,23 @@ function SessionList({
   onArchive: (id: number) => void;
   onDelete: (id: number, title: string) => void;
 }) {
+  const isComposingNew = activeId === null;
   return (
     <Frame title="历史会话" meta={`${items.length}`}>
       <div className="px-2 pb-3 flex flex-col gap-2">
         <button
           type="button"
           onClick={onCreate}
+          aria-pressed={isComposingNew}
           className={cn(
-            "h-8 border border-dashed border-line-subtle hover:border-accent text-[12px] text-ink-tertiary hover:text-accent",
-            "flex items-center justify-center gap-1.5",
+            "h-8 border text-[12px] flex items-center justify-center gap-1.5 transition-colors",
+            isComposingNew
+              ? "border-accent text-accent bg-accent/[0.06]"
+              : "border-dashed border-line-subtle text-ink-tertiary hover:border-accent hover:text-accent",
           )}
         >
           <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
-          新会话
+          {isComposingNew ? "新会话（待输入）" : "新会话"}
         </button>
         {loading && <SectionSkeleton height={120} />}
         {!loading && items.length === 0 && (
