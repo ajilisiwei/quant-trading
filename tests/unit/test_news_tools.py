@@ -408,6 +408,10 @@ def _isolate_handler_caches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(h, "_SECTOR_NEWS_CACHE", fresh("sector_news", 30 * 60))
     monkeypatch.setattr(h, "_MACRO_NEWS_CACHE", fresh("macro_news", 60 * 60))
     monkeypatch.setattr(h, "_STOCK_NEWS_CACHE", fresh("stock_news", 60 * 60))
+    # Sprint 18 · 板块热点 / 业绩预告 / 公告
+    monkeypatch.setattr(h, "_HOT_SECTORS_CACHE", fresh("hot_sectors", 5 * 60))
+    monkeypatch.setattr(h, "_EARNINGS_CACHE", fresh("earnings_forecast", 4 * 3600))
+    monkeypatch.setattr(h, "_ANNOUNCE_CACHE", fresh("stock_announcements", 30 * 60))
 
 
 class TestHandlers:
@@ -507,6 +511,10 @@ class TestRegistry:
             "get_sector_news",
             "get_macro_news",
             "get_stock_news",
+            # Sprint 18
+            "get_hot_sectors",
+            "get_earnings_forecast",
+            "get_stock_announcements",
         ]:
             assert name in ALL_TOOLS, f"工具 {name} 未注册"
 
@@ -517,3 +525,212 @@ class TestRegistry:
         # 缺 code
         r = execute_tool(ToolCall(id="x", name="get_company_financials", arguments={}))
         assert "error" in r
+
+
+# ---------------------------------------------------------------------- #
+# Sprint 18 · 板块热点 / 业绩预告 / 公告分类
+# ---------------------------------------------------------------------- #
+class TestSprint18:
+    def test_classify_announcement_categories(self) -> None:
+        """7 大类分类规则覆盖最常见公告类型."""
+        from data.news_fetcher import _classify_announcement
+
+        cases = [
+            ("年度报告", "2025年年度报告", "财报"),
+            ("披露报表", "H股公告：翌日披露报表", "财报"),
+            ("分红", "权益分派实施公告", "分红配股"),
+            ("回购", "回购股份方案", "分红配股"),
+            ("减持", "股东减持股份计划公告", "股东变动"),
+            ("解禁", "首次公开发行限售股解禁公告", "股东变动"),
+            ("停牌", "重大事项停牌公告", "重大事项"),
+            ("收购", "重大资产收购报告书", "重大事项"),
+            ("董事会", "第七届董事会第三十六次会议决议公告", "人事变动"),
+            ("调研", "投资者关系活动记录表", "调研活动"),
+            ("无关", "公司日常经营简讯", "其他"),
+        ]
+        for ntype, title, expected in cases:
+            got = _classify_announcement(ntype, title)
+            assert got == expected, (
+                f"分类错误: ({ntype}, {title}) 期望 {expected} 实际 {got}"
+            )
+
+    def test_get_hot_sectors_invalid_kind(self) -> None:
+        from llm.tools.handlers import get_hot_sectors
+
+        r = get_hot_sectors({"kind": "wrong"})
+        assert "error" in r
+
+    def test_get_hot_sectors_caches(self) -> None:
+        """两次调用，handler 应当只穿透 fetcher 一次."""
+        from llm.tools.handlers import get_hot_sectors
+
+        calls = {"n": 0}
+
+        def fake_fetch(kind: str = "both", top: int = 10) -> dict:
+            calls["n"] += 1
+            return {
+                "industry": {"label": "行业", "total_count": 80, "top": [], "bottom": []},
+                "as_of": "2026-05-06 14:00",
+                "source": "x",
+            }
+
+        with patch.object(news_fetcher, "fetch_hot_sectors", side_effect=fake_fetch):
+            get_hot_sectors({"kind": "industry", "top": 5})
+            get_hot_sectors({"kind": "industry", "top": 5})
+
+        assert calls["n"] == 1, "缓存未生效"
+
+    def test_get_earnings_forecast_invalid_code(self) -> None:
+        from llm.tools.handlers import get_earnings_forecast
+
+        r = get_earnings_forecast({"code": "abc"})
+        assert "error" in r
+
+    def test_get_earnings_forecast_invalid_period(self) -> None:
+        from llm.tools.handlers import get_earnings_forecast
+
+        r = get_earnings_forecast({"period": "2026Q1"})  # 非 YYYYMMDD
+        assert "error" in r
+
+    def test_get_earnings_forecast_passes_args(self) -> None:
+        from llm.tools.handlers import get_earnings_forecast
+
+        captured: dict[str, Any] = {}
+
+        def fake_fetch(code: str | None = None, period: str | None = None) -> dict:
+            captured["code"] = code
+            captured["period"] = period
+            return {"period": period, "code": code, "forecasts": [], "flash_reports": []}
+
+        with patch.object(news_fetcher, "fetch_earnings_forecast", side_effect=fake_fetch):
+            get_earnings_forecast({"code": "601866", "period": "20260331"})
+
+        assert captured == {"code": "601866", "period": "20260331"}
+
+    def test_get_stock_announcements_invalid_code(self) -> None:
+        from llm.tools.handlers import get_stock_announcements
+
+        r = get_stock_announcements({"code": "abc"})
+        assert "error" in r
+
+    def test_get_stock_announcements_invalid_category(self) -> None:
+        from llm.tools.handlers import get_stock_announcements
+
+        r = get_stock_announcements({"code": "601866", "category": "美股财报"})
+        assert "error" in r
+
+    def test_get_stock_announcements_caches_per_args(self) -> None:
+        """同 code/days/category 命中缓存；变了 days 走新调用."""
+        from llm.tools.handlers import get_stock_announcements
+
+        calls = {"n": 0}
+
+        def fake_fetch(code, days=30, category=None):
+            calls["n"] += 1
+            return {"code": code, "days": days, "items": [], "by_category": {}}
+
+        with patch.object(
+            news_fetcher, "fetch_stock_announcements", side_effect=fake_fetch
+        ):
+            get_stock_announcements({"code": "601866", "days": 30})
+            get_stock_announcements({"code": "601866", "days": 30})  # cache hit
+            get_stock_announcements({"code": "601866", "days": 60})  # new
+
+        assert calls["n"] == 2
+
+    def test_fetch_stock_announcements_cninfo_classifies_and_filters(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """巨潮 cninfo 路径：分类 + category 筛选；em fallback 不应触发."""
+        from data import news_fetcher
+
+        cninfo_df = pd.DataFrame([
+            {
+                "公告标题": "中远海发2026年第一季度报告",
+                "公告时间": "2026-04-30",
+                "公告类型": "季度报告",
+                "公告链接": "http://example.com/q1",
+            },
+            {
+                "公告标题": "股东减持股份计划公告",
+                "公告时间": "2026-04-25",
+                "公告类型": "股东变动",
+                "公告链接": "http://example.com/reduce",
+            },
+            {
+                "公告标题": "重大资产收购公告",
+                "公告时间": "2026-04-28",
+                "公告类型": "重大事项",
+                "公告链接": "http://example.com/m",
+            },
+        ])
+        em_calls: dict[str, int] = {"n": 0}
+
+        def fake_disclosure(*args, **kwargs):
+            return cninfo_df
+
+        def fake_notice(symbol, date):
+            em_calls["n"] += 1  # cninfo 非空时不应被调用
+            return pd.DataFrame()
+
+        import akshare as ak
+        monkeypatch.setattr(ak, "stock_zh_a_disclosure_report_cninfo", fake_disclosure)
+        monkeypatch.setattr(ak, "stock_notice_report", fake_notice)
+
+        out = news_fetcher.fetch_stock_announcements("601866", days=30)
+        titles = [it["title"] for it in out["items"]]
+        # cninfo 非空 → em fallback 不执行
+        assert em_calls["n"] == 0
+        # 三类各分对
+        cats = {it["title"]: it["category"] for it in out["items"]}
+        assert cats["中远海发2026年第一季度报告"] == "财报"
+        assert cats["股东减持股份计划公告"] == "股东变动"
+        assert cats["重大资产收购公告"] == "重大事项"
+        # by_category 聚合正确
+        assert out["by_category"]["重大事项"] >= 1
+        assert "重大资产收购公告" in titles
+
+        # category 筛选只返回该类
+        out2 = news_fetcher.fetch_stock_announcements(
+            "601866", days=30, category="股东变动",
+        )
+        assert all(it["category"] == "股东变动" for it in out2["items"])
+        assert any("减持" in it["title"] for it in out2["items"])
+
+    def test_fetch_stock_announcements_em_fallback_when_cninfo_empty(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """巨潮无数据时 fallback 到东财，且必须按 code 过滤."""
+        from data import news_fetcher
+
+        em_df = pd.DataFrame([
+            {
+                "代码": "601866",
+                "公告标题": "重大资产收购公告",
+                "公告类型": "重大事项",
+                "公告日期": "2026-04-28",
+                "网址": "http://em.com/m",
+            },
+            {
+                "代码": "999999",  # 别的股票，必须被过滤
+                "公告标题": "无关公告",
+                "公告类型": "其他",
+                "公告日期": "2026-04-28",
+                "网址": "",
+            },
+        ])
+
+        def fake_disclosure(*args, **kwargs):
+            return pd.DataFrame()  # 空 → 触发 fallback
+
+        def fake_notice(symbol, date):
+            return em_df
+
+        import akshare as ak
+        monkeypatch.setattr(ak, "stock_zh_a_disclosure_report_cninfo", fake_disclosure)
+        monkeypatch.setattr(ak, "stock_notice_report", fake_notice)
+
+        out = news_fetcher.fetch_stock_announcements("601866", days=30)
+        titles = [it["title"] for it in out["items"]]
+        assert "重大资产收购公告" in titles
+        assert "无关公告" not in titles  # 别的股票被过滤

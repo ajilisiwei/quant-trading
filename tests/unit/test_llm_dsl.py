@@ -358,7 +358,7 @@ def test_tool_arg_validation_fails_gracefully():
 
 @pytest.mark.unit
 def test_all_tools_registered():
-    """Sprint 12 (10) + Sprint 15 M3 (5) + Sprint 16-B (5) = 20."""
+    """Sprint 12 (10) + Sprint 15 M3 (5) + Sprint 16-B (5) + Sprint 18 (3) = 23."""
 
     from llm.tools.registry import ALL_TOOLS
 
@@ -386,6 +386,10 @@ def test_all_tools_registered():
         "get_sector_news",
         "get_macro_news",
         "get_stock_news",
+        # Sprint 18 板块热点 / 业绩预告 / 重大公告
+        "get_hot_sectors",
+        "get_earnings_forecast",
+        "get_stock_announcements",
     }
     assert set(ALL_TOOLS) == expected
 

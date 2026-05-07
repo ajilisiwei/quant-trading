@@ -12,6 +12,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+import pandas as pd
+
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------- #
@@ -22,14 +24,60 @@ def _err(source: str, msg: str) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------- #
-# 1. get_quote —— 拉某股最新行情（用最近一条 daily K）
+# 1. get_quote —— 拉某股最新行情（盘中优先用今日 intraday 5min 末值，
+#    收盘后回落到 daily K；解决「今天 14:00 查到的还是昨天/上个交易日收盘价」问题）
 # ---------------------------------------------------------------------- #
+def _today_intraday_ohlcv(code: str, period: str = "5min") -> dict[str, Any] | None:
+    """读取 ``data/intraday/{period}/{code}.parquet`` 的"今天"全部 bars，
+    聚合成单条 OHLCV；无今日数据返回 None.
+
+    用 utils.clock.today() 而不是 datetime.now()，方便测试时切虚拟时钟。
+    """
+    try:
+        from utils.clock import today as clock_today
+        from config import settings as settings_mod
+
+        base = settings_mod.get_settings().data_dir
+        path = base / "intraday" / period / f"{code}.parquet"
+        if not path.exists():
+            return None
+        df = pd.read_parquet(path, columns=["date", "open", "high", "low", "close", "volume"])
+        if df.empty:
+            return None
+        # date 列里既可能是 datetime 也可能是 string
+        df["_d"] = pd.to_datetime(df["date"], errors="coerce")
+        today = pd.Timestamp(clock_today())
+        today_df = df[df["_d"].dt.date == today.date()]
+        if today_df.empty:
+            return None
+        last = today_df.iloc[-1]
+        return {
+            "date": str(last["_d"]).split(".")[0],  # ISO with HH:MM:SS
+            "open": float(today_df.iloc[0]["open"]),
+            "high": float(today_df["high"].max()),
+            "low": float(today_df["low"].min()),
+            "close": float(last["close"]),
+            "volume": int(today_df["volume"].sum()),
+            "bars_count": int(len(today_df)),
+        }
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("_today_intraday_ohlcv(%s) 跳过: %s", code, exc)
+        return None
+
+
 def get_quote(args: dict[str, Any]) -> dict[str, Any]:
+    """单股最新行情：盘中优先 intraday 5min 末值，盘后回落 daily 最后一根.
+
+    返回字段同前；新增 ``intraday`` 子对象（仅当用了 intraday 时存在）+
+    ``stale_daily`` 标记（True = daily 缓存还没今天的 EOD bar，``date`` 已是今天的 intraday）.
+    """
+    import pandas as _pd
     code = str(args.get("code", "")).strip()
     if not code or not code.isdigit() or len(code) != 6:
         return _err("get_quote", f"非法 code: {code!r}（需 6 位数字）")
     try:
         from data.storage import get_stock_path, load_dataframe, stock_data_exists
+        from utils.clock import today as clock_today
 
         if not stock_data_exists(code):
             return _err("get_quote", f"未缓存代码 {code} —— 先在行情页拉取")
@@ -37,21 +85,67 @@ def get_quote(args: dict[str, Any]) -> dict[str, Any]:
         if df.empty:
             return _err("get_quote", "数据为空")
         last = df.iloc[-1]
-        prev_close = float(df.iloc[-2]["close"]) if len(df) >= 2 else float(last["close"])
-        change = float(last["close"]) - prev_close
+
+        # 默认用 daily 最后一行
+        out_date = str(last["date"])[:10]
+        out_open = float(last["open"])
+        out_high = float(last["high"])
+        out_low = float(last["low"])
+        out_close = float(last["close"])
+        out_volume = int(last.get("volume", 0))
+        prev_close = float(df.iloc[-2]["close"]) if len(df) >= 2 else out_close
+        source = f"data/daily/{code}.parquet (last row)"
+        intraday_block: dict[str, Any] | None = None
+        stale_daily = False
+
+        # 如果 daily 最后一根早于今天（EOD 未出 / 节假日），尝试拼今日 intraday
+        last_daily_date = _pd.to_datetime(out_date).date()
+        today_date = clock_today()
+        if last_daily_date < today_date:
+            intra = _today_intraday_ohlcv(code)
+            if intra is not None:
+                # daily 还没今天 → 用 intraday 当"今天"
+                # change 仍然 vs daily 最后一根（即上一交易日收盘）
+                stale_daily = True
+                prev_close = out_close
+                out_date = intra["date"][:10]
+                out_open = intra["open"]
+                out_high = intra["high"]
+                out_low = intra["low"]
+                out_close = intra["close"]
+                out_volume = intra["volume"]
+                intraday_block = {
+                    "as_of": intra["date"],          # 含 HH:MM:SS
+                    "bars_count": intra["bars_count"],
+                    "vs_prev_close_pct": round(
+                        (intra["close"] - prev_close) / prev_close * 100
+                        if prev_close else 0.0,
+                        3,
+                    ),
+                }
+                source = (
+                    f"data/intraday/5min/{code}.parquet (今日聚合) "
+                    f"+ data/daily/{code}.parquet (prev_close)"
+                )
+
+        change = out_close - prev_close
         change_pct = (change / prev_close * 100) if prev_close else 0.0
-        return {
+        result: dict[str, Any] = {
             "code": code,
-            "date": str(last["date"])[:10],
-            "open": round(float(last["open"]), 4),
-            "high": round(float(last["high"]), 4),
-            "low": round(float(last["low"]), 4),
-            "close": round(float(last["close"]), 4),
-            "volume": int(last.get("volume", 0)),
+            "date": out_date,
+            "open": round(out_open, 4),
+            "high": round(out_high, 4),
+            "low": round(out_low, 4),
+            "close": round(out_close, 4),
+            "volume": int(out_volume),
             "change": round(change, 4),
             "change_pct": round(change_pct, 3),
-            "source": f"data/daily/{code}.parquet (last row)",
+            "source": source,
+            "stale_daily": stale_daily,
         }
+        if intraday_block is not None:
+            result["intraday"] = intraday_block
+        return result
     except Exception as exc:  # noqa: BLE001
         logger.exception("get_quote 失败")
         return _err("get_quote", f"内部异常: {exc!s}")
@@ -66,8 +160,10 @@ def get_kline(args: dict[str, Any]) -> dict[str, Any]:
     days = max(5, min(days, 720))
     if not code or not code.isdigit() or len(code) != 6:
         return _err("get_kline", f"非法 code: {code!r}")
+    import pandas as _pd
     try:
         from data.storage import get_stock_path, load_dataframe, stock_data_exists
+        from utils.clock import today as clock_today
 
         if not stock_data_exists(code):
             return _err("get_kline", f"未缓存代码 {code}")
@@ -85,11 +181,36 @@ def get_kline(args: dict[str, Any]) -> dict[str, Any]:
             }
             for _, row in df.iterrows()
         ]
+
+        # 盘中拼接今天的 intraday 聚合（与 get_quote 同源），避免 K 线最后一根停在
+        # 上一个交易日，AI 算「近 60 日走势 当前 X 元」时拿到旧价
+        synthesized = False
+        last_date_in_kline = items[-1]["date"] if items else ""
+        today_iso = clock_today().isoformat()
+        if last_date_in_kline < today_iso:
+            intra = _today_intraday_ohlcv(code)
+            if intra is not None:
+                items.append(
+                    {
+                        "date": today_iso,
+                        "open": round(intra["open"], 4),
+                        "high": round(intra["high"], 4),
+                        "low": round(intra["low"], 4),
+                        "close": round(intra["close"], 4),
+                        "volume": intra["volume"],
+                        "synthesized_from_intraday": True,
+                    }
+                )
+                synthesized = True
         return {
             "code": code,
             "days": len(items),
             "items": items,
-            "source": f"data/daily/{code}.parquet (last {days} rows)",
+            "source": (
+                f"data/daily/{code}.parquet (last {days} rows)"
+                + (" + 今日 intraday 聚合" if synthesized else "")
+            ),
+            "intraday_appended": synthesized,
         }
     except Exception as exc:  # noqa: BLE001
         logger.exception("get_kline 失败")
@@ -846,6 +967,12 @@ _INFO_CACHE = JSONCache("company_info", ttl_seconds=24 * 3600)
 _SECTOR_NEWS_CACHE = JSONCache("sector_news", ttl_seconds=30 * 60)
 _MACRO_NEWS_CACHE = JSONCache("macro_news", ttl_seconds=60 * 60)
 _STOCK_NEWS_CACHE = JSONCache("stock_news", ttl_seconds=60 * 60)
+# Sprint 18 · 板块热点（盘中变化快，5min 缓存即可）
+_HOT_SECTORS_CACHE = JSONCache("hot_sectors", ttl_seconds=5 * 60)
+# 业绩预告（季度发布，4h 缓存）
+_EARNINGS_CACHE = JSONCache("earnings_forecast", ttl_seconds=4 * 3600)
+# 重大公告（30min 缓存：盘中也可能新出公告）
+_ANNOUNCE_CACHE = JSONCache("stock_announcements", ttl_seconds=30 * 60)
 
 
 def _validate_code(args: dict[str, Any], tool: str) -> tuple[str, dict[str, Any] | None]:
@@ -957,3 +1084,98 @@ def get_stock_news(args: dict[str, Any]) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         logger.exception("get_stock_news 失败")
         return _err("get_stock_news", f"AKShare 调用失败: {exc!s}")
+
+
+# ====================================================================== #
+# Sprint 18 · 板块热点 / 业绩预告 / 重大公告
+# ====================================================================== #
+def get_hot_sectors(args: dict[str, Any]) -> dict[str, Any]:
+    """全市场板块涨跌排行 + 资金流入榜（行业 + 概念）."""
+    kind = str(args.get("kind", "both")).strip().lower() or "both"
+    if kind not in {"industry", "concept", "both"}:
+        return _err("get_hot_sectors", f"非法 kind: {kind!r}（仅 industry/concept/both）")
+    try:
+        top = int(args.get("top", 10))
+    except (TypeError, ValueError):
+        top = 10
+    top = max(3, min(top, 30))
+
+    cache_key = f"{kind}__{top}"
+    try:
+        from data import news_fetcher
+
+        return _HOT_SECTORS_CACHE.get_or_fetch(
+            cache_key,
+            lambda: news_fetcher.fetch_hot_sectors(kind=kind, top=top),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("get_hot_sectors 失败")
+        return _err("get_hot_sectors", f"AKShare 调用失败: {exc!s}")
+
+
+def get_earnings_forecast(args: dict[str, Any]) -> dict[str, Any]:
+    """业绩预告 + 业绩快报（最近一期）.
+
+    args:
+        code (optional): 6 位股票代码；不传 = 全市场最新一批
+        period (optional): YYYYMMDD 季度末；不传 = 自动推断
+    """
+    raw_code = str(args.get("code") or "").strip()
+    if raw_code:
+        if not raw_code.isdigit() or len(raw_code) != 6:
+            return _err("get_earnings_forecast", f"非法 code: {raw_code!r}（需 6 位数字）")
+    code = raw_code or None
+    raw_period = str(args.get("period") or "").strip()
+    if raw_period and (not raw_period.isdigit() or len(raw_period) != 8):
+        return _err(
+            "get_earnings_forecast",
+            f"非法 period: {raw_period!r}（需 YYYYMMDD 格式）",
+        )
+    period = raw_period or None
+
+    cache_key = f"{code or 'all'}__{period or 'auto'}"
+    try:
+        from data import news_fetcher
+
+        return _EARNINGS_CACHE.get_or_fetch(
+            cache_key,
+            lambda: news_fetcher.fetch_earnings_forecast(code=code, period=period),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("get_earnings_forecast 失败")
+        return _err("get_earnings_forecast", f"AKShare 调用失败: {exc!s}")
+
+
+def get_stock_announcements(args: dict[str, Any]) -> dict[str, Any]:
+    """近 N 天单只股票重大公告（按 7 大类聚合：财报 / 分红配股 / 股东变动 /
+    重大事项 / 人事变动 / 调研活动 / 其他）."""
+    code, err = _validate_code(args, "get_stock_announcements")
+    if err:
+        return err
+    try:
+        days = int(args.get("days", 30))
+    except (TypeError, ValueError):
+        days = 30
+    days = max(1, min(days, 180))
+    category = str(args.get("category") or "").strip() or None
+    if category and category not in {
+        "财报", "分红配股", "股东变动", "重大事项", "人事变动", "调研活动", "其他",
+    }:
+        return _err(
+            "get_stock_announcements",
+            f"非法 category: {category!r}（仅 财报/分红配股/股东变动/重大事项/人事变动/调研活动/其他）",
+        )
+
+    cache_key = f"{code}__{days}__{category or 'all'}"
+    try:
+        from data import news_fetcher
+
+        return _ANNOUNCE_CACHE.get_or_fetch(
+            cache_key,
+            lambda: news_fetcher.fetch_stock_announcements(
+                code, days=days, category=category,
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("get_stock_announcements 失败")
+        return _err("get_stock_announcements", f"AKShare 调用失败: {exc!s}")

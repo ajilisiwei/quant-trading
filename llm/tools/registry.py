@@ -450,6 +450,106 @@ ALL_TOOLS: dict[str, ToolEntry] = {
         },
         handler=h.get_stock_news,
     ),
+    # ------------------------------------------------------------------ #
+    # Sprint 18 · 板块热点 / 业绩预告 / 重大公告
+    # ------------------------------------------------------------------ #
+    "get_hot_sectors": make_tool(
+        id="get_hot_sectors",
+        description=(
+            "**全市场**板块涨跌排行 + 资金流入榜（行业 + 概念两类）。"
+            "用户问「今天哪些板块涨得好」「热门概念」「机构在炒什么」时**必须调用**，"
+            "返回 top N 涨幅、bottom N 跌幅、领涨股、净流入资金。"
+            "禁止凭训练记忆回答板块行情，必须当场拉。"
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": ["industry", "concept", "both"],
+                    "default": "both",
+                    "description": "industry=行业板块；concept=概念板块；both=两个都拉",
+                },
+                "top": {
+                    "type": "integer",
+                    "minimum": 3,
+                    "maximum": 30,
+                    "default": 10,
+                    "description": "每类返回 top N 涨幅 + bottom N 跌幅",
+                },
+            },
+            "required": [],
+            "additionalProperties": False,
+        },
+        handler=h.get_hot_sectors,
+    ),
+    "get_earnings_forecast": make_tool(
+        id="get_earnings_forecast",
+        description=(
+            "拉取**最近一期**业绩预告 + 业绩快报。"
+            "用户问「业绩预增」「净利润同比」「业绩预告」「这家公司业绩怎么样」时调用。"
+            "传 code = 单股；不传 = 全市场最新一批（披露季节非常有用）。"
+            "返回 预告类型（预增/预减/扭亏/首亏/续亏）+ 变动幅度 + 原因摘要。"
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "pattern": "^[0-9]{6}$",
+                    "description": "6 位股票代码（可选；不传 = 全市场）",
+                },
+                "period": {
+                    "type": "string",
+                    "pattern": "^[0-9]{8}$",
+                    "description": (
+                        "YYYYMMDD 季度末（可选；不传 = 自动推断最近一期，"
+                        "如 20260331 = 一季报、20260630 = 半年报）"
+                    ),
+                },
+            },
+            "required": [],
+            "additionalProperties": False,
+        },
+        handler=h.get_earnings_forecast,
+    ),
+    "get_stock_announcements": make_tool(
+        id="get_stock_announcements",
+        description=(
+            "近 N 天单只股票**重大公告**，按 7 大类聚合："
+            "财报 / 分红配股 / 股东变动 / 重大事项（停复牌/ST/收购/控股权）/ "
+            "人事变动 / 调研活动 / 其他。"
+            "用户问「最近有什么公告」「股东减持没」「收购重组」「有没有 ST 风险」时调用，"
+            "覆盖比 ``get_stock_news`` 的合并视图更结构化（每条带 ``category`` 字段）。"
+        ),
+        schema={
+            "type": "object",
+            "properties": {
+                "code": {
+                    "type": "string",
+                    "pattern": "^[0-9]{6}$",
+                    "description": "6 位股票代码",
+                },
+                "days": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 180,
+                    "default": 30,
+                },
+                "category": {
+                    "type": "string",
+                    "enum": [
+                        "财报", "分红配股", "股东变动", "重大事项",
+                        "人事变动", "调研活动", "其他",
+                    ],
+                    "description": "可选；只看某一类（不传 = 全部）",
+                },
+            },
+            "required": ["code"],
+            "additionalProperties": False,
+        },
+        handler=h.get_stock_announcements,
+    ),
 }
 
 

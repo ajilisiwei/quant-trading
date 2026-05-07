@@ -292,32 +292,70 @@ def fetch_company_info(code: str) -> dict[str, Any]:
     return out
 
 
-def _resolve_concepts_for_code(code: str) -> list[str]:
-    """通过 ``stock_board_concept_cons_em`` 反查 code 所在概念.
+# 进程级缓存：board 名 → 成分股 set（一次拉满，全部股票共享）
+# AKShare stock_board_concept_cons_em(name) 单次只能查一个板块；不同股票
+# 都遍历全表是 O(N_concepts × M_stocks)，应该把全表预加载成 inverse index.
+_CONCEPT_INDEX_CACHE: dict[str, set[str]] | None = None
+_CONCEPT_INDEX_BUILT_AT: float = 0.0
+_CONCEPT_INDEX_TTL_SEC: float = 24 * 3600  # 24h
+# 反查最多扫描的板块数（按热度排序的前 N 个，控制单次请求总耗时）
+_CONCEPT_LOOKUP_MAX_BOARDS = 40
+# 单个板块成分查询超时跳过（避免单板块卡死整轮）
+_CONCEPT_PER_BOARD_TIMEOUT_SEC = 3.0
 
-    完整全表 cost 略高，但每天只跑一次（24h 缓存兜在外层 JSONCache）.
+
+def _build_concept_index() -> dict[str, set[str]]:
+    """预扫前 N 个概念板块，构建 ``board_name -> {code1, code2, ...}`` 索引.
+
+    一次扫描的所有股票共享，且 24h 内复用。worst case 一次扫 40 板块 ~10s，
+    比 N 只股票 × 80 板块（30s × N）快得多.
     """
+    import time
     import akshare as ak
 
-    concepts: list[str] = []
+    index: dict[str, set[str]] = {}
     try:
         all_concepts = ak.stock_board_concept_name_em()
     except Exception:  # noqa: BLE001
-        return concepts
+        return index
     if all_concepts is None or all_concepts.empty:
-        return concepts
+        return index
     name_col = "板块名称" if "板块名称" in all_concepts.columns else all_concepts.columns[0]
-    for name in all_concepts[name_col].head(80):  # 只查前 80 个最热概念，避免 N+1 时间爆炸
+    deadline_total = time.monotonic() + 30.0  # 总预算 30 秒，超时直接停
+    for name in all_concepts[name_col].head(_CONCEPT_LOOKUP_MAX_BOARDS):
+        if time.monotonic() > deadline_total:
+            logger.warning("_build_concept_index 超时 30s，已扫 %d 个板块", len(index))
+            break
         try:
             cons = ak.stock_board_concept_cons_em(symbol=str(name))
             if cons is None or cons.empty:
                 continue
             code_col = "代码" if "代码" in cons.columns else cons.columns[0]
-            if code in cons[code_col].astype(str).values:
-                concepts.append(str(name))
+            index[str(name)] = set(cons[code_col].astype(str).tolist())
         except Exception:  # noqa: BLE001
             continue
-    return concepts
+    return index
+
+
+def _resolve_concepts_for_code(code: str) -> list[str]:
+    """O(1) 反查 ``code`` 所在的概念板块（基于全局倒排索引）.
+
+    - 第一次调用预扫前 ``_CONCEPT_LOOKUP_MAX_BOARDS`` 个板块（~10s）
+    - 此后 24h 内同进程所有股票共享同一个 index → 几乎零开销
+    - 即使外层 JSONCache(company_info) 还没命中，也比之前的 N×80 调用快得多
+    """
+    global _CONCEPT_INDEX_CACHE, _CONCEPT_INDEX_BUILT_AT
+    import time
+
+    now = time.monotonic()
+    if (
+        _CONCEPT_INDEX_CACHE is None
+        or now - _CONCEPT_INDEX_BUILT_AT > _CONCEPT_INDEX_TTL_SEC
+    ):
+        _CONCEPT_INDEX_CACHE = _build_concept_index()
+        _CONCEPT_INDEX_BUILT_AT = now
+
+    return [name for name, codes in _CONCEPT_INDEX_CACHE.items() if code in codes]
 
 
 # ---------------------------------------------------------------------- #
@@ -582,13 +620,422 @@ def _fetch_disclosure(code: str, days: int) -> list[dict[str, Any]]:
     return out
 
 
+# ====================================================================== #
+# Sprint 18 · 板块热点 / 业绩预告 / 公告分类 (AI 问股第二批工具)
+# ====================================================================== #
+HOT_SECTORS_DEFAULT_TOP = 10
+ANNOUNCEMENT_MAX_ITEMS = 30
+
+
+# 公告分类映射 —— 把东财 / 巨潮的细分类目折叠成 7 个交易员关心的大类
+# 关键字按"类目从高到低优先级"排，第一个命中即归类（避免「股东大会决议」错判到股东变动）
+_ANNOUNCE_CATEGORY_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "财报",
+        (
+            "年度报告", "半年度报告", "季度报告", "业绩快报", "业绩预告",
+            "财务报告", "披露报表", "审计报告", "财务报表",
+        ),
+    ),
+    (
+        "分红配股",
+        (
+            "利润分配", "分红", "权益分派", "送转", "送股", "配股", "增发",
+            "可转债", "股权激励", "回购股份", "股份回购",
+        ),
+    ),
+    (
+        "股东变动",
+        (
+            "减持", "增持", "持股变动", "解禁", "限售", "股东户数",
+            "股东减持", "股东增持", "权益变动",
+        ),
+    ),
+    (
+        "重大事项",
+        (
+            "停牌", "复牌", "ST", "退市", "重大资产", "收购", "重组",
+            "控股权", "实际控制人", "诉讼", "仲裁", "破产", "处罚", "举报",
+            "重大合同", "募投项目",
+        ),
+    ),
+    (
+        "人事变动",
+        (
+            "人事", "任免", "聘任", "辞职", "选举", "高管", "独立董事",
+            "董事会", "监事会", "监事", "总经理", "董事长",
+        ),
+    ),
+    (
+        "调研活动",
+        ("调研", "投资者关系", "路演", "业绩说明会"),
+    ),
+)
+
+
+def _classify_announcement(notice_type: str, title: str) -> str:
+    """把公告标题/类型归到 7 大类。无匹配 → '其他'."""
+    hay = f"{notice_type or ''} {title or ''}"
+    for category, kws in _ANNOUNCE_CATEGORY_RULES:
+        if any(k in hay for k in kws):
+            return category
+    return "其他"
+
+
+# ---------------------------------------------------------------------- #
+# Tool 6: 全市场板块热点（行业 + 概念）
+# ---------------------------------------------------------------------- #
+def fetch_hot_sectors(kind: str = "both", top: int = HOT_SECTORS_DEFAULT_TOP) -> dict[str, Any]:
+    """全市场板块涨跌排行 + 龙头股.
+
+    :param kind: ``"industry"`` 行业板块 / ``"concept"`` 概念板块 / ``"both"``
+    :param top: 每个板块取 top N 涨幅 + bottom N 跌幅
+    :returns: ``{"industry": {top, bottom}, "concept": {top, bottom}, ...}``
+    """
+    import akshare as ak
+
+    top = max(3, min(int(top or HOT_SECTORS_DEFAULT_TOP), 30))
+    out: dict[str, Any] = {
+        "as_of": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "source": "akshare/stock_board_*_em",
+    }
+
+    fetchers: list[tuple[str, str, Any]] = []
+    if kind in ("industry", "both"):
+        fetchers.append(("industry", "行业", ak.stock_board_industry_name_em))
+    if kind in ("concept", "both"):
+        fetchers.append(("concept", "概念", ak.stock_board_concept_name_em))
+
+    for key, label, fn in fetchers:
+        try:
+            df = fn()
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("板块拉取失败 kind=%s: %s", key, exc)
+            out[key] = {"label": label, "error": str(exc)[:120], "top": [], "bottom": []}
+            continue
+        if df is None or df.empty:
+            out[key] = {"label": label, "top": [], "bottom": []}
+            continue
+        # AKShare 字段：板块名称 / 涨跌幅 / 总市值 / 上涨家数 / 下跌家数 / 领涨股票 / 领涨股票-涨跌幅
+        # 不同版本略有差异，做柔性映射
+        cols = list(df.columns)
+
+        def _col(*candidates: str) -> str | None:
+            for c in candidates:
+                if c in cols:
+                    return c
+            return None
+
+        c_name = _col("板块名称", "名称")
+        c_chg = _col("涨跌幅", "涨幅")
+        c_leader = _col("领涨股票", "龙头股")
+        c_leader_chg = _col("领涨股票-涨跌幅", "领涨股票涨跌幅")
+        c_up_n = _col("上涨家数")
+        c_down_n = _col("下跌家数")
+        c_amount = _col("总市值", "成交额")
+        if not c_name or not c_chg:
+            out[key] = {"label": label, "raw_cols": cols[:8], "top": [], "bottom": []}
+            continue
+
+        def _row_to_item(r: pd.Series) -> dict[str, Any]:
+            return {
+                "name": str(r.get(c_name)),
+                "change_pct": _safe_float(r.get(c_chg)),
+                "leader_stock": str(r.get(c_leader) or "") if c_leader else None,
+                "leader_change_pct": (
+                    _safe_float(r.get(c_leader_chg)) if c_leader_chg else None
+                ),
+                "up_count": _safe_int(r.get(c_up_n)) if c_up_n else None,
+                "down_count": _safe_int(r.get(c_down_n)) if c_down_n else None,
+            }
+
+        df = df.copy()
+        df["_chg"] = df[c_chg].apply(_safe_float)
+        df = df.dropna(subset=["_chg"])
+        df_sorted = df.sort_values("_chg", ascending=False)
+        out[key] = {
+            "label": label,
+            "total_count": int(len(df_sorted)),
+            "top": [_row_to_item(r) for _, r in df_sorted.head(top).iterrows()],
+            "bottom": [_row_to_item(r) for _, r in df_sorted.tail(top).iloc[::-1].iterrows()],
+        }
+
+    # 资金流补一份（best-effort，失败忽略）
+    try:
+        flow_df = ak.stock_sector_fund_flow_rank(indicator="今日", sector_type="行业资金流")
+        if flow_df is not None and not flow_df.empty:
+            cols = list(flow_df.columns)
+            c_name = "名称" if "名称" in cols else cols[1] if len(cols) > 1 else None
+            c_in = next(
+                (c for c in cols if "净流入" in c and ("额" in c or "亿" in c or "金额" in c)),
+                None,
+            )
+            if c_name and c_in:
+                flow_df = flow_df.copy()
+                flow_df["_in"] = flow_df[c_in].apply(_safe_float)
+                flow_df = flow_df.dropna(subset=["_in"]).sort_values("_in", ascending=False)
+                out["money_flow_top"] = [
+                    {
+                        "name": str(r[c_name]),
+                        "net_inflow": float(r["_in"]),
+                        "field": c_in,
+                    }
+                    for _, r in flow_df.head(top).iterrows()
+                ]
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("板块资金流可选项跳过: %s", exc)
+
+    return out
+
+
+def _safe_float(v: Any) -> float | None:
+    try:
+        if v is None or (isinstance(v, float) and pd.isna(v)):
+            return None
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _safe_int(v: Any) -> int | None:
+    f = _safe_float(v)
+    return int(f) if f is not None else None
+
+
+# ---------------------------------------------------------------------- #
+# Tool 7: 业绩预告 + 业绩快报（重大事件，财报中最敏感）
+# ---------------------------------------------------------------------- #
+_QUARTER_END_DATES_BY_MONTH = {
+    1: "1231", 2: "1231", 3: "1231", 4: "0331",
+    5: "0331", 6: "0331", 7: "0630", 8: "0630",
+    9: "0630", 10: "0930", 11: "0930", 12: "0930",
+}
+
+
+def _latest_disclosed_period() -> str:
+    """返回当下"已经能拉到预告/快报"的最近一个季度末，格式 YYYYMMDD.
+
+    A 股一季报最迟 4/30 披露，半年报 8/31，三季报 10/31，年报次年 4/30；
+    用 _QUARTER_END_DATES_BY_MONTH 的近似映射避免拉空表。
+    """
+    now = datetime.now()
+    md = _QUARTER_END_DATES_BY_MONTH[now.month]
+    year = now.year if md != "1231" or now.month == 1 else now.year - 1
+    if md == "1231" and now.month == 1:
+        year = now.year - 1
+    return f"{year}{md}"
+
+
+def fetch_earnings_forecast(
+    code: str | None = None,
+    period: str | None = None,
+) -> dict[str, Any]:
+    """拉取最近一期的 业绩预告 + 业绩快报.
+
+    :param code: 6 位股票代码（可选）；不传 = 全市场
+    :param period: ``YYYYMMDD`` 季度末（可选）；不传 = 自动推断最近一期
+    :returns: ``{"period", "forecasts": [...], "flash_reports": [...], ...}``
+    """
+    import akshare as ak
+
+    period = period or _latest_disclosed_period()
+    out: dict[str, Any] = {
+        "period": period,
+        "code": code,
+        "forecasts": [],
+        "flash_reports": [],
+        "source": "akshare/stock_yjyg_em + stock_yjkb_em",
+    }
+
+    # 业绩预告 stock_yjyg_em(date='YYYYMMDD')
+    try:
+        df = ak.stock_yjyg_em(date=period)
+        if df is not None and not df.empty:
+            if code:
+                df = df[df.get("股票代码", pd.Series(dtype=str)).astype(str) == code]
+            for _, r in df.head(40 if not code else 10).iterrows():
+                out["forecasts"].append(
+                    {
+                        "code": str(r.get("股票代码") or ""),
+                        "name": str(r.get("股票简称") or ""),
+                        "indicator": str(r.get("预测指标") or ""),
+                        "type": str(r.get("预告类型") or ""),  # 略增/预增/预减/扭亏/首亏/续亏
+                        "change_pct": _safe_float(r.get("业绩变动幅度")),
+                        "change_text": _truncate(str(r.get("业绩变动") or ""), 80),
+                        "reason": _truncate(str(r.get("业绩变动原因") or ""), 200),
+                        "publish_at": _isofy(r.get("公告日期")),
+                    }
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("业绩预告拉取失败 period=%s: %s", period, exc)
+        out["forecasts_error"] = str(exc)[:120]
+
+    # 业绩快报 stock_yjkb_em(date='YYYYMMDD')
+    try:
+        df = ak.stock_yjkb_em(date=period)
+        if df is not None and not df.empty:
+            if code:
+                df = df[df.get("股票代码", pd.Series(dtype=str)).astype(str) == code]
+            for _, r in df.head(40 if not code else 10).iterrows():
+                out["flash_reports"].append(
+                    {
+                        "code": str(r.get("股票代码") or ""),
+                        "name": str(r.get("股票简称") or ""),
+                        "revenue_yi": _safe_float(r.get("营业收入-营业收入") or r.get("营业收入")),
+                        "revenue_yoy_pct": _safe_float(
+                            r.get("营业收入-去年同期") or r.get("营业收入-同比增长")
+                        ),
+                        "net_profit_yi": _safe_float(
+                            r.get("净利润-净利润") or r.get("净利润")
+                        ),
+                        "net_profit_yoy_pct": _safe_float(
+                            r.get("净利润-同比增长") or r.get("净利润-去年同期")
+                        ),
+                        "publish_at": _isofy(r.get("公告日期") or r.get("最新公告日期")),
+                    }
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("业绩快报拉取失败 period=%s: %s", period, exc)
+        out["flash_reports_error"] = str(exc)[:120]
+
+    return out
+
+
+# ---------------------------------------------------------------------- #
+# Tool 8: 个股重大公告（按 7 大类分类）
+# ---------------------------------------------------------------------- #
+def fetch_stock_announcements(
+    code: str,
+    days: int = 30,
+    category: str | None = None,
+) -> dict[str, Any]:
+    """近 N 天个股公告，按类别分桶 + 高亮重大事项.
+
+    数据源优先级：
+        1. 巨潮 ``stock_zh_a_disclosure_report_cninfo``（带"公告时间"，最权威）
+        2. 东财 ``stock_notice_report``（每日全市场，反向过滤 code，作为补充）
+
+    :param code: 6 位股票代码
+    :param days: 回溯天数（1-180，默认 30）
+    :param category: 仅返回某一类（财报/分红配股/股东变动/重大事项/人事变动/调研活动/其他）
+    """
+    import akshare as ak
+
+    days = max(1, min(int(days or 30), 180))
+    today = datetime.now().date()
+    start = today - timedelta(days=days)
+
+    items: list[dict[str, Any]] = []
+    seen_titles: set[str] = set()
+
+    # 1. 巨潮 cninfo —— per-stock 接口，1 次调用即完整覆盖近 N 天，是首选
+    try:
+        try:
+            df = ak.stock_zh_a_disclosure_report_cninfo(
+                symbol=code,
+                market="沪深京",
+                start_date=start.strftime("%Y%m%d"),
+                end_date=today.strftime("%Y%m%d"),
+            )
+        except TypeError:
+            df = ak.stock_zh_a_disclosure_report_cninfo(symbol=code, market="沪深京")
+        if df is not None and not df.empty:
+            for _, r in df.iterrows():
+                title = str(r.get("公告标题") or r.get("title") or "").strip()
+                if not title or title in seen_titles:
+                    continue
+                pub = _isofy(r.get("公告时间") or r.get("公告日期"))
+                if pub and not _within_days(pub, days):
+                    continue
+                ntype = str(r.get("公告类型") or r.get("分类") or "").strip()
+                cat = _classify_announcement(ntype, title)
+                items.append(
+                    {
+                        "title": _truncate(title, 100),
+                        "publish_at": pub,
+                        "notice_type_raw": ntype or None,
+                        "category": cat,
+                        "source": "巨潮资讯",
+                        "url": str(r.get("公告链接") or ""),
+                    }
+                )
+                seen_titles.add(title)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("巨潮公告失败 %s: %s", code, exc)
+
+    # 2. 东财 stock_notice_report —— 全市场按日期，单次返回 ~400 行，14 天循环
+    #    + 全市场过滤到单股 → 极慢（30-60s）。仅在 cninfo 完全没数据时作兜底，
+    #    且只回溯最近 3 天避免拖死 LLM 工具调用 / uvicorn 连接.
+    if not items:
+        try:
+            for d in range(0, min(days, 3)):
+                day = (today - timedelta(days=d)).strftime("%Y%m%d")
+                try:
+                    df = ak.stock_notice_report(symbol="全部", date=day)
+                except Exception:  # noqa: BLE001
+                    continue
+                if df is None or df.empty:
+                    continue
+                code_col = "代码" if "代码" in df.columns else df.columns[0]
+                df = df[df[code_col].astype(str) == code]
+                if df.empty:
+                    continue
+                for _, r in df.iterrows():
+                    title = str(r.get("公告标题") or "").strip()
+                    if not title or title in seen_titles:
+                        continue
+                    pub = _isofy(r.get("公告日期"))
+                    ntype = str(r.get("公告类型") or "").strip()
+                    cat = _classify_announcement(ntype, title)
+                    items.append(
+                        {
+                            "title": _truncate(title, 100),
+                            "publish_at": pub,
+                            "notice_type_raw": ntype or None,
+                            "category": cat,
+                            "source": "东方财富",
+                            "url": str(r.get("网址") or ""),
+                        }
+                    )
+                    seen_titles.add(title)
+                    if len(items) >= ANNOUNCEMENT_MAX_ITEMS:
+                        break
+                if len(items) >= ANNOUNCEMENT_MAX_ITEMS:
+                    break
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("东财公告兜底失败 %s: %s", code, exc)
+
+    # 排序 + 类别筛选
+    items.sort(key=lambda x: x.get("publish_at") or "", reverse=True)
+    if category:
+        items = [it for it in items if it["category"] == category]
+
+    # 按类别聚合，便于 LLM / 前端区分
+    by_category: dict[str, int] = {}
+    for it in items:
+        by_category[it["category"]] = by_category.get(it["category"], 0) + 1
+
+    return {
+        "code": code,
+        "days": days,
+        "category_filter": category,
+        "items": items[:ANNOUNCEMENT_MAX_ITEMS],
+        "by_category": by_category,
+        "source": "akshare disclosure_cninfo + notice_report",
+    }
+
+
 __all__ = [
     "fetch_company_financials",
     "fetch_company_info",
     "fetch_sector_news",
     "fetch_macro_news",
     "fetch_stock_news",
+    "fetch_hot_sectors",
+    "fetch_earnings_forecast",
+    "fetch_stock_announcements",
     "SUMMARY_MAX_CHARS",
     "NEWS_MAX_ITEMS",
     "FINANCIAL_MAX_PERIODS",
+    "ANNOUNCEMENT_MAX_ITEMS",
 ]
