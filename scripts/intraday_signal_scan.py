@@ -151,13 +151,15 @@ def _scan_one_stock(
     target_time: datetime,
     strategies: list[dict[str, Any]],
     broker_lookup: Any,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, str]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, str, float | None]:
     """扫单只股票全部策略.
 
     :param broker_lookup: 当前默认 broker（用于推导 BrokerState）。可为 None
         (扫描时没账户上下文 → state 全空，相当于"假装空仓初次入场")
-    :returns: (passed_signals, blocked_signals, bars_used, status_tag)
+    :returns: (passed_signals, blocked_signals, bars_used, status_tag, last_close)
         status_tag in {"ok", "no_data", "warmup_short", "error"}
+        last_close: 最近一根 bar 的收盘价（用于 risk context 持仓估值）；
+                    no_data 时为 None
     """
     from strategies.dsl.evaluator import (
         BrokerState,
@@ -173,13 +175,14 @@ def _scan_one_stock(
         end_time=target_time,
     )
     if df.empty:
-        return [], [], 0, "no_data"
+        return [], [], 0, "no_data", None
 
+    last_close = float(df.iloc[-1]["close"])
     min_bars = MIN_WARMUP_BARS.get(granularity.value, 60)
     if len(df) < min_bars:
-        return [], [], len(df), "warmup_short"
+        return [], [], len(df), "warmup_short", last_close
 
-    # broker state（默认空仓，扫描时不绑定具体账户）
+    # broker state（取自传入 broker；为 None 时回落到空仓初始化）
     state = BrokerState()
     if broker_lookup is not None:
         try:
@@ -204,7 +207,7 @@ def _scan_one_stock(
                 "type": sig.side,  # BUY / SELL
                 "code": code,
                 "name": name,
-                "price": float(df.iloc[-1]["close"]),
+                "price": last_close,
                 "date": target_time.strftime("%Y-%m-%d"),
                 "strategy": strat["id"],
                 "reason": sig.reason or sig.label or "",
@@ -213,7 +216,7 @@ def _scan_one_stock(
             }
             passed.append(sig_dict)
 
-    return passed, blocked, len(df), "ok"
+    return passed, blocked, len(df), "ok", last_close
 
 
 def run(
@@ -286,8 +289,17 @@ def run(
         plan.mode, len(plan.targets), plan.total_pairs,
     )
 
-    # 3. broker（扫描层不绑定具体账户，state 默认空仓）
-    broker_lookup = None  # 后续可改为绑定 default account broker
+    # 3. broker（默认 paper account；用于派生 BrokerState + 构造 risk context）
+    broker_lookup: Any = None
+    try:
+        from broker import open_paper_broker
+
+        broker_lookup = open_paper_broker()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "intraday: 打开 paper broker 失败 → 使用空仓 state，风控将退化为无持仓上下文: %s",
+            exc,
+        )
 
     # 4. 扫描计划里的所有 (code, [strategies]) 对
     all_passed: list[dict[str, Any]] = []
@@ -296,6 +308,8 @@ def run(
     skipped_warmup = 0
     skipped_no_data = 0
     failed_codes: list[str] = []
+    # 把每只股票最新一根 bar 的收盘价收集起来 → 持仓估值用
+    prices: dict[str, float] = {}
 
     for target in plan.targets:
         code, name = target.code, target.name
@@ -312,7 +326,7 @@ def run(
             )
             continue
         try:
-            p, b, bars, status = _scan_one_stock(
+            p, b, bars, status, last_close = _scan_one_stock(
                 code=code,
                 name=name,
                 granularity=granularity,
@@ -321,6 +335,8 @@ def run(
                 broker_lookup=broker_lookup,
             )
             bars_loaded_total += bars
+            if last_close is not None:
+                prices[code] = last_close
             if status == "no_data":
                 skipped_no_data += 1
             elif status == "warmup_short":
@@ -332,17 +348,47 @@ def run(
             failed_codes.append(code)
             logger.warning("扫描 %s 失败: %s", code, exc)
 
-    # 5. 风控过滤
+    # 5. 为持仓中"未参与扫描"的股票补价（保证组合估值口径完整）
+    if broker_lookup is not None:
+        try:
+            from data.storage import get_data_date_range, get_stock_path
+
+            held_codes = {
+                code
+                for code in broker_lookup.get_positions(prices).keys()
+                if code not in prices
+            }
+            for code in held_codes:
+                try:
+                    rng = get_data_date_range(code)
+                    if not rng:
+                        continue
+                    df = pd.read_parquet(get_stock_path(code), columns=["date", "close"])
+                    if not df.empty:
+                        prices[code] = float(df.iloc[-1]["close"])
+                except Exception:  # noqa: BLE001
+                    continue
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("补持仓价失败（可忽略）: %s", exc)
+
+    # 6. 风控过滤（注入真实账户 risk context）
     try:
         from risk import filter_signals, load_risk_rules
 
         rules = load_risk_rules()
-        passed_filtered, blocked_filtered = filter_signals(all_passed, rules=rules)
+        context = (
+            broker_lookup.get_risk_context(prices)
+            if broker_lookup is not None
+            else None
+        )
+        passed_filtered, blocked_filtered = filter_signals(
+            all_passed, context=context, rules=rules
+        )
     except Exception as exc:  # noqa: BLE001
         logger.warning("风控过滤失败（视为全放行）: %s", exc)
         passed_filtered, blocked_filtered = all_passed, []
 
-    # 6. 当日同组合去重 — 只把"首发"信号 (code, type, strategy) 留下
+    # 7. 当日同组合去重 — 只把"首发"信号 (code, type, strategy) 留下
     #    避免单日条件长期为真时（如 close < 阈值）每根 5min bar 都重复触发 + 推送.
     #    见 docs/sprints/sprint-16-deployment.md 的「噪音抑制」章节.
     new_passed = _filter_already_seen_today(passed_filtered, target_time, "intraday")
@@ -350,7 +396,7 @@ def run(
         blocked_filtered + all_blocked, target_time, "intraday"
     )
 
-    # 7. 落库（kind=intraday）— 只落新组合
+    # 8. 落库（kind=intraday）— 只落新组合
     try:
         from signals.store import get_default_store
 
@@ -364,7 +410,7 @@ def run(
     except Exception as exc:  # noqa: BLE001
         logger.warning("写库失败: %s", exc)
 
-    # 8. 飞书推送（沙盒优先）— 只推新组合
+    # 9. 飞书推送（沙盒优先）— 只推新组合
     pushed = False
     suppressed = (
         len(passed_filtered) - len(new_passed)
