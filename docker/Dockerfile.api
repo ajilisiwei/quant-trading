@@ -54,6 +54,7 @@ RUN pip install --upgrade pip setuptools wheel \
 # ---------------------------------------------------------------------------- #
 # 项目代码层
 # ---------------------------------------------------------------------------- #
+COPY analytics ./analytics
 COPY api ./api
 COPY backtest ./backtest
 COPY broker ./broker
