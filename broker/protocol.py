@@ -2,18 +2,24 @@
 
 用 :class:`typing.Protocol` 做 duck typing，不强制继承 ABC。任何"长得像 broker"的对象
 都能被传给 ``daily_signal_scan`` 等流程使用，未来对接真实券商 API（华泰 PTrade /
-中信 Q-API / 盈透 IB Gateway 等）只需实现同一组方法。
+中信 Q-API / 盈透 IB Gateway / 同花顺 EasyTrader 等）只需实现同一组方法。
 
 主要方法：
 
 - ``get_cash()`` 当前可用现金
+- ``get_initial_cash()`` 账户初始资金（计算总收益基准）
 - ``get_positions(prices)`` 持仓字典（含市值，需要外部传入收盘价）
 - ``get_portfolio_value(prices)`` 组合净值 = 现金 + 总市值
 - ``get_daily_pnl_pct(prices)`` 当日组合盈亏百分比（依赖 :meth:`take_snapshot`）
 - ``get_risk_context(prices)`` 直接拼装为风控需要的 :class:`RiskContext`
 - ``submit_order(...)`` 模拟提交并立即按 price 成交
 - ``take_snapshot(prices, date)`` 当日净值快照，作为次日盈亏对比基线
+- ``release_t1_locks(today)`` A 股 T+1：释放昨日及更早买入的可卖持仓
 - ``list_trades(...)`` 历史成交流水
+
+Sprint 18 (P0-0) 升级：补全 ``get_initial_cash`` / ``release_t1_locks``
+两个 callers 实际依赖的方法。runtime_checkable 已开启，可用 ``isinstance``
+做契约校验。
 """
 
 from __future__ import annotations
@@ -76,6 +82,8 @@ class BrokerProtocol(Protocol):
     # ---- 查询 -------------------------------------------------------- #
     def get_cash(self) -> float: ...
 
+    def get_initial_cash(self) -> float: ...
+
     def get_positions(self, prices: dict[str, float]) -> dict[str, Position]: ...
 
     def get_portfolio_value(self, prices: dict[str, float]) -> float: ...
@@ -103,6 +111,13 @@ class BrokerProtocol(Protocol):
     def take_snapshot(
         self, prices: dict[str, float], date: str | None = None
     ) -> AccountSnapshot: ...
+
+    def release_t1_locks(self, today: str | None = None) -> int:
+        """A 股 T+1：把昨日及更早 BUY 的持仓数量加入 ``available_qty``.
+
+        返回实际释放的持仓只数（仅供日志 / 报表用）。
+        """
+        ...
 
 
 __all__ = [
