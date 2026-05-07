@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,7 @@ from data.storage import (
     save_dataframe,
     stock_data_exists,
 )
+from markets.calendar import AShareCalendar
 
 logger = logging.getLogger(__name__)
 
@@ -46,12 +48,56 @@ router = APIRouter(
 
 # 默认前复权（与 fetcher 一致）
 DEFAULT_ADJUST = "qfq"
-# 超过该天数未更新视为 stale（节假日 / 周末容差）
-STALE_AFTER_DAYS = 5
+# 数据源（akshare 等）EOD 发布缓冲：收盘后多久才认为应该有今日 bar
+EOD_PUBLISH_BUFFER_MINUTES = 30
+
+_CALENDAR = AShareCalendar()
+
+
+def _expected_last_trading_date(now: datetime | None = None) -> date:
+    """返回当前预期应该已有数据的最后一个交易日.
+
+    - 若今天是交易日且当前时间 >= 收盘 + buffer：预期为今天
+    - 否则：预期为上一个交易日
+    使用日历驱动，自动跨过周末与法定假日，避免用自然日阈值误判。
+    """
+    now = now or datetime.now()
+    today = now.date()
+    pm_close_with_buffer = datetime.combine(
+        today, _CALENDAR.PM_CLOSE
+    ) + timedelta(minutes=EOD_PUBLISH_BUFFER_MINUTES)
+    if _CALENDAR.is_trading_day(today) and now >= pm_close_with_buffer:
+        return today
+    # 否则向前回溯，最多 15 个自然日（足够跨春节）
+    d = today - timedelta(days=1)
+    for _ in range(15):
+        if _CALENDAR.is_trading_day(d):
+            return d
+        d -= timedelta(days=1)
+    return d  # 兜底（理论不会发生）
+
+
+def _trading_days_between(start: date, end: date) -> int:
+    """[start, end] 区间内的交易日数（含两端，end < start 时返回 0）."""
+    if end < start:
+        return 0
+    days = 0
+    d = start
+    while d <= end:
+        if _CALENDAR.is_trading_day(d):
+            days += 1
+        d += timedelta(days=1)
+    return days
 
 
 def _status_for(code: str) -> dict[str, Any]:
-    """生成单只股票的本地数据快照."""
+    """生成单只股票的本地数据快照.
+
+    ``days_behind`` 含义：本地最后一条 vs *最近一个应有数据的交易日* 之间
+    的**交易日数**（不是自然日）。这样长假 / 周末不会被算成"过期"。
+    ``stale=True`` 仅当本地最后一条 < 预期最后交易日。
+    """
+    expected_last = _expected_last_trading_date()
     if not stock_data_exists(code):
         return {
             "code": code,
@@ -61,6 +107,7 @@ def _status_for(code: str) -> dict[str, Any]:
             "rows": 0,
             "days_behind": None,
             "stale": True,
+            "expected_last_trading_date": expected_last.strftime("%Y-%m-%d"),
         }
     path = get_stock_path(code)
     rows = 0
@@ -72,11 +119,19 @@ def _status_for(code: str) -> dict[str, Any]:
     rng = get_data_date_range(code)
     first_date = rng[0].strftime("%Y-%m-%d") if rng else None
     last_date = rng[1].strftime("%Y-%m-%d") if rng else None
-    today = pd.Timestamp.today().normalize()
-    days_behind = (
-        int((today - rng[1]).days) if rng else None
-    )
-    stale = days_behind is None or days_behind > STALE_AFTER_DAYS
+    if rng is None:
+        days_behind = None
+        stale = True
+    else:
+        local_last = rng[1].date() if hasattr(rng[1], "date") else rng[1]
+        if local_last >= expected_last:
+            days_behind = 0
+            stale = False
+        else:
+            # 缺少的交易日数 = (local_last+1, expected_last] 之间的交易日
+            after_local = local_last + timedelta(days=1)
+            days_behind = _trading_days_between(after_local, expected_last)
+            stale = days_behind > 0
     return {
         "code": code,
         "exists": True,
@@ -85,6 +140,7 @@ def _status_for(code: str) -> dict[str, Any]:
         "rows": rows,
         "days_behind": days_behind,
         "stale": stale,
+        "expected_last_trading_date": expected_last.strftime("%Y-%m-%d"),
     }
 
 
@@ -102,6 +158,7 @@ def data_health() -> Envelope:
         items.append(s)
     missing = sum(1 for s in items if not s["exists"])
     stale = sum(1 for s in items if s["stale"] and s["exists"])
+    expected_last = _expected_last_trading_date()
     return success(
         {
             "items": items,
@@ -110,7 +167,7 @@ def data_health() -> Envelope:
             "stale": stale,
             "fresh": len(items) - missing - stale,
             "adjust": DEFAULT_ADJUST,
-            "stale_after_days": STALE_AFTER_DAYS,
+            "expected_last_trading_date": expected_last.strftime("%Y-%m-%d"),
         }
     )
 

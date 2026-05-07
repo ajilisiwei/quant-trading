@@ -99,6 +99,48 @@ class TestDataHealth:
         assert d["stale"] >= 1
         assert d["missing"] >= 1
 
+    def test_holiday_gap_is_not_marked_stale(
+        self,
+        client: TestClient,
+        auth_headers: dict[str, str],
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """节假日期间，本地数据停在最后一个交易日不应被判为 stale.
+
+        模拟：今天是 2026-05-06（周三），最近一个交易日是 2026-04-30
+        （5/1 劳动节 + 5/4、5/5 调休 + 5/2、5/3 周末）。本地数据停在
+        4/30 应当 fresh，days_behind=0。
+        """
+        from datetime import datetime as _dt
+
+        _redirect_data_dir(monkeypatch, tmp_path)
+        # 写入截至 2026-04-30 的日线数据（最后一个交易日）
+        df_to_apr30 = _fake_df(start="20260106", days=83)
+        df_to_apr30.to_parquet(
+            tmp_path / "daily" / "600519.parquet", index=False
+        )
+
+        # 锁定 "now" 到 2026-05-06 14:00（劳动节后第一个交易日盘中）
+        class _FrozenDt(_dt):
+            @classmethod
+            def now(cls, tz=None):
+                return _dt(2026, 5, 6, 14, 0)
+
+        watchlist = [{"code": "600519", "name": "茅台"}]
+        with (
+            patch.object(data_router, "_read_watchlist", return_value=watchlist),
+            patch.object(data_router, "datetime", _FrozenDt),
+        ):
+            res = client.get("/api/data/health", headers=auth_headers)
+        d = res.json()["data"]
+        item = d["items"][0]
+        assert item["stale"] is False, item
+        assert item["days_behind"] == 0
+        assert d["stale"] == 0
+        assert d["fresh"] == 1
+        assert d["expected_last_trading_date"] == "2026-04-30"
+
 
 class TestDataRefresh:
     def test_refreshes_missing_codes(
