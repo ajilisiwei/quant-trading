@@ -42,6 +42,14 @@
 30 17  * * 1-5    cd /app && python -m scripts.daily_report
 30 17  * * 1-5    cd /app && python -m scripts.account_report
 
+# --- Sprint 18 Phase B · 市场速览 ----------------------------------- #
+# 17:35  build_market_snapshot 聚合（M1 fetcher + indices + 板块 + 头条）
+#        → data/market_brief/{date}.json
+# 17:45  post_pipeline: 情绪 + 风险规则 + LLM 分析 + 飞书每日推送
+#        （依赖前一步落盘结果；--skip-fetch 复用已有数据）
+35 17  * * 1-5    cd /app && python -m scripts.market_brief_pipeline
+45 17  * * 1-5    cd /app && python -m scripts.market_brief_post_pipeline
+
 # --- 信号事后表现追踪（T+1/T+3/T+5 命中率统计） ------------------------ #
 0 18   * * 1-5    cd /app && python -m scripts.signal_followup
 
