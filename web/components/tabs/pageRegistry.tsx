@@ -87,6 +87,12 @@ export const PAGE_REGISTRY: Record<string, PageMeta> = {
     icon: Radio,
     Component: lazy(() => import("@/components/pages/SignalsPage")),
   },
+  "/market-brief": {
+    href: "/market-brief",
+    title: "市场速览",
+    icon: Activity,
+    Component: lazy(() => import("@/components/pages/MarketBriefPage")),
+  },
   "/replay": {
     href: "/replay",
     title: "实盘演练",

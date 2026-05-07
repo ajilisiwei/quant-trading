@@ -1,0 +1,865 @@
+"use client";
+
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronDown, ChevronRight, RefreshCw, TrendingUp } from "lucide-react";
+import { api, ApiError } from "@/lib/api";
+import { changeColor, formatPercent, formatTimestamp } from "@/lib/format";
+import { cn } from "@/lib/cn";
+import type {
+  BoardItem,
+  IndustryHotItem,
+  LHBStockItem,
+  LianbanLadderItem,
+  MarketBriefSnapshot,
+  SectorMoneyFlowItem,
+  StockMoneyFlowItem,
+  WatchObservationItem,
+  ZTStock,
+} from "@/lib/types";
+import { Frame } from "@/components/domain/Frame";
+import { KPI, KPIStrip } from "@/components/domain/KPI";
+import { PageHeader } from "@/components/domain/PageHeader";
+import { StockLink } from "@/components/domain/StockLink";
+import {
+  EmptyState,
+  ErrorBanner,
+  SectionSkeleton,
+} from "@/components/domain/States";
+import { Button } from "@/components/ui/Button";
+import { Markdown } from "@/components/ui/Markdown";
+import { buildMarketBriefMock } from "@/lib/market-brief-mock";
+
+// ─────────────────────────────────────────────────────────── //
+// 工具
+// ─────────────────────────────────────────────────────────── //
+
+function fmtYi(value: number | null | undefined, precision = 2): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  const sign = value > 0 ? "+" : value < 0 ? "−" : "";
+  return `${sign}${Math.abs(value).toFixed(precision)} 亿`;
+}
+
+function fmtNumber(value: number | null | undefined, precision = 2): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  return value.toLocaleString("en-US", {
+    minimumFractionDigits: precision,
+    maximumFractionDigits: precision,
+  });
+}
+
+function sentimentBadgeClass(label: string): string {
+  if (label === "进攻") return "bg-up/15 text-up border-up/30";
+  if (label === "防御") return "bg-down/15 text-down border-down/30";
+  return "bg-elevated text-ink-secondary border-line-subtle";
+}
+
+function trendBadgeTone(trend: string): string {
+  if (trend.includes("加仓")) return "text-up";
+  if (trend.includes("减仓")) return "text-down";
+  return "text-ink-secondary";
+}
+
+function ChangePct({
+  value,
+  className,
+}: {
+  value: number | null | undefined;
+  className?: string;
+}) {
+  if (value == null || !Number.isFinite(value)) {
+    return <span className="text-ink-tertiary">—</span>;
+  }
+  return (
+    <span className={cn("mono", changeColor(value), className)}>
+      {formatPercent(value)}
+    </span>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+// KPI 仪表盘（两行 5 列）
+// ─────────────────────────────────────────────────────────── //
+
+function MarketBriefKPI({ data }: { data: MarketBriefSnapshot }) {
+  const [sh, sz, cyb] = data.indices;
+  const breadth = data.market_breadth;
+  const sentiment = data.sentiment;
+  const north = data.north_flow;
+
+  return (
+    <div className="space-y-px">
+      <KPIStrip cols={5}>
+        {[sh, sz, cyb].map((idx, i) => (
+          <KPI
+            key={idx?.code ?? `idx-${i}`}
+            label={idx?.name ?? "—"}
+            value={
+              idx ? (
+                <span>{fmtNumber(idx.close, 2)}</span>
+              ) : (
+                <span className="text-ink-tertiary">—</span>
+              )
+            }
+            hint={
+              idx ? (
+                <span className="flex items-center gap-2">
+                  <ChangePct value={idx.change_pct} />
+                  {idx.volume_yi != null && (
+                    <span className="text-ink-tertiary">
+                      {fmtNumber(idx.volume_yi, 0)} 亿
+                    </span>
+                  )}
+                </span>
+              ) : undefined
+            }
+          />
+        ))}
+        <KPI
+          label="涨停数"
+          value={
+            <span className="text-up">
+              {breadth.zt_count}
+            </span>
+          }
+          hint={`炸板 ${breadth.zb_count}`}
+        />
+        <KPI
+          label="情绪指数"
+          value={
+            <span>
+              <span>{sentiment.score}</span>
+              <span className="text-ink-tertiary text-[14px]"> / 100</span>
+            </span>
+          }
+          badge={
+            <span
+              className={cn(
+                "mono text-[10px] px-1.5 h-4 inline-flex items-center border tracking-wider",
+                sentimentBadgeClass(sentiment.label),
+              )}
+            >
+              {sentiment.label}
+            </span>
+          }
+          hint={sentiment.rationale || undefined}
+        />
+      </KPIStrip>
+      <KPIStrip cols={5}>
+        <KPI
+          label="跌停数"
+          value={<span className="text-down">{breadth.dt_count}</span>}
+          hint={`平盘 ${breadth.flat}`}
+        />
+        <KPI
+          label="北向资金"
+          value={
+            north.today_net_inflow_yi != null ? (
+              <span className={changeColor(north.today_net_inflow_yi)}>
+                {fmtYi(north.today_net_inflow_yi, 2)}
+              </span>
+            ) : (
+              <span className="text-ink-tertiary">—</span>
+            )
+          }
+          hint={
+            <span className={trendBadgeTone(north.trend)}>{north.trend}</span>
+          }
+        />
+        <KPI
+          label="量比"
+          value={<span className="text-ink-tertiary">—</span>}
+          hint="TODO: schema 暂未提供市场量比"
+        />
+        <KPI
+          label="涨家 / 跌家"
+          value={
+            <span>
+              <span className="text-up">{breadth.advance}</span>
+              <span className="text-ink-tertiary"> / </span>
+              <span className="text-down">{breadth.decline}</span>
+            </span>
+          }
+          hint={`平盘 ${breadth.flat}`}
+        />
+        <KPI
+          label="炸板率"
+          value={
+            breadth.zb_rate_pct != null ? (
+              <span>{breadth.zb_rate_pct.toFixed(1)}%</span>
+            ) : (
+              <span className="text-ink-tertiary">—</span>
+            )
+          }
+          hint={`炸板 ${breadth.zb_count}`}
+        />
+      </KPIStrip>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+// 板块表格（行业 / 概念）
+// ─────────────────────────────────────────────────────────── //
+
+function BoardTable({ items, kind }: { items: BoardItem[]; kind: "gain" | "loss" }) {
+  if (items.length === 0) {
+    return <EmptyState title="暂无板块数据" />;
+  }
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-[12px]">
+        <thead>
+          <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
+            <th className="text-left px-3 py-1.5">板块</th>
+            <th className="text-right px-3 py-1.5">涨跌</th>
+            <th className="text-left px-3 py-1.5">龙头</th>
+            <th className="text-right px-3 py-1.5">龙头涨跌</th>
+            <th className="text-right px-3 py-1.5">涨/跌家</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((it, i) => (
+            <tr
+              key={`${kind}-${it.name}-${i}`}
+              className="border-b border-line-subtle/60 hover:bg-elevated/40"
+            >
+              <td className="px-3 py-1.5">{it.name}</td>
+              <td className="px-3 py-1.5 text-right">
+                <ChangePct value={it.change_pct} />
+              </td>
+              <td className="px-3 py-1.5 text-ink-secondary">
+                {it.leader_stock ?? "—"}
+              </td>
+              <td className="px-3 py-1.5 text-right">
+                <ChangePct value={it.leader_change_pct} />
+              </td>
+              <td className="px-3 py-1.5 text-right mono text-[11.5px]">
+                {it.up_count != null && it.down_count != null ? (
+                  <>
+                    <span className="text-up">{it.up_count}</span>
+                    <span className="text-ink-tertiary"> / </span>
+                    <span className="text-down">{it.down_count}</span>
+                  </>
+                ) : (
+                  <span className="text-ink-tertiary">—</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SectorFlowTable({
+  items,
+  kind,
+}: {
+  items: SectorMoneyFlowItem[];
+  kind: "in" | "out";
+}) {
+  if (items.length === 0) {
+    return <EmptyState title="暂无资金流向数据" />;
+  }
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-[12px]">
+        <thead>
+          <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
+            <th className="text-left px-3 py-1.5">板块</th>
+            <th className="text-right px-3 py-1.5">净{kind === "in" ? "流入" : "流出"}</th>
+            <th className="text-right px-3 py-1.5">涨跌</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((it, i) => (
+            <tr
+              key={`${kind}-${it.name}-${i}`}
+              className="border-b border-line-subtle/60 hover:bg-elevated/40"
+            >
+              <td className="px-3 py-1.5">{it.name}</td>
+              <td className="px-3 py-1.5 text-right mono">
+                <span className={changeColor(it.net_flow_yi)}>
+                  {fmtYi(it.net_flow_yi, 2)}
+                </span>
+              </td>
+              <td className="px-3 py-1.5 text-right">
+                <ChangePct value={it.change_pct} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function StockFlowTable({ items }: { items: StockMoneyFlowItem[] }) {
+  if (items.length === 0) {
+    return <EmptyState title="暂无个股资金数据" />;
+  }
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-[12px]">
+        <thead>
+          <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
+            <th className="text-left px-3 py-1.5">代码</th>
+            <th className="text-left px-3 py-1.5">名称</th>
+            <th className="text-right px-3 py-1.5">涨跌</th>
+            <th className="text-right px-3 py-1.5">主力净流入</th>
+            <th className="text-right px-3 py-1.5">主力占比</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((it) => (
+            <tr
+              key={it.code}
+              className="border-b border-line-subtle/60 hover:bg-elevated/40"
+            >
+              <td className="px-3 py-1.5 mono text-[11.5px]">
+                <StockLink code={it.code} name={it.name} show="code" />
+              </td>
+              <td className="px-3 py-1.5">
+                <StockLink code={it.code} name={it.name} show="name" />
+              </td>
+              <td className="px-3 py-1.5 text-right">
+                <ChangePct value={it.change_pct} />
+              </td>
+              <td className="px-3 py-1.5 text-right mono">
+                {it.main_net_inflow_yi != null ? (
+                  <span className={changeColor(it.main_net_inflow_yi)}>
+                    {fmtYi(it.main_net_inflow_yi, 2)}
+                  </span>
+                ) : (
+                  <span className="text-ink-tertiary">—</span>
+                )}
+              </td>
+              <td className="px-3 py-1.5 text-right mono text-[11.5px]">
+                {it.main_net_inflow_pct != null ? (
+                  <span className={changeColor(it.main_net_inflow_pct)}>
+                    {it.main_net_inflow_pct.toFixed(2)}%
+                  </span>
+                ) : (
+                  <span className="text-ink-tertiary">—</span>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+// 第二屏：题材热力 + 资金流向
+// ─────────────────────────────────────────────────────────── //
+
+function ThemesAndFlowsSection({ data }: { data: MarketBriefSnapshot }) {
+  return (
+    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 mt-5">
+      <Frame title="industry top gain (10)">
+        <BoardTable items={data.industry_top_gain} kind="gain" />
+      </Frame>
+      <Frame title="industry top loss (5)">
+        <BoardTable items={data.industry_top_loss} kind="loss" />
+      </Frame>
+      <Frame title="concept top gain (10)">
+        <BoardTable items={data.concept_top_gain} kind="gain" />
+      </Frame>
+      <Frame title="north flow / 北向资金">
+        <NorthFlowCard data={data} />
+      </Frame>
+      <Frame title="sector money flow · top inflow (5)">
+        <SectorFlowTable items={data.sector_money_flow_top} kind="in" />
+      </Frame>
+      <Frame title="sector money flow · top outflow (5)">
+        <SectorFlowTable items={data.sector_money_flow_bottom} kind="out" />
+      </Frame>
+      <Frame title="main money flow · top inflow (10)">
+        <StockFlowTable items={data.main_money_flow_top} />
+      </Frame>
+      <Frame title="main money flow · top outflow (10)">
+        <StockFlowTable items={data.main_money_flow_bottom} />
+      </Frame>
+    </div>
+  );
+}
+
+function NorthFlowCard({ data }: { data: MarketBriefSnapshot }) {
+  const n = data.north_flow;
+  const Row = ({
+    label,
+    value,
+  }: {
+    label: string;
+    value: number | null | undefined;
+  }) => (
+    <div className="flex items-center justify-between py-1.5 border-b border-line-subtle/60 last:border-b-0">
+      <span className="text-[12px] text-ink-secondary">{label}</span>
+      <span className="mono text-[12px]">
+        {value != null ? (
+          <span className={changeColor(value)}>{fmtYi(value, 2)}</span>
+        ) : (
+          <span className="text-ink-tertiary">—</span>
+        )}
+      </span>
+    </div>
+  );
+  return (
+    <div className="px-3 pb-3">
+      <Row label="今日合计" value={n.today_net_inflow_yi} />
+      <Row label="沪股通" value={n.sh_net_inflow_yi} />
+      <Row label="深股通" value={n.sz_net_inflow_yi} />
+      <Row label="近 5 日累计" value={n.last_5d_net_inflow_yi} />
+      <div className="flex items-center justify-between py-1.5">
+        <span className="text-[12px] text-ink-secondary">趋势</span>
+        <span
+          className={cn("mono text-[12px]", trendBadgeTone(n.trend))}
+        >
+          {n.trend}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+// 第三屏：连板梯队 + 龙虎榜 + 自选关注 + AI
+// ─────────────────────────────────────────────────────────── //
+
+function LianbanLadderColumn({ item }: { item: LianbanLadderItem }) {
+  return (
+    <div className="bg-base border border-line-subtle p-3 flex flex-col gap-2 min-h-[180px]">
+      <div className="flex items-center justify-between border-b border-line-subtle pb-1.5">
+        <span className="mono text-[12px] font-medium text-up">
+          {item.level}
+        </span>
+        <span className="mono text-[11px] text-ink-tertiary">
+          {item.count} 只
+        </span>
+      </div>
+      {item.leaders.length === 0 ? (
+        <div className="text-[11px] text-ink-tertiary py-2">无龙头数据</div>
+      ) : (
+        <ul className="flex flex-col gap-1">
+          {item.leaders.slice(0, 6).map((s: ZTStock) => (
+            <li key={s.code} className="flex items-center justify-between gap-2 text-[12px]">
+              <div className="min-w-0 flex flex-col leading-tight">
+                <StockLink
+                  code={s.code}
+                  name={s.name}
+                  show="name"
+                  className="truncate"
+                />
+                <span className="mono text-[10px] text-ink-tertiary">
+                  {s.code}
+                  {s.industry ? ` · ${s.industry}` : ""}
+                </span>
+              </div>
+              <ChangePct value={s.change_pct} className="text-[11.5px]" />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function LianbanLadder({ items }: { items: LianbanLadderItem[] }) {
+  if (items.length === 0) {
+    return <EmptyState title="今日暂无连板数据" />;
+  }
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 px-3 pb-3">
+      {items.map((it) => (
+        <LianbanLadderColumn key={it.level} item={it} />
+      ))}
+    </div>
+  );
+}
+
+function IndustryDistribution({ items }: { items: IndustryHotItem[] }) {
+  if (items.length === 0) return <EmptyState title="暂无行业分布" />;
+  const top = items.slice(0, 5);
+  return (
+    <ul className="px-3 pb-3 space-y-1.5">
+      {top.map((it) => (
+        <li
+          key={it.industry}
+          className="flex items-center justify-between text-[12px] py-1 border-b border-line-subtle/60 last:border-b-0"
+        >
+          <span className="text-ink-primary">{it.industry}</span>
+          <span className="mono text-[11.5px] text-up">{it.count} 只</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function FamousSeatBadge({ item }: { item: LHBStockItem }) {
+  if (!item.famous_seat) return null;
+  const tone =
+    item.famous_seat.risk === "high"
+      ? "text-down border-down/40 bg-down/10"
+      : "text-warn border-warn/40 bg-warn/10";
+  return (
+    <span
+      className={cn(
+        "mono text-[10px] px-1.5 h-4 inline-flex items-center border tracking-wider",
+        tone,
+      )}
+      title={`${item.famous_seat.type} · ${item.famous_seat.risk}`}
+    >
+      {item.famous_seat.alias}
+    </span>
+  );
+}
+
+function LHBTable({ items }: { items: LHBStockItem[] }) {
+  if (items.length === 0) return <EmptyState title="暂无龙虎榜数据" />;
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-[12px]">
+        <thead>
+          <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
+            <th className="text-left px-3 py-1.5">代码</th>
+            <th className="text-left px-3 py-1.5">名称</th>
+            <th className="text-right px-3 py-1.5">涨跌</th>
+            <th className="text-right px-3 py-1.5">净买入</th>
+            <th className="text-left px-3 py-1.5">席位 / 原因</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((it) => (
+            <tr
+              key={`${it.code}-${it.famous_seat?.alias ?? "x"}`}
+              className="border-b border-line-subtle/60 hover:bg-elevated/40"
+            >
+              <td className="px-3 py-1.5 mono text-[11.5px]">
+                <StockLink code={it.code} name={it.name} show="code" />
+              </td>
+              <td className="px-3 py-1.5">
+                <StockLink code={it.code} name={it.name} show="name" />
+              </td>
+              <td className="px-3 py-1.5 text-right">
+                <ChangePct value={it.change_pct} />
+              </td>
+              <td className="px-3 py-1.5 text-right mono">
+                {it.net_buy_yi != null ? (
+                  <span className={changeColor(it.net_buy_yi)}>
+                    {fmtYi(it.net_buy_yi, 2)}
+                  </span>
+                ) : (
+                  <span className="text-ink-tertiary">—</span>
+                )}
+              </td>
+              <td className="px-3 py-1.5">
+                <div className="flex flex-col gap-0.5">
+                  <FamousSeatBadge item={it} />
+                  {it.reason && (
+                    <span className="text-[11px] text-ink-tertiary truncate">
+                      {it.reason}
+                    </span>
+                  )}
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function WatchlistTable({ items }: { items: WatchObservationItem[] }) {
+  if (items.length === 0) {
+    return (
+      <EmptyState
+        title="自选股暂无观察项"
+        description="后端汇总自选 / 持仓股盘后表现后会出现在这里"
+      />
+    );
+  }
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-[12px]">
+        <thead>
+          <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
+            <th className="text-left px-3 py-1.5">代码</th>
+            <th className="text-left px-3 py-1.5">名称</th>
+            <th className="text-right px-3 py-1.5">涨跌</th>
+            <th className="text-right px-3 py-1.5">主力净流入</th>
+            <th className="text-left px-3 py-1.5">标记</th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((it) => (
+            <tr
+              key={it.code}
+              className="border-b border-line-subtle/60 hover:bg-elevated/40"
+            >
+              <td className="px-3 py-1.5 mono text-[11.5px]">
+                <StockLink code={it.code} name={it.name} show="code" />
+              </td>
+              <td className="px-3 py-1.5">
+                <StockLink code={it.code} name={it.name} show="name" />
+              </td>
+              <td className="px-3 py-1.5 text-right">
+                <ChangePct value={it.change_pct} />
+              </td>
+              <td className="px-3 py-1.5 text-right mono">
+                {it.main_net_inflow_yi != null ? (
+                  <span className={changeColor(it.main_net_inflow_yi)}>
+                    {fmtYi(it.main_net_inflow_yi, 2)}
+                  </span>
+                ) : (
+                  <span className="text-ink-tertiary">—</span>
+                )}
+              </td>
+              <td className="px-3 py-1.5 flex flex-wrap gap-1">
+                {it.is_zt && (
+                  <span className="mono text-[10px] px-1 h-4 inline-flex items-center bg-up/15 text-up">
+                    涨停
+                  </span>
+                )}
+                {it.is_dt && (
+                  <span className="mono text-[10px] px-1 h-4 inline-flex items-center bg-down/15 text-down">
+                    跌停
+                  </span>
+                )}
+                {it.on_lhb && (
+                  <span className="mono text-[10px] px-1 h-4 inline-flex items-center bg-accent/15 text-accent">
+                    龙虎榜
+                  </span>
+                )}
+                {it.risk_warnings.map((rw, i) => (
+                  <span
+                    key={i}
+                    className="mono text-[10px] px-1 h-4 inline-flex items-center bg-warn/15 text-warn"
+                  >
+                    {rw}
+                  </span>
+                ))}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ZTAndLHBSection({ data }: { data: MarketBriefSnapshot }) {
+  return (
+    <div className="space-y-4 mt-5">
+      <Frame title="lianban ladder / 连板梯队" meta={`总 ${data.zt_pool.total} 只`}>
+        <LianbanLadder items={data.zt_pool.ladder} />
+      </Frame>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <Frame title="lhb · top net buy">
+          <LHBTable items={data.lhb.top_net_buy} />
+        </Frame>
+        <Frame title="lhb · famous seats">
+          <LHBTable items={data.lhb.famous_seat_active} />
+        </Frame>
+        <Frame title="zt industry distribution (top 5)">
+          <IndustryDistribution items={data.zt_pool.industry_distribution} />
+        </Frame>
+        <Frame title="watchlist observation">
+          <WatchlistTable items={data.watchlist_observation} />
+        </Frame>
+      </div>
+    </div>
+  );
+}
+
+function AISummarySection({ data }: { data: MarketBriefSnapshot }) {
+  const [expanded, setExpanded] = useState(false);
+  const hasContent = !!data.ai_summary_md?.trim();
+
+  return (
+    <Frame title="ai summary / AI 综合判断" className="mt-5">
+      <div className="px-3 pb-3">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="w-full flex items-center justify-between gap-2 py-2 text-[12.5px] text-ink-primary hover:text-accent transition-colors"
+          aria-expanded={expanded}
+        >
+          <span className="flex items-center gap-2">
+            {expanded ? (
+              <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.5} />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+            )}
+            <span>{hasContent ? "查看 AI 分析" : "AI 分析尚未生成"}</span>
+          </span>
+          <span className="mono text-[10px] text-ink-tertiary">
+            {hasContent ? "MARKDOWN" : "PENDING"}
+          </span>
+        </button>
+        {expanded && (
+          <div className="mt-2 pt-3 border-t border-line-subtle">
+            {hasContent ? (
+              <Markdown>{data.ai_summary_md}</Markdown>
+            ) : (
+              <EmptyState
+                title="AI 分析尚未生成"
+                description="盘后聚合任务（M4）会自动产出综合判断；当前未生成"
+              />
+            )}
+          </div>
+        )}
+      </div>
+    </Frame>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+// 主页面
+// ─────────────────────────────────────────────────────────── //
+
+export default function MarketBriefPage() {
+  const queryClient = useQueryClient();
+  const [useMockFallback, setUseMockFallback] = useState(false);
+
+  const today = useQuery({
+    queryKey: ["market-brief", "today"],
+    queryFn: () => api<MarketBriefSnapshot>("/api/market-brief/today"),
+    refetchInterval: 5 * 60_000,
+    retry: 1,
+  });
+
+  const regenerate = useMutation({
+    mutationFn: async () =>
+      api<MarketBriefSnapshot>("/api/market-brief/regenerate", {
+        method: "POST",
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["market-brief"] });
+    },
+  });
+
+  const error = today.error as ApiError | null;
+  // 后端未就绪时用 mock 兜底（dev fallback）
+  const fallback = error && useMockFallback ? buildMarketBriefMock() : null;
+  const data = today.data ?? fallback;
+
+  return (
+    <div>
+      <PageHeader
+        title="市场速览"
+        badges={
+          <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
+            MARKET BRIEF
+          </span>
+        }
+        meta={
+          data ? (
+            <span>
+              <span className="text-ink-secondary">{data.date}</span>
+              <span className="px-1.5 text-ink-tertiary">·</span>
+              <span>captured {formatTimestamp(data.captured_at)}</span>
+              {Object.keys(data.sources_status ?? {}).length > 0 && (
+                <span className="px-1.5 text-ink-tertiary">·</span>
+              )}
+              {Object.entries(data.sources_status ?? {}).map(
+                ([src, status]) => (
+                  <span
+                    key={src}
+                    className={cn(
+                      "ml-1.5 mono text-[10px] px-1 h-4 inline-flex items-center border",
+                      status === "ok"
+                        ? "bg-up/10 text-up border-up/30"
+                        : status === "stale"
+                          ? "bg-warn/10 text-warn border-warn/30"
+                          : "bg-down/10 text-down border-down/30",
+                    )}
+                  >
+                    {src}={status}
+                  </span>
+                ),
+              )}
+            </span>
+          ) : (
+            <span>尚无数据</span>
+          )
+        }
+        actions={
+          <Button
+            variant="primary"
+            leftIcon={
+              <RefreshCw
+                strokeWidth={2}
+                className={regenerate.isPending ? "animate-spin" : undefined}
+              />
+            }
+            onClick={() => regenerate.mutate()}
+            disabled={regenerate.isPending}
+          >
+            {regenerate.isPending ? "重新生成中…" : "重新生成"}
+          </Button>
+        }
+      />
+
+      {regenerate.error && (
+        <div className="mt-3 px-3 py-2 bg-down/5 border border-down/30 mono text-[11.5px] text-down">
+          ⚠ 重新生成失败：{(regenerate.error as Error).message}
+        </div>
+      )}
+
+      {today.isLoading && !data && (
+        <>
+          <SectionSkeleton height={120} />
+          <SectionSkeleton height={240} />
+          <SectionSkeleton height={240} />
+        </>
+      )}
+
+      {error && !data && (
+        <div className="space-y-2">
+          <ErrorBanner error={error} />
+          <div className="px-3">
+            <button
+              type="button"
+              onClick={() => setUseMockFallback(true)}
+              className="h-7 px-3 mono text-[11.5px] border border-accent/60 text-accent hover:bg-accent/10 inline-flex items-center gap-1.5"
+            >
+              <TrendingUp className="w-3.5 h-3.5" strokeWidth={1.5} />
+              使用 Mock 数据预览（dev 兜底）
+            </button>
+          </div>
+        </div>
+      )}
+
+      {data && (
+        <div className="space-y-5">
+          {fallback && (
+            <div className="px-3 py-2 bg-warn/10 border border-warn/40 mono text-[11px] text-warn">
+              当前显示 dev mock 数据，后端 /api/market-brief 未就绪。
+            </div>
+          )}
+          <MarketBriefKPI data={data} />
+          {data.risk_warnings.length > 0 && (
+            <Frame title="risk warnings">
+              <ul className="px-3 pb-3 space-y-1">
+                {data.risk_warnings.map((rw, i) => (
+                  <li key={i} className="text-[12px] text-warn flex gap-2">
+                    <span className="text-ink-tertiary mono">·</span>
+                    <span>{rw}</span>
+                  </li>
+                ))}
+              </ul>
+            </Frame>
+          )}
+          <ThemesAndFlowsSection data={data} />
+          <ZTAndLHBSection data={data} />
+          <AISummarySection data={data} />
+        </div>
+      )}
+    </div>
+  );
+}

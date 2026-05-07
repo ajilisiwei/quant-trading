@@ -49,6 +49,7 @@ const NAV: NavItem[] = [
   { label: "策略评测", href: "/backtest", icon: Activity },
   { label: "实盘演练", href: "/replay", icon: History },
   { label: "信号", href: "/signals", icon: Radio },
+  { label: "市场速览", href: "/market-brief", icon: Activity },
   { label: "账户", href: "/accounts", icon: Briefcase },
   { label: "风控", href: "/risk", icon: Shield },
   { label: "设置", href: "/settings", icon: Settings },

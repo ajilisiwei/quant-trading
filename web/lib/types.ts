@@ -977,3 +977,223 @@ export interface SubscriptionMatrix {
   cells: Record<string, Record<string, SubscriptionCell>>;
   total: number;
 }
+
+// ─────────────────────────────────────────────────────────── //
+// Sprint 18 Phase B M2 — Market Brief
+// 镜像 analytics/market_brief_schema.py 的 18 个模型；字段一一对应。
+// 修改字段必须同步 Pydantic schema。
+// ─────────────────────────────────────────────────────────── //
+
+/** 单个指数实时快照（上证 / 深成 / 创业板） */
+export interface IndexSpot {
+  code: string;
+  name: string;
+  close: number | null;
+  change_pct: number | null;
+  /** 成交额（亿元） */
+  volume_yi: number | null;
+  /** 量比 vs 5 日均量 */
+  amount_change_pct: number | null;
+}
+
+/** 市场宽度 */
+export interface MarketBreadth {
+  advance: number;
+  decline: number;
+  flat: number;
+  zt_count: number;
+  dt_count: number;
+  zb_count: number;
+  /** 炸板率（%） */
+  zb_rate_pct: number | null;
+}
+
+/** 涨停股摘要（连板梯队 / 涨停池表格） */
+export interface ZTStock {
+  code: string;
+  name: string;
+  change_pct: number | null;
+  last_price: number | null;
+  /** 封板资金（亿） */
+  seal_amount_yi: number | null;
+  first_seal_time: string | null;
+  last_seal_time: string | null;
+  zb_count: number;
+  /** 连板数 */
+  lianban: number;
+  industry: string | null;
+}
+
+/** 连板梯队单层（"1板" / "2板" / "3板" / "4板+"） */
+export interface LianbanLadderItem {
+  level: string;
+  count: number;
+  leaders: ZTStock[];
+}
+
+/** 涨停板行业分布 */
+export interface IndustryHotItem {
+  industry: string;
+  count: number;
+  /** [{ code, name, lianban }] */
+  leaders: { code: string; name: string; lianban?: number }[];
+}
+
+export interface ZTPoolView {
+  total: number;
+  items: ZTStock[];
+  ladder: LianbanLadderItem[];
+  industry_distribution: IndustryHotItem[];
+}
+
+export interface DTStock {
+  code: string;
+  name: string;
+  change_pct: number | null;
+  last_price: number | null;
+  consecutive_dt: number;
+  industry: string | null;
+}
+
+/** 单个板块（行业 / 概念）涨跌摘要 */
+export interface BoardItem {
+  name: string;
+  change_pct: number | null;
+  leader_stock: string | null;
+  leader_change_pct: number | null;
+  up_count: number | null;
+  down_count: number | null;
+}
+
+/** 板块资金净流入排名项 */
+export interface SectorMoneyFlowItem {
+  name: string;
+  /** 净流入（亿元） */
+  net_flow_yi: number;
+  change_pct: number | null;
+}
+
+/** 北向资金 */
+export interface NorthFlowView {
+  today_net_inflow_yi: number | null;
+  sh_net_inflow_yi: number | null;
+  sz_net_inflow_yi: number | null;
+  last_5d_net_inflow_yi: number | null;
+  /** 持续加仓 / 倾向加仓 / 震荡 / 倾向减仓 / 持续减仓 / unknown */
+  trend: string;
+}
+
+/** 个股资金流向（用于 Top 流入 / 流出 / 自选股观察） */
+export interface StockMoneyFlowItem {
+  code: string;
+  name: string;
+  change_pct: number | null;
+  last_price: number | null;
+  main_net_inflow_yi: number | null;
+  /** 主力净占比（%） */
+  main_net_inflow_pct: number | null;
+}
+
+/** 知名席位元信息 */
+export interface FamousSeat {
+  alias: string;
+  /** 游资 / 机构 / 量化 / 外资 */
+  type: string;
+  risk: string;
+}
+
+/** 龙虎榜上榜股 */
+export interface LHBStockItem {
+  code: string;
+  name: string;
+  change_pct: number | null;
+  net_buy_yi: number | null;
+  reason: string | null;
+  famous_seat: FamousSeat | null;
+}
+
+export interface LHBView {
+  total: number;
+  famous_seat_count: number;
+  institution_net_buy_yi: number;
+  institution_net_sell_yi: number;
+  top_net_buy: LHBStockItem[];
+  famous_seat_active: LHBStockItem[];
+}
+
+/** 自选 / 持仓股当日观察 */
+export interface WatchObservationItem {
+  code: string;
+  name: string;
+  change_pct: number | null;
+  last_price: number | null;
+  main_net_inflow_yi: number | null;
+  is_zt: boolean;
+  is_dt: boolean;
+  on_lhb: boolean;
+  risk_warnings: string[];
+}
+
+export interface NewsItem {
+  title: string;
+  publish_at: string | null;
+  summary: string | null;
+  source: string;
+  url: string | null;
+}
+
+/** 市场情绪一句话 + 操作倾向 */
+export interface SentimentLabel {
+  /** 0-100 */
+  score: number;
+  label: "进攻" | "平衡" | "防御";
+  rationale: string;
+}
+
+/** 市场速览全量快照（一日一份） */
+export interface MarketBriefSnapshot {
+  /** ``YYYY-MM-DD`` */
+  date: string;
+  /** ISO datetime */
+  captured_at: string;
+
+  // 1. 大盘
+  indices: IndexSpot[];
+  market_breadth: MarketBreadth;
+
+  // 2. 涨跌停
+  zt_pool: ZTPoolView;
+  dt_pool: DTStock[];
+
+  // 3. 题材板块
+  industry_top_gain: BoardItem[];
+  industry_top_loss: BoardItem[];
+  concept_top_gain: BoardItem[];
+  concept_top_loss: BoardItem[];
+  sector_money_flow_top: SectorMoneyFlowItem[];
+  sector_money_flow_bottom: SectorMoneyFlowItem[];
+
+  // 4. 资金流向
+  north_flow: NorthFlowView;
+  main_money_flow_top: StockMoneyFlowItem[];
+  main_money_flow_bottom: StockMoneyFlowItem[];
+
+  // 5. 龙虎榜
+  lhb: LHBView;
+
+  // 6. 自选 / 持仓观察
+  watchlist_observation: WatchObservationItem[];
+  holding_observation: WatchObservationItem[];
+
+  // 7. 综合
+  sentiment: SentimentLabel;
+  risk_warnings: string[];
+  headline_news: NewsItem[];
+
+  // 8. AI 分析（M4）
+  ai_summary_md: string;
+
+  // 9. 数据健康度（每个数据源是否成功）
+  /** e.g. {"zt_pool": "ok", "lhb": "ok", "north_flow": "stale"} */
+  sources_status: Record<string, string>;
+}
