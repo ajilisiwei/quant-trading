@@ -25,7 +25,12 @@ import {
 import { clearApiToken } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { api } from "@/lib/api";
-import type { ScanResult } from "@/lib/types";
+interface UnreadCount {
+  eod: number;
+  intraday: number;
+  total: number;
+  as_of: string;
+}
 
 const COLLAPSE_STORAGE_KEY = "qt.sidebar.collapsed.v1";
 
@@ -83,15 +88,18 @@ export function Sidebar({ mobileOpen = false, onMobileClose }: SidebarProps) {
   // mobile drawer 形态强制展开
   const isCollapsed = collapsed && !mobileOpen;
 
-  // 接最近一次扫描数据，用于 Signals 菜单徽章（passed/blocked）
-  const todaySignals = useQuery({
-    queryKey: ["signals", "today"],
-    queryFn: () => api<ScanResult>("/api/signals/today"),
-    refetchInterval: 60_000,
-    staleTime: 30_000,
+  // 信号菜单徽章：今日"未读"数（read_at IS NULL，EOD + intraday 分别计）。
+  // 旧实现把 ScanResult.passed / IntradayScanResult.total 当徽章来源，会导致
+  // "看过了红点也不消失"；现在用 /unread-count 让点开过的信号自动从徽章扣除。
+  const unread = useQuery({
+    queryKey: ["signals", "unread-count"],
+    queryFn: () => api<UnreadCount>("/api/signals/unread-count"),
+    refetchInterval: 30_000,
+    staleTime: 10_000,
   });
-  const passed = todaySignals.data?.passed ?? 0;
-  const blocked = todaySignals.data?.blocked ?? 0;
+  const eodUnread = unread.data?.eod ?? 0;
+  const intradayUnread = unread.data?.intraday ?? 0;
+  const totalUnread = unread.data?.total ?? 0;
 
   return (
     <>
@@ -188,7 +196,7 @@ export function Sidebar({ mobileOpen = false, onMobileClose }: SidebarProps) {
               pathname === item.href || pathname.startsWith(`${item.href}/`);
             const Icon = item.icon;
             const showSignalsBadge =
-              item.href === "/signals" && (passed > 0 || blocked > 0);
+              item.href === "/signals" && totalUnread > 0;
             return (
               <Link
                 key={item.href}
@@ -208,25 +216,31 @@ export function Sidebar({ mobileOpen = false, onMobileClose }: SidebarProps) {
                 {!isCollapsed && <span className="flex-1">{item.label}</span>}
                 {!isCollapsed && showSignalsBadge && (
                   <span className="flex items-center gap-1">
-                    {passed > 0 && (
-                      <span className="mono text-[9.5px] px-1 h-3.5 inline-flex items-center bg-up/15 text-up">
-                        {passed}
+                    {eodUnread > 0 && (
+                      <span
+                        title={`EOD 未读 ${eodUnread}`}
+                        className="mono text-[9.5px] px-1 h-3.5 inline-flex items-center bg-up/15 text-up"
+                      >
+                        {eodUnread}
                       </span>
                     )}
-                    {blocked > 0 && (
-                      <span className="mono text-[9.5px] px-1 h-3.5 inline-flex items-center bg-down/15 text-down">
-                        {blocked}
+                    {intradayUnread > 0 && (
+                      <span
+                        title={`盘中未读 ${intradayUnread}`}
+                        className="mono text-[9.5px] px-1 h-3.5 inline-flex items-center bg-accent/15 text-accent"
+                      >
+                        {intradayUnread}
                       </span>
                     )}
                   </span>
                 )}
-                {/* 折叠态：把 passed/blocked 收成一个红/绿圆点提示 */}
+                {/* 折叠态：未读圆点 —— 盘中优先(强调色)；只 EOD 时绿色 */}
                 {isCollapsed && showSignalsBadge && (
                   <span
                     aria-hidden="true"
                     className={cn(
                       "absolute top-1.5 right-2 w-1.5 h-1.5 rounded-full",
-                      blocked > 0 ? "bg-down" : "bg-up",
+                      intradayUnread > 0 ? "bg-accent" : "bg-up",
                     )}
                   />
                 )}
@@ -246,14 +260,14 @@ export function Sidebar({ mobileOpen = false, onMobileClose }: SidebarProps) {
                     {item.label}
                     {showSignalsBadge && (
                       <span className="flex items-center gap-1 mono text-[9.5px]">
-                        {passed > 0 && (
+                        {eodUnread > 0 && (
                           <span className="px-1 h-3.5 inline-flex items-center bg-up/15 text-up">
-                            {passed}
+                            {eodUnread}
                           </span>
                         )}
-                        {blocked > 0 && (
-                          <span className="px-1 h-3.5 inline-flex items-center bg-down/15 text-down">
-                            {blocked}
+                        {intradayUnread > 0 && (
+                          <span className="px-1 h-3.5 inline-flex items-center bg-accent/15 text-accent">
+                            {intradayUnread}
                           </span>
                         )}
                       </span>

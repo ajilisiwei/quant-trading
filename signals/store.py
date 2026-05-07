@@ -72,7 +72,9 @@ CREATE TABLE IF NOT EXISTS signals (
     decision_note   TEXT,
     -- Sprint 16 · 区分日线 EOD vs 盘中 intraday 信号
     kind            TEXT NOT NULL DEFAULT 'eod',
-    granularity     TEXT  -- 仅 intraday 写入，记录粒度（5min/15min/...）
+    granularity     TEXT,  -- 仅 intraday 写入，记录粒度（5min/15min/...）
+    -- Sprint 18 · 已读管理（与 decision 正交：已读 != 已决策）
+    read_at         TEXT   -- ISO8601；NULL = 未读；写 decision 时同步写
 );
 CREATE INDEX IF NOT EXISTS ix_signals_run_at ON signals (run_at DESC);
 CREATE INDEX IF NOT EXISTS ix_signals_code   ON signals (code);
@@ -83,6 +85,7 @@ CREATE INDEX IF NOT EXISTS ix_signals_dedup
 # 依赖 ALTER 之后才存在的列，必须 migrate 后再建。
 _POST_MIGRATE_SCHEMA = """
 CREATE INDEX IF NOT EXISTS ix_signals_decision ON signals (decision);
+CREATE INDEX IF NOT EXISTS ix_signals_read_at  ON signals (read_at);
 """
 
 
@@ -134,6 +137,8 @@ class SignalStore:
             # Sprint 16
             ("kind", "TEXT NOT NULL DEFAULT 'eod'"),
             ("granularity", "TEXT"),
+            # Sprint 18 · 已读
+            ("read_at", "TEXT"),
         ):
             if col not in cols:
                 # NOT NULL DEFAULT 在 SQLite ALTER TABLE 里需要 default 字面量；
@@ -267,6 +272,7 @@ class SignalStore:
         blocked: bool | None = None,
         since: str | None = None,
         kind: str | None = None,
+        read_status: str | None = None,
     ) -> list[dict[str, Any]]:
         """查询历史信号，按 ``run_at`` 倒序.
 
@@ -275,6 +281,10 @@ class SignalStore:
         :param blocked: True/False/None
         :param since: ``YYYY-MM-DD`` 起始日（含）
         :param kind: ``"eod"`` / ``"intraday"`` / ``None``（全部）
+        :param read_status: ``"unread"`` / ``"read"`` / ``"decided"`` / ``None``
+            - unread: read_at IS NULL
+            - read:   read_at IS NOT NULL AND decision IS NULL（已读未决策）
+            - decided: decision IS NOT NULL
         """
         conds: list[str] = []
         params: list[Any] = []
@@ -293,6 +303,12 @@ class SignalStore:
         if kind:
             conds.append("kind = ?")
             params.append(kind)
+        if read_status == "unread":
+            conds.append("read_at IS NULL")
+        elif read_status == "read":
+            conds.append("read_at IS NOT NULL AND decision IS NULL")
+        elif read_status == "decided":
+            conds.append("decision IS NOT NULL")
         where = (" WHERE " + " AND ".join(conds)) if conds else ""
         sql = f"""
             SELECT * FROM signals
@@ -347,6 +363,8 @@ class SignalStore:
     ) -> bool:
         """对单条信号写入审核结果（approve / reject）。
 
+        写 decision 时同步写 ``read_at``（已决策必已读）。
+
         :returns: 是否更新成功（False = signal_id 不存在）。
         """
         if decision not in ("approve", "reject"):
@@ -354,11 +372,97 @@ class SignalStore:
         ts = decided_at or now_iso()
         with self._connect() as conn:
             cur = conn.execute(
-                "UPDATE signals SET decision=?, decided_at=?, decision_note=? "
+                "UPDATE signals SET decision=?, decided_at=?, "
+                "decision_note=?, read_at=COALESCE(read_at, ?) "
                 "WHERE id=?",
-                (decision, ts, note, int(signal_id)),
+                (decision, ts, note, ts, int(signal_id)),
             )
             return cur.rowcount > 0
+
+    # --------------------------- 已读管理（Sprint 18） --------------------------- #
+    def mark_read(self, signal_ids: Iterable[int], read_at: str | None = None) -> int:
+        """批量标已读；已经读过的不会被覆盖时间戳（保留首次已读时间）.
+
+        :returns: 实际新标记的行数（已读过的不计）。
+        """
+        ids = [int(i) for i in signal_ids]
+        if not ids:
+            return 0
+        ts = read_at or now_iso()
+        placeholders = ",".join("?" for _ in ids)
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE signals SET read_at = ? "
+                f"WHERE id IN ({placeholders}) AND read_at IS NULL",
+                (ts, *ids),
+            )
+            return int(cur.rowcount or 0)
+
+    def mark_unread(self, signal_ids: Iterable[int]) -> int:
+        """撤销已读（清空 read_at）。已决策的信号也允许撤销，便于人工复核."""
+        ids = [int(i) for i in signal_ids]
+        if not ids:
+            return 0
+        placeholders = ",".join("?" for _ in ids)
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE signals SET read_at = NULL "
+                f"WHERE id IN ({placeholders})",
+                ids,
+            )
+            return int(cur.rowcount or 0)
+
+    def mark_all_read_today(
+        self,
+        target_date_iso: str | None = None,
+        kind: str | None = None,
+        read_at: str | None = None,
+    ) -> int:
+        """把"今天还未读"的信号一次性全标已读，用于 "全部已读" 按钮.
+
+        :param target_date_iso: 默认今天（按 ``date`` 字段，不是 ``run_at``）。
+        :param kind: 限定 ``"eod"`` / ``"intraday"`` / None=全部
+        :returns: 实际更新的行数。
+        """
+        from utils.clock import today as clock_today
+
+        target = target_date_iso or clock_today().isoformat()
+        ts = read_at or now_iso()
+        conds = ["read_at IS NULL", "date = ?"]
+        params: list[Any] = [target]
+        if kind:
+            conds.append("kind = ?")
+            params.append(kind)
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE signals SET read_at = ? "
+                f"WHERE {' AND '.join(conds)}",
+                (ts, *params),
+            )
+            return int(cur.rowcount or 0)
+
+    def count_unread(
+        self,
+        target_date_iso: str | None = None,
+        kind: str | None = None,
+    ) -> int:
+        """返回今天（或指定日）未读信号条数."""
+        from utils.clock import today as clock_today
+
+        target = target_date_iso or clock_today().isoformat()
+        conds = ["read_at IS NULL", "date = ?"]
+        params: list[Any] = [target]
+        if kind:
+            conds.append("kind = ?")
+            params.append(kind)
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"SELECT COUNT(*) AS n FROM signals "
+                f"WHERE {' AND '.join(conds)}",
+                params,
+            )
+            row = cur.fetchone()
+            return int(row["n"]) if row else 0
 
     def list_pending(
         self,

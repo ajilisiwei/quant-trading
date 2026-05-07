@@ -450,6 +450,11 @@ export interface SignalHistoryRow {
   forward_return_5d?: number | null;
   forward_return_10d?: number | null;
   forward_return_20d?: number | null;
+  /** Sprint 18 — 已读管理（read_at IS NULL = 未读） */
+  read_at?: string | null;
+  decision?: "approve" | "reject" | null;
+  decided_at?: string | null;
+  decision_note?: string | null;
 }
 
 export interface ScanRunSummary {

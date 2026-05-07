@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Pagination,
   type PageSize,
@@ -72,9 +73,31 @@ function _diffDays(a: string, b: string): number {
   return Math.round((da.getTime() - db.getTime()) / 86_400_000);
 }
 
+const VALID_TABS: readonly TabId[] = [
+  "today",
+  "pending",
+  "history",
+  "intraday",
+  "subscriptions",
+] as const;
+
 export default function SignalsPage() {
-  const [tab, setTab] = useState<TabId>("today");
+  const searchParams = useSearchParams();
+  const initialTab = (() => {
+    const t = searchParams?.get("tab") as TabId | null;
+    return t && VALID_TABS.includes(t) ? t : "today";
+  })();
+  const [tab, setTab] = useState<TabId>(initialTab);
   const queryClient = useQueryClient();
+
+  // URL ?tab=xxx 变化时同步内部 tab（来自通知中心 / 直链等）
+  useEffect(() => {
+    const t = searchParams?.get("tab") as TabId | null;
+    if (t && VALID_TABS.includes(t) && t !== tab) {
+      setTab(t);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   const today = useQuery({
     queryKey: ["signals", "today"],
@@ -987,6 +1010,16 @@ function intradayCols(): ResizableColumn<IntradaySignalRow>[] {
   ];
 }
 
+type ReadStatusFilter = "all" | "unread" | "read" | "decided";
+
+function _signalReadState(
+  r: IntradaySignalRow,
+): "unread" | "read" | "decided" {
+  if (r.decision) return "decided";
+  if (r.read_at) return "read";
+  return "unread";
+}
+
 function IntradayTab({
   data,
   isLoading,
@@ -996,12 +1029,98 @@ function IntradayTab({
   isLoading: boolean;
   error: unknown;
 }) {
+  const queryClient = useQueryClient();
+  const [statusFilter, setStatusFilter] = useState<ReadStatusFilter>("all");
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+
+  // 切换 tab / 数据变化时重置选择
+  useEffect(() => {
+    setSelected(new Set());
+  }, [data?.scan_at]);
+
+  const visibleRows = (data?.items ?? []).filter((r) => {
+    if (statusFilter === "all") return true;
+    return _signalReadState(r) === statusFilter;
+  });
+
+  const counts = (data?.items ?? []).reduce(
+    (acc, r) => {
+      acc[_signalReadState(r)] += 1;
+      return acc;
+    },
+    { unread: 0, read: 0, decided: 0 } as Record<
+      "unread" | "read" | "decided",
+      number
+    >,
+  );
+
+  const invalidate = () =>
+    queryClient.invalidateQueries({ queryKey: ["signals"] });
+
+  // 单条已读 —— 点击行触发
+  const markRead = useMutation({
+    mutationFn: (id: number) =>
+      api(`/api/signals/${id}/read`, { method: "POST" }),
+    onSuccess: invalidate,
+  });
+
+  // 批量已读
+  const batchRead = useMutation({
+    mutationFn: (ids: number[]) =>
+      api<{ updated: number; requested: number }>(
+        "/api/signals/batch/read",
+        { method: "POST", body: { ids } },
+      ),
+    onSuccess: () => {
+      setSelected(new Set());
+      invalidate();
+    },
+  });
+
+  // 批量撤销已读
+  const batchUnread = useMutation({
+    mutationFn: (ids: number[]) =>
+      api<{ updated: number; requested: number }>(
+        "/api/signals/batch/unread",
+        { method: "POST", body: { ids } },
+      ),
+    onSuccess: () => {
+      setSelected(new Set());
+      invalidate();
+    },
+  });
+
+  const toggleRow = (id: number) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const toggleAll = () => {
+    setSelected((prev) => {
+      const visibleIds = visibleRows.map((r) => r.id);
+      const allChecked = visibleIds.every((id) => prev.has(id));
+      if (allChecked) return new Set();
+      return new Set(visibleIds);
+    });
+  };
+
+  const handleRowClick = (row: IntradaySignalRow) => {
+    if (!row.read_at) {
+      markRead.mutate(row.id);
+    }
+  };
+
   return (
     <Frame
       title="盘中信号"
       meta={
         data
-          ? `${data.total} 条 · ${data.scan_at ? formatRelativeTime(data.scan_at) : "—"}`
+          ? `${data.total} 条 · 未读 ${counts.unread} · ${
+              data.scan_at ? formatRelativeTime(data.scan_at) : "—"
+            }`
           : "10s 自动刷新"
       }
     >
@@ -1014,17 +1133,167 @@ function IntradayTab({
         />
       )}
       {data && data.items.length > 0 && (
-        <div className="overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-440px)] min-h-[300px]">
-          <ResizableTable
-            storageKey="signals.intraday"
-            columns={intradayCols()}
-            rows={data.items}
-            rowKey={(r) => r.id}
-            rowHeightPx={28}
-            rowClassName={(r) => (r.blocked ? "hatch" : undefined)}
-          />
-        </div>
+        <>
+          {/* 工具栏：状态筛选 + 批量操作 */}
+          <div className="px-3 py-2 border-t border-line-subtle flex items-center gap-3 mono text-[11px] text-ink-secondary">
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { id: "all", label: "全部", n: data.items.length },
+                  { id: "unread", label: "未读", n: counts.unread },
+                  { id: "read", label: "已读", n: counts.read },
+                  { id: "decided", label: "已决策", n: counts.decided },
+                ] as { id: ReadStatusFilter; label: string; n: number }[]
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setStatusFilter(f.id)}
+                  className={cn(
+                    "px-2 h-6 inline-flex items-center gap-1 border",
+                    statusFilter === f.id
+                      ? "border-accent text-ink-primary bg-accent/10"
+                      : "border-line-subtle hover:border-line",
+                  )}
+                >
+                  {f.label}
+                  <span className="text-ink-tertiary">[{f.n}]</span>
+                </button>
+              ))}
+            </div>
+            <div className="flex-1" />
+            {selected.size > 0 && (
+              <>
+                <span className="text-ink-tertiary">
+                  已选 {selected.size} 条
+                </span>
+                <button
+                  type="button"
+                  disabled={batchRead.isPending}
+                  onClick={() => batchRead.mutate(Array.from(selected))}
+                  className="px-2 h-6 border border-line-subtle hover:border-line disabled:opacity-50"
+                >
+                  {batchRead.isPending ? "处理中…" : "标已读"}
+                </button>
+                <button
+                  type="button"
+                  disabled={batchUnread.isPending}
+                  onClick={() => batchUnread.mutate(Array.from(selected))}
+                  className="px-2 h-6 border border-line-subtle hover:border-line disabled:opacity-50"
+                >
+                  {batchUnread.isPending ? "处理中…" : "撤销已读"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelected(new Set())}
+                  className="px-2 h-6 hover:text-ink-primary"
+                >
+                  清空选择
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-480px)] min-h-[260px]">
+            <ResizableTable
+              storageKey="signals.intraday.v2"
+              columns={intradayColsWithSelection({
+                selected,
+                onToggle: toggleRow,
+                onToggleAll: toggleAll,
+                visibleIds: visibleRows.map((r) => r.id),
+              })}
+              rows={visibleRows}
+              rowKey={(r) => r.id}
+              rowHeightPx={28}
+              onRowClick={handleRowClick}
+              rowClassName={(r) => {
+                const state = _signalReadState(r);
+                return cn(
+                  r.blocked && "hatch",
+                  state === "unread" && "font-medium",
+                  state === "decided" && "opacity-50",
+                );
+              }}
+            />
+          </div>
+        </>
       )}
     </Frame>
   );
+}
+
+function intradayColsWithSelection(opts: {
+  selected: Set<number>;
+  onToggle: (id: number) => void;
+  onToggleAll: () => void;
+  visibleIds: number[];
+}): ResizableColumn<IntradaySignalRow>[] {
+  const { selected, onToggle, onToggleAll, visibleIds } = opts;
+  const allChecked =
+    visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
+  const someChecked = visibleIds.some((id) => selected.has(id));
+
+  const checkboxCol: ResizableColumn<IntradaySignalRow> = {
+    key: "_select",
+    header: (
+      <input
+        type="checkbox"
+        aria-label="全选当前可见行"
+        checked={allChecked}
+        ref={(el) => {
+          if (el) el.indeterminate = !allChecked && someChecked;
+        }}
+        onChange={onToggleAll}
+        onClick={(e) => e.stopPropagation()}
+        className="cursor-pointer"
+      />
+    ),
+    width: 32,
+    align: "center",
+    cell: (r) => (
+      <input
+        type="checkbox"
+        aria-label={`选择信号 ${r.code}`}
+        checked={selected.has(r.id)}
+        onChange={() => onToggle(r.id)}
+        onClick={(e) => e.stopPropagation()}
+        className="cursor-pointer"
+      />
+    ),
+  };
+
+  const stateBadgeCol: ResizableColumn<IntradaySignalRow> = {
+    key: "_state",
+    header: "",
+    width: 16,
+    align: "center",
+    cell: (r) => {
+      const state = _signalReadState(r);
+      if (state === "unread") {
+        return (
+          <span
+            title="未读"
+            className="inline-block w-1.5 h-1.5 rounded-full bg-accent"
+          />
+        );
+      }
+      if (state === "decided") {
+        return (
+          <span
+            title={
+              r.decision === "approve" ? "已采纳" : "已拒绝"
+            }
+            className={cn(
+              "inline-block w-1.5 h-1.5 rounded-full",
+              r.decision === "approve" ? "bg-up" : "bg-down",
+            )}
+          />
+        );
+      }
+      return null; // 已读未决策：无 badge
+    },
+  };
+
+  return [checkboxCol, stateBadgeCol, ...intradayCols()];
 }

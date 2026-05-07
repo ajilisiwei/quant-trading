@@ -372,6 +372,92 @@ def decide(signal_id: int, body: DecideRequest) -> Envelope:
 
 
 # ---------------------------------------------------------------------- #
+# Sprint 18 — 已读管理
+# 注：静态前缀路由（/batch/* / /unread-count / /read-all-today）必须**在**
+# 参数化 ``/{signal_id}/read`` **之前**注册；FastAPI 按声明顺序匹配。
+# ---------------------------------------------------------------------- #
+class _BatchReadRequest(BaseModel):
+    ids: list[int] = Field(default_factory=list, max_length=500)
+
+
+@router.get(
+    "/unread-count",
+    response_model=Envelope,
+    summary="今日未读信号计数（轻量轮询用）",
+)
+def unread_count() -> Envelope:
+    store = get_default_store()
+    eod = store.count_unread(kind="eod")
+    intraday = store.count_unread(kind="intraday")
+    return success(
+        {
+            "eod": eod,
+            "intraday": intraday,
+            "total": eod + intraday,
+            "as_of": today_str(),
+        }
+    )
+
+
+@router.post(
+    "/batch/read",
+    response_model=Envelope,
+    summary="批量标已读（最多 500 条 / 次）",
+)
+def batch_mark_read(body: _BatchReadRequest) -> Envelope:
+    n = get_default_store().mark_read(body.ids)
+    return success({"updated": n, "requested": len(body.ids)})
+
+
+@router.post(
+    "/batch/unread",
+    response_model=Envelope,
+    summary="批量撤销已读",
+)
+def batch_mark_unread(body: _BatchReadRequest) -> Envelope:
+    n = get_default_store().mark_unread(body.ids)
+    return success({"updated": n, "requested": len(body.ids)})
+
+
+@router.post(
+    "/read-all-today",
+    response_model=Envelope,
+    summary="今日所有未读一键已读（kind 可选过滤）",
+)
+def mark_all_read_today(
+    kind: str | None = Query(None, pattern="^(eod|intraday)$"),
+) -> Envelope:
+    n = get_default_store().mark_all_read_today(kind=kind)
+    return success({"updated": n, "kind": kind or "all"})
+
+
+@router.post(
+    "/{signal_id}/read",
+    response_model=Envelope,
+    summary="把单条信号标为已读",
+)
+def mark_signal_read(signal_id: int) -> Envelope:
+    store = get_default_store()
+    if store.get_signal(signal_id) is None:
+        raise APIError(f"信号 {signal_id} 不存在", code=Code.NOT_FOUND)
+    store.mark_read([signal_id])
+    return success(store.get_signal(signal_id))
+
+
+@router.post(
+    "/{signal_id}/unread",
+    response_model=Envelope,
+    summary="撤销单条信号的已读标记",
+)
+def mark_signal_unread(signal_id: int) -> Envelope:
+    store = get_default_store()
+    if store.get_signal(signal_id) is None:
+        raise APIError(f"信号 {signal_id} 不存在", code=Code.NOT_FOUND)
+    store.mark_unread([signal_id])
+    return success(store.get_signal(signal_id))
+
+
+# ---------------------------------------------------------------------- #
 # GET /api/signals/runs —— 近 N 次扫描元信息
 # ---------------------------------------------------------------------- #
 @router.get(
