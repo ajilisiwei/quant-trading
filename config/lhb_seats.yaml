@@ -1,0 +1,190 @@
+# Sprint 18 Phase B P0-2 · A 股知名游资 / 机构席位白名单
+#
+# 字段说明：
+#   name   席位完整名称（必须与 akshare stock_lhb_detail_em 返回一致）
+#   alias  席位花名 / 江湖称号（用于飞书推送 / Web 显示，可读性更好）
+#   type   游资 / 机构 / 量化 / 外资
+#   style  操作风格（用于 LLM 分析时给上下文）
+#   risk   风险评级（low/mid/high）；high 表示该席位倾向投机 / 短炒
+#   note   备注（数据源 / 历史记录等，可选）
+#
+# 维护方式：
+# 1. 每周从龙虎榜数据按净买额 / 出现频次抽 5-10 条新席位补进来
+# 2. 数据源参考：股海 / 韭研公社 / Choice 历史龙虎榜统计 / 雪球席位百科
+# 3. 名字必须与 akshare 返回的『营业部名称』完全一致（含证券公司全称 +
+#    营业部地名），匹配是 fuzzy contains（去掉空格大小写）
+# 4. alias 不要重复（前端需 unique 显示）
+
+knowledge_money:  # 知名游资
+  - name: "中信证券股份有限公司北京金融大街证券营业部"
+    alias: "章盟主"
+    type: "游资"
+    style: "题材龙头 / 大票低吸"
+    risk: "mid"
+    note: "高频活跃，影响力极大；2024-2026 持续在第一梯队"
+
+  - name: "国泰海通证券股份有限公司上海江苏路证券营业部"
+    alias: "宁波桑田路"
+    type: "游资"
+    style: "短线接力 / 烂板抢筹"
+    risk: "high"
+
+  - name: "国泰海通证券股份有限公司南京太平南路证券营业部"
+    alias: "孙哥"
+    type: "游资"
+    style: "题材股龙头"
+    risk: "mid"
+
+  - name: "银河证券股份有限公司绍兴营业部"
+    alias: "赵老哥"
+    type: "游资"
+    style: "情绪龙头 / 高位接力"
+    risk: "high"
+    note: "行情火爆时频繁现身；冷静期消失"
+
+  - name: "东方证券股份有限公司拉萨团结路第二证券营业部"
+    alias: "欢乐海岸"
+    type: "游资"
+    style: "群头 / 多席位协同"
+    risk: "high"
+
+  - name: "中信证券股份有限公司上海溧阳路证券营业部"
+    alias: "上海溧阳路"
+    type: "游资"
+    style: "中线题材 / 大资金"
+    risk: "mid"
+
+  - name: "财通证券股份有限公司杭州龙井路证券营业部"
+    alias: "炒新一族"
+    type: "游资"
+    style: "次新股 / 新股开板"
+    risk: "high"
+
+  - name: "华泰证券股份有限公司深圳益田路荣超商务中心证券营业部"
+    alias: "深圳益田路荣超"
+    type: "游资"
+    style: "粤系活跃席位"
+    risk: "mid"
+
+  - name: "国泰海通证券股份有限公司上海福山路证券营业部"
+    alias: "上海福山路"
+    type: "游资"
+    style: "潜伏中线"
+    risk: "low"
+
+  - name: "中信证券股份有限公司上海陆家嘴环路证券营业部"
+    alias: "陆家嘴小章哥"
+    type: "游资"
+    style: "题材龙头"
+    risk: "mid"
+
+  - name: "中泰证券股份有限公司临沂府前路证券营业部"
+    alias: "临沂帮"
+    type: "游资"
+    style: "山东帮 / 短线"
+    risk: "high"
+
+  - name: "光大证券股份有限公司宁波解放南路证券营业部"
+    alias: "宁波解放南路"
+    type: "游资"
+    style: "宁波系 / 短线"
+    risk: "high"
+
+  - name: "招商证券股份有限公司深圳蛇口工业五路证券营业部"
+    alias: "深股通通道"
+    type: "游资"
+    style: "粤系活跃"
+    risk: "mid"
+
+  - name: "华鑫证券有限责任公司上海分公司"
+    alias: "华鑫上海分公司"
+    type: "游资"
+    style: "上海派系"
+    risk: "mid"
+
+  - name: "国信证券股份有限公司深圳泰然九路证券营业部"
+    alias: "深圳泰然九路"
+    type: "游资"
+    style: "深圳系活跃"
+    risk: "mid"
+
+  - name: "广发证券股份有限公司深圳福强路证券营业部"
+    alias: "深圳福强路"
+    type: "游资"
+    style: "粤系短线"
+    risk: "mid"
+
+  - name: "国泰海通证券股份有限公司深圳益田路证券营业部"
+    alias: "深圳益田路"
+    type: "游资"
+    style: "粤系"
+    risk: "mid"
+
+  - name: "中信建投证券股份有限公司北京朝阳门内大街证券营业部"
+    alias: "北京朝阳门内"
+    type: "游资"
+    style: "北京活跃 / 中线"
+    risk: "low"
+
+  - name: "中信证券股份有限公司北京呼家楼证券营业部"
+    alias: "北京呼家楼"
+    type: "游资"
+    style: "北京活跃"
+    risk: "mid"
+
+  - name: "财通证券股份有限公司绍兴营业部"
+    alias: "绍兴营业部"
+    type: "游资"
+    style: "宁绍帮 / 短线"
+    risk: "high"
+
+  - name: "中国银河证券股份有限公司北京阜成路证券营业部"
+    alias: "北京阜成路"
+    type: "游资"
+    style: "北京中线"
+    risk: "low"
+
+  - name: "国金证券股份有限公司上海奉贤区金海公路证券营业部"
+    alias: "上海金海公路"
+    type: "游资"
+    style: "上海短线"
+    risk: "mid"
+
+institutions:  # 机构席位
+  - name: "机构专用"
+    alias: "机构专用"
+    type: "机构"
+    style: "公募 / 私募 / 险资统称"
+    risk: "low"
+    note: "akshare 返回时通常拆为多条同名记录，需按净买额聚合"
+
+  - name: "QFII 专用"
+    alias: "QFII"
+    type: "外资"
+    style: "海外机构"
+    risk: "low"
+
+  - name: "深股通专用"
+    alias: "深股通"
+    type: "外资"
+    style: "北向通道"
+    risk: "low"
+
+  - name: "沪股通专用"
+    alias: "沪股通"
+    type: "外资"
+    style: "北向通道"
+    risk: "low"
+
+quantitative:  # 知名量化席位
+  - name: "中信证券股份有限公司上海漕溪北路证券营业部"
+    alias: "漕溪北路量化"
+    type: "量化"
+    style: "高频量化 / 套利"
+    risk: "low"
+
+  - name: "海通证券股份有限公司上海分公司"
+    alias: "海通上海分"
+    type: "量化"
+    style: "量化大户 / 程序化交易"
+    risk: "low"
