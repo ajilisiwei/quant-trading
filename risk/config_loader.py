@@ -164,6 +164,8 @@ def load_risk_rules(config_path: Path | None = None) -> RiskRules:
         logger.debug("watchlist DB sectors 读取失败（忽略）: %s", exc)
     sectors.update(_parse_sectors(risk_cfg.get("sectors")))
 
+    block_st = bool(risk_cfg.get("block_st_stocks", False))
+
     rules = RiskRules(
         max_position_pct=max_pos,
         daily_loss_limit_pct=daily_loss,
@@ -171,16 +173,19 @@ def load_risk_rules(config_path: Path | None = None) -> RiskRules:
         max_sector_pct=max_sector,
         sectors=sectors,
         max_daily_trades=max_daily_trades,
+        block_st_stocks=block_st,
     )
     logger.info(
         "风控规则已加载 | max_position_pct=%.2f daily_loss_limit_pct=%s "
-        "blacklist=%d max_sector_pct=%.2f sectors=%d max_daily_trades=%s",
+        "blacklist=%d max_sector_pct=%.2f sectors=%d max_daily_trades=%s "
+        "block_st=%s",
         rules.max_position_pct,
         rules.daily_loss_limit_pct,
         len(rules.blacklist),
         rules.max_sector_pct,
         len(rules.sectors),
         rules.max_daily_trades,
+        rules.block_st_stocks,
     )
     return rules
 

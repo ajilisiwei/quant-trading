@@ -35,6 +35,7 @@ from broker.fees import (
     v1_fee_model,
 )
 from broker.protocol import AccountSnapshot, Trade
+from data.ashare_rules import ashare_limit_pct, is_st_stock
 from risk.types import Position, RiskContext
 from utils.clock import today_str
 
@@ -450,22 +451,23 @@ class PaperBroker:
             if is_halted:
                 raise InvalidOrder(f"{code} 当日停牌，订单拒绝")
             # 涨跌停：当 prev_close 提供时校验
+            # P0-5: 用 data.ashare_rules.ashare_limit_pct 统一判定
+            #   - ST/*ST → ±5%
+            #   - 创业板（300/301）/ 科创板（688/689）→ ±20%
+            #   - 其他主板 → ±10%
             if prev_close is not None and prev_close > 0:
-                # 创业板 / 科创板 ±20%；其他 ±10%
-                limit_pct = 0.20 if (
-                    code.startswith("300")
-                    or code.startswith("301")
-                    or code.startswith("688")
-                ) else 0.10
+                limit_pct = ashare_limit_pct(code, name)
                 upper = round(prev_close * (1 + limit_pct), 2)
                 lower = round(prev_close * (1 - limit_pct), 2)
                 if price > upper + 1e-9:
                     raise InvalidOrder(
-                        f"{code} 价格 {price:.2f} 超过涨停 {upper:.2f}（{limit_pct*100:.0f}%）"
+                        f"{code} {name or ''} 价格 {price:.2f} 超过涨停 "
+                        f"{upper:.2f}（{limit_pct*100:.0f}%）"
                     )
                 if price < lower - 1e-9:
                     raise InvalidOrder(
-                        f"{code} 价格 {price:.2f} 低于跌停 {lower:.2f}（{limit_pct*100:.0f}%）"
+                        f"{code} {name or ''} 价格 {price:.2f} 低于跌停 "
+                        f"{lower:.2f}（{limit_pct*100:.0f}%）"
                     )
             # 100 股粒度
             if abs(qty_f - round(qty_f / 100) * 100) > 1e-6 or qty_f < 100:

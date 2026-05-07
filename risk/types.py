@@ -72,6 +72,10 @@ class RiskRules:
     max_sector_pct: float = 1.0
     sectors: dict[str, str] = field(default_factory=dict)
     max_daily_trades: int | None = None  # 单日最大成交笔数，None=不限制
+    # Sprint 18 P0-5：ST 股一键拦截。True 时所有名字含 "ST" 的 BUY 信号
+    # 都会被风控拦截（理由：A 股 ST 股流动性差、退市风险大、滑点高，
+    # 散户量化策略默认不参与）。SELL 信号不拦（已持仓的 ST 还要能卖）。
+    block_st_stocks: bool = False
 
     @property
     def blacklist_codes(self) -> frozenset[str]:

@@ -40,6 +40,31 @@ def _check_blacklist(
     return None
 
 
+def _check_st_block(
+    signal: dict[str, Any], rules: RiskRules
+) -> RiskDecision | None:
+    """Sprint 18 P0-5：``block_st_stocks`` 启用时拦截所有 ST/*ST 的 BUY.
+
+    SELL 不拦（已持有的 ST 必须能出场）。基于 signal['name'] 判定 ST。
+    """
+    if not rules.block_st_stocks:
+        return None
+    if str(signal.get("type", "")).upper() != "BUY":
+        return None
+    name = str(signal.get("name", "") or "")
+    # 延迟 import 避免 risk 包反向依赖 data 包
+    from data.ashare_rules import is_st_stock
+
+    if is_st_stock(name):
+        return RiskDecision(
+            passed=False,
+            rule="st_block",
+            reason=f"{signal.get('code', '')} {name} 是 ST/*ST 股，"
+                   f"已配置 block_st_stocks=True 拦截 BUY",
+        )
+    return None
+
+
 def _check_daily_loss(
     signal: dict[str, Any],
     context: RiskContext,
@@ -185,6 +210,7 @@ def check_signal(
 
     for fn in (
         lambda: _check_blacklist(signal, rs),
+        lambda: _check_st_block(signal, rs),
         lambda: _check_daily_loss(signal, ctx, rs),
         lambda: _check_daily_trade_count(signal, ctx, rs),
         lambda: _check_position_limit(signal, ctx, rs),
