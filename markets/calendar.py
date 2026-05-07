@@ -145,13 +145,24 @@ class AShareCalendar:
         return candidate  # 兜底（不会发生）
 
     def previous_close(self, dt: datetime) -> datetime:
-        """返回 ``dt`` 之前最近一次完整收盘时刻 (PM_CLOSE)."""
+        """返回 ``dt`` 时刻或之前最近一次完整收盘时刻 (PM_CLOSE).
+
+        语义：
+        - dt < 当日收盘 → 返回上一交易日的收盘
+        - dt == 当日收盘 → 返回当日收盘（"刚收盘"也算完整收盘完成）
+        - dt > 当日收盘 → 返回当日收盘
+        - 周末 / 节假日 → 跳到最近的交易日
+
+        BUG 修复（旧版用 ``>`` 严格大于）：循环回溯第二轮起 candidate 的
+        time 已被设为 PM_CLOSE，导致 ``candidate > pm_close`` 永远 False，
+        无脑回溯 15 天后返回错误日期。改用 ``>=`` 修复。
+        """
         candidate = dt
         for _ in range(15):
             d = candidate.date()
             if self.is_trading_day(d):
                 pm_close = datetime.combine(d, self.PM_CLOSE)
-                if candidate > pm_close:
+                if candidate >= pm_close:
                     return pm_close
             candidate = datetime.combine(d - timedelta(days=1), self.PM_CLOSE)
         return candidate
