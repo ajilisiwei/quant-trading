@@ -1,8 +1,8 @@
 # =========================================================================== #
 # Quant Trading —— Docker Compose 编排
 #
-# 服务拓扑：
-#   web (3000)  ──►  api (8765)  ──►  data/ (sqlite + parquet, 宿主机挂载)
+# 服务拓扑（容器内外端口对齐：web=3050、api=3040）：
+#   web (3050)  ──►  api (3040)  ──►  data/ (sqlite + parquet, 宿主机挂载)
 #                       ▲
 #                       │ 共享 data/
 #   cron (supercronic) ─┘
@@ -28,7 +28,7 @@ x-data-volumes: &data-volumes
 
 services:
   # ------------------------------------------------------------------------- #
-  # FastAPI 后端 ── :8765
+  # FastAPI 后端 ── :3040
   # ------------------------------------------------------------------------- #
   api:
     build:
@@ -45,9 +45,9 @@ services:
       <<: *common-env
     volumes: *data-volumes
     ports:
-      - "${QT_API_PORT:-8765}:8765"
+      - "${QT_API_PORT:-3040}:3040"
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8765/api/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:3040/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -56,7 +56,7 @@ services:
       - qt-net
 
   # ------------------------------------------------------------------------- #
-  # Next.js 前端 ── :3000
+  # Next.js 前端 ── :3050
   # ------------------------------------------------------------------------- #
   web:
     build:
@@ -64,18 +64,18 @@ services:
       dockerfile: docker/Dockerfile.web
       args:
         # 容器内访问 api 用服务名；浏览器侧 SSR 也走这条
-        NEXT_PUBLIC_API_BASE: http://api:8765
+        NEXT_PUBLIC_API_BASE: http://api:3040
     image: quant-trading-web:latest
     container_name: qt-web
     restart: unless-stopped
     environment:
       TZ: Asia/Shanghai
-      NEXT_PUBLIC_API_BASE: http://api:8765
+      NEXT_PUBLIC_API_BASE: http://api:3040
     depends_on:
       api:
         condition: service_healthy
     ports:
-      - "${QT_WEB_PORT:-3000}:3000"
+      - "${QT_WEB_PORT:-3050}:3050"
     networks:
       - qt-net
 

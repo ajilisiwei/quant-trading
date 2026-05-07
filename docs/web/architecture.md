@@ -12,7 +12,7 @@
               ▼                          ▼
    ┌───────────────────────┐  ┌──────────────────────────┐
    │   Next.js (前端)       │  │   FastAPI (后端)          │
-   │   :3000                │◀─┤   :8000                   │
+   │   :3050                │◀─┤   :3040                   │
    │   - SSR + CSR          │  │   - REST /api/*           │
    │   - shadcn/ui          │  │   - SSE /events/*         │
    │   - Recharts           │  │   - 直接 import 现有代码  │
@@ -161,7 +161,7 @@ GET /events/signals （EventSource 长连接）
 ## 跨域与安全
 
 - **同源部署优先**：用 nginx 把 `/api` 转发到后端，前后端共用 `:80` 或 `:443`
-- **CORS** ：开发环境允许 `localhost:3000`，生产环境同源
+- **CORS** ：开发环境允许 `localhost:3050`，生产环境同源
 - **Bearer Token**：API 走 `Authorization: Bearer ${QT_API_TOKEN}`；前端从浏览器存的 token 读
 - **不存敏感数据到 localStorage**：token 只放 sessionStorage 或 HttpOnly cookie
 

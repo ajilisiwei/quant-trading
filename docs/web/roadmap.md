@@ -54,7 +54,7 @@ Sprint 5  · Settings + 系统健康 + 打磨              1 周
 
 ### Definition of Done
 
-- 浏览器打开 `http://localhost:3000` 看到完整 AppShell
+- 浏览器打开 `http://localhost:3050` 看到完整 AppShell
 - 7 个左侧菜单都能跳转到对应空页面
 - 调用 `/api/health` 能返回 `{ ok: true }`
 

@@ -2,15 +2,15 @@
 
 启动::
 
-    .venv/bin/uvicorn api.main:app --reload --port 8000
+    .venv/bin/uvicorn api.main:app --reload --port 3040
 
 健康检查::
 
-    curl http://localhost:8000/api/health
+    curl http://localhost:3040/api/health
 
 OpenAPI 文档::
 
-    open http://localhost:8000/docs
+    open http://localhost:3040/docs
 """
 
 from __future__ import annotations
@@ -173,12 +173,12 @@ def create_app() -> FastAPI:
         lifespan=_lifespan,
     )
 
-    # ---- CORS（开发期允许 localhost:3000，生产同源） -------------------- #
+    # ---- CORS（开发期允许 localhost:3050，生产同源） -------------------- #
     cors_origins = [
         o.strip()
         for o in os.environ.get(
             "QT_CORS_ORIGINS",
-            "http://localhost:3000,http://127.0.0.1:3000",
+            "http://localhost:3050,http://127.0.0.1:3050",
         ).split(",")
         if o.strip()
     ]

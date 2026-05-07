@@ -93,17 +93,17 @@ python -m scripts.account_report
 #### 5.1 启动后端 FastAPI
 
 ```bash
-# 推荐 :8765（避免与常见 :8000 端口冲突）
-QT_API_TOKEN=mytoken .venv/bin/uvicorn api.main:app --reload --port 8765
+# 推荐 :3040（与 docker compose 暴露端口对齐）
+QT_API_TOKEN=mytoken .venv/bin/uvicorn api.main:app --reload --port 3040
 
 # OpenAPI 文档
-open http://localhost:8765/docs
+open http://localhost:3040/docs
 
 # 健康检查（无需 token）
-curl http://localhost:8765/api/health
+curl http://localhost:3040/api/health
 
 # 受保护端点
-curl -H "Authorization: Bearer mytoken" http://localhost:8765/api/account
+curl -H "Authorization: Bearer mytoken" http://localhost:3040/api/account
 ```
 
 固定 token：在 `.env` 中设置 `QT_API_TOKEN=<your-secret>`，否则每次启动会自动生成。
@@ -114,15 +114,15 @@ curl -H "Authorization: Bearer mytoken" http://localhost:8765/api/account
 cd web
 cp .env.local.example .env.local       # 首次需要，确认 API 端口一致
 pnpm install                            # 首次需要
-pnpm dev                                # 默认 :3000
+pnpm dev --port 3050                    # 默认 :3050（与 docker 对齐）
 
-# 浏览器打开 http://localhost:3000
+# 浏览器打开 http://localhost:3050
 # 第一次会要求填 API token（与上面 QT_API_TOKEN 一致）
 ```
 
 > **常见坑：端口冲突**
 >
-> 默认前端把 `/api/*` 转发到 `http://localhost:8765`。如果你机器上 `:8765` 被占用、
+> 默认前端把 `/api/*` 转发到 `http://localhost:3040`。如果你机器上 `:3040` 被占用、
 > 或后端跑在别的端口，请改 `web/.env.local` 的 `NEXT_PUBLIC_API_BASE`，并保持后端
 > `--port` 一致。
 >
@@ -202,7 +202,7 @@ cp .env.example .env
 $EDITOR .env       # 至少填 QT_FEISHU_WEBHOOK
 ```
 
-可选：通过 `QT_API_PORT` / `QT_WEB_PORT` 改宿主端口（默认 8765 / 3000）。
+可选：通过 `QT_API_PORT` / `QT_WEB_PORT` 改宿主端口（默认 3040 / 3050；容器内端口固定 8765 / 3000 不变）。
 
 ### 2. 启动
 
@@ -214,8 +214,8 @@ docker compose up -d --build
 
 启动后：
 
-- 控制台：http://localhost:3000
-- API：http://localhost:8765/api/health
+- 控制台：http://localhost:3050
+- API：http://localhost:3040/api/health
 - cron 容器后台运行 supercronic，按 `docker/crontab` 调度
 
 ### 3. 运维常用命令

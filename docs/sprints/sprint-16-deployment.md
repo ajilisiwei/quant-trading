@@ -74,21 +74,21 @@
 TOKEN=$(grep QT_API_TOKEN .env | cut -d= -f2)
 
 # 拉数据
-curl -X POST http://localhost:8765/api/data/refresh-intraday \
+curl -X POST http://localhost:3040/api/data/refresh-intraday \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"period":"5min","lookback_days":10}'
 
 # 跑扫描
-curl -X POST http://localhost:8765/api/signals/scan-intraday \
+curl -X POST http://localhost:3040/api/signals/scan-intraday \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"period":"5min","push":true,"pull_data_first":true}'
 
 # 查盘中信号
-curl http://localhost:8765/api/signals/intraday/today \
+curl http://localhost:3040/api/signals/intraday/today \
   -H "Authorization: Bearer $TOKEN" | jq '.data | {total, items: [.items[0:5][]| {code, name, type, strategy, run_at}]}'
 
 # 查分钟 K 线
-curl "http://localhost:8765/api/market/stocks/600506/intraday?period=5min&days=5" \
+curl "http://localhost:3040/api/market/stocks/600506/intraday?period=5min&days=5" \
   -H "Authorization: Bearer $TOKEN" | jq '.data | {code, period, total}'
 ```
 

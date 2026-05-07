@@ -16,7 +16,7 @@ FROM node:20-alpine AS builder
 WORKDIR /app
 RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
 
-ARG NEXT_PUBLIC_API_BASE=http://api:8765
+ARG NEXT_PUBLIC_API_BASE=http://api:3040
 ENV NEXT_PUBLIC_API_BASE=$NEXT_PUBLIC_API_BASE
 ENV NEXT_TELEMETRY_DISABLED=1
 
@@ -30,7 +30,7 @@ WORKDIR /app
 
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
-    PORT=3000 \
+    PORT=3050 \
     HOSTNAME=0.0.0.0 \
     TZ=Asia/Shanghai
 
@@ -46,9 +46,9 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 
 USER nextjs
-EXPOSE 3000
+EXPOSE 3050
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-    CMD curl -fsS http://localhost:3000/ -o /dev/null || exit 1
+    CMD curl -fsS http://localhost:3050/ -o /dev/null || exit 1
 
 CMD ["node", "server.js"]
