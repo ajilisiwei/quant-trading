@@ -19,6 +19,34 @@ logger = logging.getLogger(__name__)
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 CONFIG_YAML = PROJECT_ROOT / "config" / "config.yaml"
 DAILY_DIR = PROJECT_ROOT / "data" / "daily"
+INTRADAY_5MIN_DIR = PROJECT_ROOT / "data" / "intraday" / "5min"
+
+
+def _intraday_today_close(code: str) -> tuple[float | None, str]:
+    """读 ``data/intraday/5min/{code}.parquet`` 今日最后一根 close.
+
+    返回 ``(close, date_str)``；无今日数据返回 ``(None, "")``.
+    用于 ticker 在盘中（daily EOD 还没出）展示当前价而不是上交易日的旧价。
+    """
+    from utils.clock import today as clock_today
+
+    path = INTRADAY_5MIN_DIR / f"{code}.parquet"
+    if not path.exists():
+        return None, ""
+    try:
+        df = pd.read_parquet(path, columns=["date", "close"])
+        if df.empty:
+            return None, ""
+        df["_d"] = pd.to_datetime(df["date"], errors="coerce")
+        today = pd.Timestamp(clock_today())
+        today_df = df[df["_d"].dt.date == today.date()]
+        if today_df.empty:
+            return None, ""
+        last = today_df.iloc[-1]
+        return float(last["close"]), today.strftime("%Y-%m-%d")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("ticker intraday read %s 跳过: %s", code, exc)
+        return None, ""
 
 router = APIRouter(
     prefix="/api/market",
@@ -323,35 +351,59 @@ def _to_float(v: Any) -> float | None:
 @router.get(
     "/ticker",
     response_model=Envelope,
-    summary="watchlist 滚动报价（最新收盘 + 当日涨跌幅）",
+    summary="watchlist 滚动报价（最新价 + 当日涨跌幅）",
 )
 def get_ticker() -> Envelope:
-    """供顶部 TickerTape 使用：watchlist 每只 + 最近 2 根 K 线算 change_pct。
+    """供顶部 TickerTape 使用：watchlist 每只 + 当日涨跌幅。
+
+    数据优先级（解决盘中 daily 未更新就返回上交易日旧价的 bug）：
+    1. ``data/intraday/5min/{code}.parquet`` 今日最后一根 close → "现价"
+    2. ``data/daily/{code}.parquet`` 最后一根 close → fallback "现价"
+    用 daily 倒数第二根 close 作为 prev_close 算 change_pct。
 
     若本地缺数据，change_pct 返回 None；前端用 "—" 显示。
+    多吐 ``intraday: bool`` 标记当前价是否取自 intraday。
     """
     items: list[dict[str, Any]] = []
     for w in _read_watchlist():
         code = w["code"]
-        last_close: float | None = None
+        # daily：取 prev_close（上交易日 close）+ 兜底 last_close + last_date
+        daily_last: float | None = None
         prev_close: float | None = None
-        last_date = ""
+        daily_last_date = ""
         f = DAILY_DIR / f"{code}.parquet"
         if f.exists():
             try:
                 df = pd.read_parquet(f, columns=["date", "close"])
                 if len(df) >= 1:
-                    last_close = float(df["close"].iloc[-1])
-                    last_date = pd.Timestamp(df["date"].iloc[-1]).strftime(
+                    daily_last = float(df["close"].iloc[-1])
+                    daily_last_date = pd.Timestamp(df["date"].iloc[-1]).strftime(
                         "%Y-%m-%d"
                     )
                 if len(df) >= 2:
                     prev_close = float(df["close"].iloc[-2])
             except Exception as exc:  # noqa: BLE001
                 logger.warning("ticker 读取 %s 失败: %s", f, exc)
+
+        # intraday：盘中实时价（如有）
+        intra_close, intra_date = _intraday_today_close(code)
+        is_intraday = intra_close is not None and intra_date > daily_last_date
+
+        if is_intraday:
+            last_close = intra_close
+            last_date = intra_date
+            # change_pct vs daily 最后一根 close（即上交易日收盘）
+            base_for_pct = daily_last
+        else:
+            last_close = daily_last
+            last_date = daily_last_date
+            # change_pct vs daily 倒数第二根（标准 daily 涨跌幅口径）
+            base_for_pct = prev_close
+
         change_pct: float | None = None
-        if last_close is not None and prev_close not in (None, 0):
-            change_pct = (last_close - prev_close) / prev_close * 100
+        if last_close is not None and base_for_pct not in (None, 0):
+            change_pct = (last_close - base_for_pct) / base_for_pct * 100
+
         items.append(
             {
                 "code": code,
@@ -360,6 +412,7 @@ def get_ticker() -> Envelope:
                 "last_close": last_close,
                 "change_pct": change_pct,
                 "last_date": last_date,
+                "intraday": is_intraday,
             }
         )
     return success({"items": items, "total": len(items)})
