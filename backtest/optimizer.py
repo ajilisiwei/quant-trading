@@ -272,6 +272,9 @@ class WalkForwardResult:
     metric: str
     stock_code: str
     windows: tuple[WalkForwardWindow, ...]
+    # Sprint 18 P0-6：跑 walk-forward 时使用的参数
+    mode: str = "rolling"            # rolling | anchored
+    embargo_days: int = 0
 
     @property
     def avg_test_metric(self) -> float:
@@ -301,6 +304,37 @@ class WalkForwardResult:
     def stable(self) -> bool:
         """简单稳定性判定：所有测试段都正回报。"""
         return all(w.test_report.total_return_pct > 0 for w in self.windows)
+
+    # ------------------------------------------------------------------ #
+    # Sprint 18 P0-6 · IS vs OOS 衰减分析（接 architect review v2 spec）
+    # ------------------------------------------------------------------ #
+    @property
+    def in_sample_avg_metric(self) -> float:
+        """IS（训练期）平均指标值。"""
+        if not self.windows:
+            return 0.0
+        return sum(w.train_metric for w in self.windows) / len(self.windows)
+
+    @property
+    def out_sample_avg_metric(self) -> float:
+        """OOS（测试期）平均指标值，alias of avg_test_metric."""
+        return self.avg_test_metric
+
+    @property
+    def consistency(self) -> float:
+        """OOS 正收益窗口占比 (0~1)。1.0 = 全部正收益（最稳）；0.0 = 全部亏损."""
+        if not self.windows:
+            return 0.0
+        positive = sum(1 for w in self.windows if w.test_report.total_return_pct > 0)
+        return positive / len(self.windows)
+
+    @property
+    def decay(self) -> float:
+        """OOS 与 IS 的差距幅度 = avg_test - avg_train.
+
+        负值 = OOS 比 IS 差（典型过拟合）；接近 0 或正值 = 策略 generalize 良好.
+        """
+        return self.out_sample_avg_metric - self.in_sample_avg_metric
 
 
 def _split_yyyymmdd(date_str: str) -> tuple[int, int, int]:
@@ -336,40 +370,78 @@ def walk_forward(
     commission: float = 2.5e-4,
     risk_free_rate: float = 0.02,
     slippage_pct: float = 0.0,
+    *,
+    embargo_days: int = 0,
+    mode: str = "rolling",
 ) -> WalkForwardResult:
     """Walk-Forward 验证：训练期 grid_search 选最优 → 测试期前向回测。
 
-    切片方式（rolling, 默认 step_days=test_days 形成不重叠的 OOS 段）::
+    Sprint 18 P0-6 升级：
 
-        |--train--|--test--|
-                |--train--|--test--|
-                          |--train--|--test--|
+    :param embargo_days: 训练结束日 + ``embargo_days`` 才开始测试；
+        默认 0。设为 ≥1 可避免 lookback 指标（如 MA20）在训练 / 测试
+        交界泄漏。
 
-    :param train_days: 训练窗口长度（自然日）。
+    :param mode:
+        - ``"rolling"``（默认，原有行为）：训练窗口固定大小往前滚.
+
+          ::
+
+              |--train--|--test--|
+                      |--train--|--test--|
+
+        - ``"anchored"``：训练窗口起点固定为 ``start_date``，仅 ``train_end``
+          往后推。适合『历史数据越多越能推断未来』的场景.
+
+          ::
+
+              |---train---|--test--|
+              |----train----|--test--|
+
+    :param train_days: 初始训练窗口长度（自然日）。
     :param test_days:  测试窗口长度（自然日）。
-    :param step_days:  滑动步长；默认等于 test_days（OOS 段不重叠）。
-    :raises ValueError: 区间不足以容纳一个 train+test 窗口。
+    :param step_days:  滑动步长；默认等于 ``test_days``（OOS 段不重叠）。
+
+    :raises ValueError: 区间不足以容纳一个 train+test+embargo 窗口；mode 非法。
     """
     if metric not in SUPPORTED_METRICS:
         raise ValueError(f"不支持的优化指标: {metric!r}")
     if train_days <= 0 or test_days <= 0:
         raise ValueError("train_days / test_days 必须为正")
+    if embargo_days < 0:
+        raise ValueError(f"embargo_days 不能为负: {embargo_days}")
+    if mode not in ("rolling", "anchored"):
+        raise ValueError(f"非法 mode: {mode!r}（仅 rolling / anchored）")
     step = step_days if step_days is not None else test_days
     if step <= 0:
         raise ValueError("step_days 必须为正")
 
     total_days = _diff_days(start_date, end_date)
-    if total_days < train_days + test_days:
+    min_required = train_days + embargo_days + test_days
+    if total_days < min_required:
         raise ValueError(
             f"区间 {start_date}~{end_date} ({total_days} 天) 不足以容纳一个 "
-            f"train({train_days}) + test({test_days}) 窗口"
+            f"train({train_days}) + embargo({embargo_days}) + test({test_days}) 窗口"
         )
 
     windows: list[WalkForwardWindow] = []
-    cursor = start_date
+    # rolling 模式：cursor 是 train_start，每次 +step
+    # anchored 模式：train_start 固定 = start_date；cursor 是 train_end，
+    #               每次 +step（train_end 越往后训练数据越多）
+    train_start_anchor = start_date
+    if mode == "rolling":
+        cursor = start_date
+    else:  # anchored
+        cursor = _add_days(start_date, train_days - 1)  # 初始 train_end
     while True:
-        train_end = _add_days(cursor, train_days - 1)
-        test_start = _add_days(train_end, 1)
+        if mode == "rolling":
+            train_start = cursor
+            train_end = _add_days(train_start, train_days - 1)
+        else:  # anchored
+            train_start = train_start_anchor
+            train_end = cursor
+        # embargo gap
+        test_start = _add_days(train_end, 1 + embargo_days)
         test_end = _add_days(test_start, test_days - 1)
         if _diff_days(start_date, test_end) > total_days:
             break
@@ -378,7 +450,7 @@ def walk_forward(
         train_result = grid_search(
             strategy_cls=strategy_cls,
             stock_code=stock_code,
-            start_date=cursor,
+            start_date=train_start,
             end_date=train_end,
             param_grid=param_grid,
             metric=metric,
@@ -405,7 +477,7 @@ def walk_forward(
         )
         windows.append(
             WalkForwardWindow(
-                train_start=cursor,
+                train_start=train_start,
                 train_end=train_end,
                 test_start=test_start,
                 test_end=test_end,
@@ -415,20 +487,29 @@ def walk_forward(
             )
         )
         logger.info(
-            "WF 窗口 %s~%s | train_best=%s | test %s=%.3f return=%.2f%%",
-            cursor,
-            test_end,
+            "WF[%s] 窗口 train=%s~%s embargo=%dd test=%s~%s | best=%s | "
+            "train_%s=%.3f test_%s=%.3f return=%.2f%%",
+            mode,
+            train_start, train_end,
+            embargo_days,
+            test_start, test_end,
             train_result.best.params,
-            metric,
-            float(getattr(test_report, metric)),
+            metric, train_result.best.metric(metric),
+            metric, float(getattr(test_report, metric)),
             test_report.total_return_pct,
         )
-        cursor = _add_days(cursor, step)
+        # 推进
+        if mode == "rolling":
+            cursor = _add_days(cursor, step)
+        else:  # anchored
+            cursor = _add_days(cursor, step)  # train_end 每次 +step
 
     return WalkForwardResult(
         metric=metric,
         stock_code=stock_code,
         windows=tuple(windows),
+        mode=mode,
+        embargo_days=embargo_days,
     )
 
 

@@ -299,8 +299,115 @@ class TestWalkForward:
             )
         assert len(result.windows) >= 1
         assert result.metric == "sharpe_ratio"
+        # 默认 mode=rolling, embargo=0
+        assert result.mode == "rolling"
+        assert result.embargo_days == 0
         for w in result.windows:
             assert w.train_end < w.test_start  # OOS 严格在训练期之后
             # 训练期选出来的最优参数被记录
             assert "fast" in w.best_params
             assert "slow" in w.best_params
+
+    # ------------------------------------------------------------------ #
+    # Sprint 18 P0-6 · embargo + anchored mode + IS/OOS metrics
+    # ------------------------------------------------------------------ #
+    def test_embargo_creates_gap_between_train_and_test(self) -> None:
+        loader = self._setup_loader()
+        with patch.object(opt, "load_backtrader_data", side_effect=loader):
+            result = opt.walk_forward(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20260601",
+                param_grid={"fast": [5], "slow": [20]},
+                train_days=180,
+                test_days=60,
+                step_days=60,
+                embargo_days=5,
+            )
+        from datetime import date
+        for w in result.windows:
+            te = date.fromisoformat(
+                f"{w.train_end[:4]}-{w.train_end[4:6]}-{w.train_end[6:8]}"
+            )
+            ts = date.fromisoformat(
+                f"{w.test_start[:4]}-{w.test_start[4:6]}-{w.test_start[6:8]}"
+            )
+            assert (ts - te).days == 6  # embargo=5 → 间隔 5 天 + 1（次日）
+        assert result.embargo_days == 5
+
+    def test_invalid_embargo_negative(self) -> None:
+        with pytest.raises(ValueError, match="embargo_days 不能为负"):
+            opt.walk_forward(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20260601",
+                param_grid={"fast": [5]},
+                embargo_days=-1,
+            )
+
+    def test_invalid_mode(self) -> None:
+        with pytest.raises(ValueError, match="非法 mode"):
+            opt.walk_forward(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20260601",
+                param_grid={"fast": [5]},
+                mode="bogus",
+            )
+
+    def test_anchored_mode_keeps_train_start_fixed(self) -> None:
+        loader = self._setup_loader()
+        with patch.object(opt, "load_backtrader_data", side_effect=loader):
+            result = opt.walk_forward(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20261201",
+                param_grid={"fast": [5], "slow": [20]},
+                train_days=180,
+                test_days=60,
+                step_days=60,
+                mode="anchored",
+            )
+        assert result.mode == "anchored"
+        assert len(result.windows) >= 2
+        # anchored 模式：所有窗口的 train_start 都相同
+        train_starts = {w.train_start for w in result.windows}
+        assert len(train_starts) == 1, (
+            f"anchored 应只有一个 train_start，实际 {train_starts}"
+        )
+        # train_end 严格递增
+        ends = [w.train_end for w in result.windows]
+        assert ends == sorted(ends)
+        assert len(set(ends)) == len(ends)
+
+    def test_metrics_consistency_decay_and_is_oos(self) -> None:
+        loader = self._setup_loader()
+        with patch.object(opt, "load_backtrader_data", side_effect=loader):
+            result = opt.walk_forward(
+                strategy_cls=SmaCross,
+                stock_code="X",
+                start_date="20250101",
+                end_date="20260601",
+                param_grid={"fast": [5], "slow": [20]},
+                train_days=180,
+                test_days=60,
+                step_days=60,
+            )
+        import math
+        # IS / OOS 平均值定义
+        is_ = result.in_sample_avg_metric
+        oos = result.out_sample_avg_metric
+        # alias 一致性（NaN 也算一致）
+        if math.isnan(oos) and math.isnan(result.avg_test_metric):
+            pass
+        else:
+            assert oos == result.avg_test_metric
+        # decay = OOS - IS（处理 NaN）
+        if not (math.isnan(is_) or math.isnan(oos)):
+            assert result.decay == pytest.approx(oos - is_)
+        # consistency 在 [0, 1] 范围
+        assert 0.0 <= result.consistency <= 1.0

@@ -601,6 +601,16 @@ class WalkForwardRequest(BaseModel):
     initial_cash: float = Field(100_000.0, gt=0)
     commission: float = Field(0.00025, ge=0, le=1)
     slippage_pct: float = Field(0.0, ge=0, le=0.05)
+    # Sprint 18 P0-6
+    embargo_days: int = Field(
+        0, ge=0, le=60,
+        description="训练结束日 + embargo_days 才开始测试，避免 lookback 泄漏",
+    )
+    mode: str = Field(
+        "rolling",
+        pattern=r"^(rolling|anchored)$",
+        description="rolling=训练窗口固定大小往前滚；anchored=训练起点固定、终点往后推",
+    )
 
 
 @router.post(
@@ -642,6 +652,8 @@ def walk_forward_endpoint(body: WalkForwardRequest) -> Envelope:
             initial_cash=body.initial_cash,
             commission=body.commission,
             slippage_pct=body.slippage_pct,
+            embargo_days=body.embargo_days,
+            mode=body.mode,
         )
     except ValueError as exc:
         raise APIError(str(exc), code=Code.BAD_REQUEST) from exc
@@ -650,10 +662,17 @@ def walk_forward_endpoint(body: WalkForwardRequest) -> Envelope:
         {
             "stock_code": result.stock_code,
             "metric": result.metric,
+            "mode": result.mode,
+            "embargo_days": result.embargo_days,
             "avg_test_metric": result.avg_test_metric,
             "avg_test_return_pct": result.avg_test_return_pct,
             "avg_test_max_drawdown_pct": result.avg_test_max_drawdown_pct,
             "stable": result.stable,
+            # Sprint 18 P0-6 IS vs OOS 衰减分析
+            "in_sample_avg_metric": result.in_sample_avg_metric,
+            "out_sample_avg_metric": result.out_sample_avg_metric,
+            "consistency": result.consistency,  # OOS 正收益窗口比例 (0~1)
+            "decay": result.decay,              # OOS - IS 差距（负值=过拟合迹象）
             "windows": [
                 {
                     "train_start": w.train_start,
