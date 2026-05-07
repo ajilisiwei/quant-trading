@@ -14,7 +14,7 @@ interface Props {
   showLegend?: boolean;
 }
 
-const DEFAULT_COLORS = ["#3A3F47", "#10B981", "#3B82F6", "#F59E0B", "#A855F7"];
+const DEFAULT_COLORS = ["#3A3F47", "#0EA5E9", "#3B82F6", "#F59E0B", "#A855F7"];
 
 /** 水平堆叠条：现金 + 各持仓占比可视化 */
 export function AllocationBar({

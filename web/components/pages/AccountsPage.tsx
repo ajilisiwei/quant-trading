@@ -696,7 +696,7 @@ function AccountActionsPanel({
             label={remove.isPending ? "删除中…" : "彻底删除"}
             onClick={handleDelete}
             disabled={remove.isPending}
-            tone="down"
+            tone="danger"
           />
           {(reset.error || archive.error || remove.error) && (
             <ErrorBanner
@@ -737,7 +737,7 @@ function ActionButton({
   label: string;
   onClick: () => void;
   disabled?: boolean;
-  tone: "warn" | "down" | "muted";
+  tone: "warn" | "danger" | "muted";
 }) {
   return (
     <button
@@ -748,8 +748,8 @@ function ActionButton({
         "w-full h-8 px-3 border text-[12px] flex items-center gap-2 transition-colors",
         tone === "warn" &&
           "border-warn/40 text-warn hover:bg-warn/10",
-        tone === "down" &&
-          "border-down/40 text-down hover:bg-down/10",
+        tone === "danger" &&
+          "border-danger/40 text-danger hover:bg-danger/10",
         tone === "muted" &&
           "border-line-subtle text-ink-secondary hover:bg-elevated",
         disabled && "opacity-50 cursor-not-allowed",

@@ -110,7 +110,7 @@ function GeneralTab() {
                   <span
                     className={cn(
                       "ml-2 truncate text-right max-w-[160px]",
-                      v.sensitive && v.configured && "text-up",
+                      v.sensitive && v.configured && "text-ok",
                       !v.configured && "text-ink-tertiary",
                     )}
                   >
@@ -381,7 +381,7 @@ function DangerZone() {
   return (
     <Frame title="危险操作" meta="需二次确认">
       <div className="px-4 pb-4 space-y-2">
-        <div className="flex items-center gap-2 text-down/80 mono text-[11px] mb-1">
+        <div className="flex items-center gap-2 text-danger/80 mono text-[11px] mb-1">
           <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.5} />
           以下操作不可撤销
         </div>
@@ -399,7 +399,7 @@ function DangerZone() {
             <button
               type="button"
               onClick={() => setActiveOp(op)}
-              className="h-7 px-3 border border-down/40 hover:border-down hover:bg-down/10 text-down text-[11.5px] mono flex-shrink-0"
+              className="h-7 px-3 border border-danger/40 hover:border-danger hover:bg-danger/10 text-danger text-[11.5px] mono flex-shrink-0"
             >
               执行…
             </button>
@@ -546,9 +546,10 @@ function StatusBadge({ ok }: { ok: boolean }) {
       style={{
         width: 8,
         height: 8,
-        background: ok ? "#22C55E" : "#F59E0B",
+        // ok=已配置：emerald；未配置：amber
+        background: ok ? "#10B981" : "#F59E0B",
         boxShadow: `0 0 0 3px ${
-          ok ? "rgba(34,197,94,0.12)" : "rgba(245,158,11,0.12)"
+          ok ? "rgba(16,185,129,0.14)" : "rgba(245,158,11,0.12)"
         }`,
       }}
     />

@@ -170,7 +170,8 @@ export function CandleChart({
           const x = padL + stepX * i + (stepX - candleW) / 2;
           const cx = padL + stepX * i + stepX / 2;
           const up = r.close >= r.open;
-          const color = up ? "#22C55E" : "#EF4444";
+          // A 股惯例：阳线红、阴线绿
+          const color = up ? "#EF4444" : "#22C55E";
           const yO = yPrice(r.open);
           const yC = yPrice(r.close);
           const yH = yPrice(r.high);

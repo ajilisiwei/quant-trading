@@ -40,7 +40,7 @@ const STRATEGY_COLORS: Record<string, string> = {
   sma_cross: "#3B82F6",       // 蓝
   macd: "#F59E0B",            // 橙
   mean_reversion: "#A855F7",  // 紫
-  manual: "#10B981",          // 绿
+  manual: "#0EA5E9",          // 天蓝（主题色）
   benchmark: "#9CA3AF",       // 灰（HS300 / 基准）
   hs300: "#9CA3AF",
 };

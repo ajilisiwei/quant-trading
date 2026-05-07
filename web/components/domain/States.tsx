@@ -15,8 +15,8 @@ export function SectionSkeleton({ height = 80 }: { height?: number }) {
 export function ErrorBanner({ error }: { error: unknown }) {
   const e = error as ApiError;
   return (
-    <div className="bg-down/5 border border-down/30 mx-3 my-3 px-4 py-3">
-      <div className="text-[12px] mono text-down mb-1">
+    <div className="bg-danger/5 border border-danger/30 mx-3 my-3 px-4 py-3">
+      <div className="text-[12px] mono text-danger mb-1">
         ⚠ {e.code ?? "ERROR"}
       </div>
       <div className="text-[12px] text-ink-secondary">

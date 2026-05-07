@@ -74,7 +74,7 @@ export function ConfirmDialog({
         <div className="flex items-start gap-2.5 px-4 pt-3.5 pb-2 border-b border-line-subtle">
           {tone === "danger" ? (
             <AlertTriangle
-              className="w-4 h-4 text-down flex-shrink-0 mt-0.5"
+              className="w-4 h-4 text-danger flex-shrink-0 mt-0.5"
               strokeWidth={1.75}
             />
           ) : (
@@ -121,7 +121,7 @@ export function ConfirmDialog({
             className={cn(
               "h-8 px-3.5 text-base text-[12px] font-medium",
               tone === "danger"
-                ? "bg-down hover:bg-down/85 text-white"
+                ? "bg-danger hover:bg-danger/85 text-white"
                 : "bg-accent hover:bg-accent-hover",
             )}
           >

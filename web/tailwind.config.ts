@@ -25,13 +25,20 @@ const config: Config = {
           tertiary: "#6B7280",
           muted: "#4B5563",
         },
+        // 主题色：sky 浅蓝 —— 不与"涨/跌"红绿冲突，干净冷静
         accent: {
-          DEFAULT: "#10B981",
-          hover: "#34D399",
+          DEFAULT: "#0EA5E9",
+          hover: "#38BDF8",
         },
-        up: "#22C55E",
-        down: "#EF4444",
+        // A 股惯例：红涨绿跌（与美股相反）
+        up: "#EF4444",   // 涨 = 红
+        down: "#22C55E", // 跌 = 绿
         warn: "#F59E0B",
+        // 配置完成态（已注册/已配置/已启用）—— 与 up（市场涨红）解耦，
+        // 避免红色既表示"涨"又表示"成功配置"造成视觉混淆
+        ok: "#10B981",
+        // 错误 / 危险操作 —— 与 down（A 股跌绿）解耦；红色保持"错误/告警"语义
+        danger: "#EF4444",
       },
       fontFamily: {
         sans: ["Geist", "Inter", "system-ui", "sans-serif"],

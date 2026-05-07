@@ -874,7 +874,7 @@ function PriceMiniChart({ code, name, points, marks }: PriceMiniChartProps) {
               cx={xOf(m.i)}
               cy={yOf(m.price)}
               r={5}
-              fill={m.side === "BUY" ? "#22C55E" : "#EF4444"}
+              fill={m.side === "BUY" ? "#EF4444" : "#22C55E"}
               opacity={0.9}
             />
             <circle
@@ -882,7 +882,7 @@ function PriceMiniChart({ code, name, points, marks }: PriceMiniChartProps) {
               cy={yOf(m.price)}
               r={9}
               fill="none"
-              stroke={m.side === "BUY" ? "#22C55E" : "#EF4444"}
+              stroke={m.side === "BUY" ? "#EF4444" : "#22C55E"}
               opacity={0.4}
             />
             <text
@@ -890,7 +890,7 @@ function PriceMiniChart({ code, name, points, marks }: PriceMiniChartProps) {
               y={yOf(m.price) - 12}
               textAnchor="middle"
               fontSize={9}
-              fill={m.side === "BUY" ? "#22C55E" : "#EF4444"}
+              fill={m.side === "BUY" ? "#EF4444" : "#22C55E"}
               fontFamily="JetBrains Mono, ui-monospace"
               fontWeight="600"
             >

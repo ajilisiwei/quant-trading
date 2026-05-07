@@ -1521,7 +1521,7 @@ function ScatterPlot({
               cy={cy}
               r={r}
               fill={fill}
-              stroke={isBest ? "#10B981" : "transparent"}
+              stroke={isBest ? "#0EA5E9" : "transparent"}
               strokeWidth={isBest ? 2 : 0}
             >
               <title>
@@ -1533,7 +1533,7 @@ function ScatterPlot({
                 x={cx}
                 y={cy - r - 4}
                 fontSize={9}
-                fill="#10B981"
+                fill="#0EA5E9"
                 textAnchor="middle"
                 fontFamily="Geist Mono, monospace"
               >

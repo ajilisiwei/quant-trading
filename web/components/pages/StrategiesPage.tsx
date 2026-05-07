@@ -431,7 +431,7 @@ function StrategyList({
                         <div className="mono text-[10px] text-ink-tertiary flex items-center gap-1.5">
                           <span>v{s.version}</span>
                           {s.promoted && (
-                            <span className="text-up">✓ promoted</span>
+                            <span className="text-ok">✓ promoted</span>
                           )}
                         </div>
                       </div>
@@ -611,7 +611,7 @@ function StrategyDetail({
           </span>
           {strategy.promoted ? (
             <span
-              className="h-6 px-2 inline-flex items-center gap-1 mono text-[10px] text-up bg-up/10 border border-up/40 whitespace-nowrap flex-shrink-0"
+              className="h-6 px-2 inline-flex items-center gap-1 mono text-[10px] text-ok bg-ok/10 border border-ok/40 whitespace-nowrap flex-shrink-0"
               title="已注册到主策略表，可在 /backtest /signals 中调用"
             >
               <Rocket className="w-2.5 h-2.5" strokeWidth={2} />
@@ -671,7 +671,7 @@ function VersionTree({
               <span className="mono text-[11px] text-ink-secondary flex-1">
                 v{v.version}
               </span>
-              {v.promoted && <span className="mono text-[9.5px] text-up">✓</span>}
+              {v.promoted && <span className="mono text-[9.5px] text-ok">✓</span>}
               <span className="mono text-[9.5px] text-ink-muted">
                 {v.created_at?.slice(5, 10)}
               </span>

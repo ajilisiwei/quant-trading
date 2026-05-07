@@ -16,7 +16,7 @@ const STRATEGY_COLORS: Record<string, string> = {
   sma_cross: "#3B82F6", // blue
   macd: "#F59E0B", // amber
   mean_reversion: "#A855F7", // purple
-  manual: "#10B981", // emerald
+  manual: "#0EA5E9", // sky 浅蓝（主题色）
   benchmark_hs300: "#6B7280", // gray (dashed)
   benchmark: "#6B7280",
   hs300: "#6B7280",

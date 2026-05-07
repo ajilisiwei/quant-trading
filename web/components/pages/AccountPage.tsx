@@ -149,7 +149,7 @@ export default function AccountPage() {
                 ...positions.data.items.map((p, i) => ({
                   label: `${p.name} (${p.code})`,
                   value: p.market_value,
-                  color: ["#10B981", "#3B82F6", "#F59E0B", "#A855F7"][i % 4],
+                  color: ["#0EA5E9", "#3B82F6", "#F59E0B", "#A855F7"][i % 4],
                 })),
               ]}
               total={a.portfolio_value}

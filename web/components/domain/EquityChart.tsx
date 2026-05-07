@@ -246,8 +246,8 @@ export function EquityChart({
       >
         <defs>
           <linearGradient id="equityFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#10B981" stopOpacity={0.22} />
-            <stop offset="100%" stopColor="#10B981" stopOpacity={0} />
+            <stop offset="0%" stopColor="#0EA5E9" stopOpacity={0.22} />
+            <stop offset="100%" stopColor="#0EA5E9" stopOpacity={0} />
           </linearGradient>
         </defs>
 
@@ -309,11 +309,11 @@ export function EquityChart({
         <Area
           type="monotone"
           dataKey="portfolio_value"
-          stroke="#10B981"
+          stroke="#0EA5E9"
           strokeWidth={1.5}
           fill="url(#equityFill)"
           dot={false}
-          activeDot={{ r: 3, stroke: "#10B981", strokeWidth: 1.5, fill: "#08090A" }}
+          activeDot={{ r: 3, stroke: "#0EA5E9", strokeWidth: 1.5, fill: "#08090A" }}
         />
         {sortedBaseline && sortedBaseline.length > 0 && (
           <Line

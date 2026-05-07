@@ -56,11 +56,12 @@ export function Sparkline({
   const first = values[0];
   const autoTone = last > first ? "up" : last < first ? "down" : "flat";
   const effectiveTone = tone === "auto" ? autoTone : tone;
+  // A 股惯例：红涨绿跌
   const stroke =
     effectiveTone === "up"
-      ? "#22C55E"
+      ? "#EF4444"
       : effectiveTone === "down"
-        ? "#EF4444"
+        ? "#22C55E"
         : "#9CA3AF";
 
   const baselineY =
