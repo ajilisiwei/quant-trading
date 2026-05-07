@@ -45,6 +45,7 @@ from api.routers import (
     llm_chat,
     llm_strategy,
     market,
+    market_brief,
     replay,
     reports,
     research,
@@ -223,6 +224,7 @@ def create_app() -> FastAPI:
     app.include_router(reports.router)
     app.include_router(llm_chat.router)
     app.include_router(llm_strategy.router)
+    app.include_router(market_brief.router)
 
     return app
 

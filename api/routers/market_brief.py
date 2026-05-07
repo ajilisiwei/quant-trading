@@ -1,0 +1,167 @@
+"""``/api/market-brief`` —— Sprint 18 Phase B M2 · 市场速览 API.
+
+5 个 endpoint：
+
+- ``GET  /api/market-brief/today``                  当日 snapshot（缓存命中
+                                                    走 JSON；不命中实时 build）
+- ``GET  /api/market-brief/recent?days=7``          近 N 日 KPI 趋势（slim 版）
+- ``GET  /api/market-brief/{date}``                 历史日 snapshot（只读，不重建）
+- ``GET  /api/market-brief/{date}/report``          仅 markdown（``ai_summary_md``）
+- ``POST /api/market-brief/regenerate?date=...``    强制重新跑聚合并落盘
+
+注意路由顺序：``/today`` ``/recent`` 必须排在 ``/{date}`` 前面，否则会被
+通配 path-param 抢匹配。
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import date as _date, datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, Query
+from fastapi.responses import PlainTextResponse
+
+from analytics import market_brief as mb
+from analytics.market_brief_schema import MarketBriefSnapshot
+from api.auth import require_token
+from api.envelope import Envelope, success
+from api.errors import APIError, Code
+
+logger = logging.getLogger(__name__)
+
+
+router = APIRouter(
+    prefix="/api/market-brief",
+    tags=["market-brief"],
+    dependencies=[Depends(require_token)],
+)
+
+
+# ---------------------------------------------------------------------- #
+# helper
+# ---------------------------------------------------------------------- #
+_DATE_RE = ("YYYY-MM-DD",)
+
+
+def _parse_date(s: str) -> _date:
+    """解析 ``YYYY-MM-DD`` → :class:`date`，失败抛 BAD_REQUEST."""
+    try:
+        return datetime.strptime(s, "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise APIError(
+            f"date 格式必须是 YYYY-MM-DD，收到: {s!r}",
+            code=Code.BAD_REQUEST,
+        ) from exc
+
+
+def _snapshot_payload(snap: MarketBriefSnapshot) -> dict[str, Any]:
+    return snap.model_dump(mode="json")
+
+
+# ---------------------------------------------------------------------- #
+# GET /today
+# ---------------------------------------------------------------------- #
+@router.get(
+    "/today",
+    response_model=Envelope,
+    summary="当日市场速览（缓存命中走 JSON，不命中实时 build）",
+)
+def get_today() -> Envelope:
+    today = _date.today()
+    snap = mb.load_snapshot(today)
+    if snap is None:
+        logger.info("today snapshot 不存在，实时 build %s", today)
+        snap = mb.build_market_snapshot(today)
+        try:
+            mb.save_snapshot(snap)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("save_snapshot 失败（不影响响应）: %s", exc)
+    return success(_snapshot_payload(snap))
+
+
+# ---------------------------------------------------------------------- #
+# GET /recent
+# ---------------------------------------------------------------------- #
+@router.get(
+    "/recent",
+    response_model=Envelope,
+    summary="近 N 日 KPI 趋势（slim 版，去 raw 数据）",
+)
+def get_recent(
+    days: int = Query(default=7, ge=1, le=60, description="返回最近多少日"),
+) -> Envelope:
+    snaps = mb.list_recent_snapshots(days=days)
+    items = [_snapshot_payload(s.slim()) for s in snaps]
+    return success({"days": days, "count": len(items), "items": items})
+
+
+# ---------------------------------------------------------------------- #
+# POST /regenerate
+# ---------------------------------------------------------------------- #
+@router.post(
+    "/regenerate",
+    response_model=Envelope,
+    summary="强制重跑聚合并落盘",
+)
+def regenerate(
+    date: str | None = Query(default=None, description="目标日期 YYYY-MM-DD；默认今日"),
+    enrich_top_n: int = Query(default=0, ge=0, le=100),
+) -> Envelope:
+    target = _parse_date(date) if date else _date.today()
+    logger.info("regenerate market_brief date=%s enrich_top_n=%d", target, enrich_top_n)
+    try:
+        snap = mb.build_market_snapshot(
+            target, enrich_top_n=enrich_top_n, force_refresh=True,
+        )
+        mb.save_snapshot(snap)
+    except Exception as exc:  # noqa: BLE001
+        raise APIError(
+            f"重新生成 snapshot 失败: {exc}",
+            code=Code.INTERNAL_ERROR,
+        ) from exc
+    return success(_snapshot_payload(snap))
+
+
+# ---------------------------------------------------------------------- #
+# GET /{date}/report  （markdown 段）
+# ---------------------------------------------------------------------- #
+@router.get(
+    "/{date}/report",
+    response_class=PlainTextResponse,
+    summary="仅返回 ai_summary_md（content-type: text/markdown）",
+)
+def get_report_markdown(date: str) -> PlainTextResponse:
+    target = _parse_date(date)
+    snap = mb.load_snapshot(target)
+    if snap is None:
+        raise APIError(
+            f"market_brief {target.isoformat()} 不存在",
+            code=Code.NOT_FOUND,
+        )
+    return PlainTextResponse(
+        content=snap.ai_summary_md or "",
+        media_type="text/markdown; charset=utf-8",
+    )
+
+
+# ---------------------------------------------------------------------- #
+# GET /{date}
+# ---------------------------------------------------------------------- #
+@router.get(
+    "/{date}",
+    response_model=Envelope,
+    summary="读取历史日 snapshot（不重建）",
+)
+def get_by_date(date: str) -> Envelope:
+    target = _parse_date(date)
+    snap = mb.load_snapshot(target)
+    if snap is None:
+        raise APIError(
+            f"market_brief {target.isoformat()} 不存在",
+            code=Code.NOT_FOUND,
+        )
+    return success(_snapshot_payload(snap))
+
+
+__all__ = ["router"]

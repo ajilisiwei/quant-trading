@@ -72,3 +72,9 @@ data/pending.db
 data/accounts.db
 data/accounts/
 data/llm.db
+
+# Sprint 18 Phase B: market brief / fund_flow / lhb / zt_pool 每日快照
+data/market_brief/
+data/fund_flow/
+data/lhb/
+data/zt_pool/
