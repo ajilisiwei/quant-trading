@@ -86,6 +86,23 @@ function ChangePct({
   );
 }
 
+// 数据源 key → 中文（用于 sources_status 标签）
+const SOURCE_LABEL: Record<string, string> = {
+  zt_pool: "涨停池",
+  dt_pool: "跌停池",
+  lhb: "龙虎榜",
+  north_flow: "北向资金",
+  individual_flow: "个股资金流",
+  sector_flow: "板块资金流",
+  industry_board: "行业板块",
+  concept_board: "概念板块",
+  indices: "大盘指数",
+  headline_news: "头条资讯",
+  watchlist_observation: "自选观察",
+  holding_observation: "持仓观察",
+};
+const srcLabel = (k: string) => SOURCE_LABEL[k] ?? k;
+
 // ─────────────────────────────────────────────────────────── //
 // KPI 仪表盘（两行 5 列）
 // ─────────────────────────────────────────────────────────── //
@@ -369,28 +386,28 @@ function StockFlowTable({ items }: { items: StockMoneyFlowItem[] }) {
 function ThemesAndFlowsSection({ data }: { data: MarketBriefSnapshot }) {
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 mt-5">
-      <Frame title="industry top gain (10)">
+      <Frame title="行业涨幅榜 Top 10">
         <BoardTable items={data.industry_top_gain} kind="gain" />
       </Frame>
-      <Frame title="industry top loss (5)">
+      <Frame title="行业跌幅榜 Top 5">
         <BoardTable items={data.industry_top_loss} kind="loss" />
       </Frame>
-      <Frame title="concept top gain (10)">
+      <Frame title="概念涨幅榜 Top 10">
         <BoardTable items={data.concept_top_gain} kind="gain" />
       </Frame>
-      <Frame title="north flow / 北向资金">
+      <Frame title="北向资金">
         <NorthFlowCard data={data} />
       </Frame>
-      <Frame title="sector money flow · top inflow (5)">
+      <Frame title="板块主力净流入 Top 5">
         <SectorFlowTable items={data.sector_money_flow_top} kind="in" />
       </Frame>
-      <Frame title="sector money flow · top outflow (5)">
+      <Frame title="板块主力净流出 Top 5">
         <SectorFlowTable items={data.sector_money_flow_bottom} kind="out" />
       </Frame>
-      <Frame title="main money flow · top inflow (10)">
+      <Frame title="个股主力净流入 Top 10">
         <StockFlowTable items={data.main_money_flow_top} />
       </Frame>
-      <Frame title="main money flow · top outflow (10)">
+      <Frame title="个股主力净流出 Top 10">
         <StockFlowTable items={data.main_money_flow_bottom} />
       </Frame>
     </div>
@@ -664,20 +681,20 @@ function WatchlistTable({ items }: { items: WatchObservationItem[] }) {
 function ZTAndLHBSection({ data }: { data: MarketBriefSnapshot }) {
   return (
     <div className="space-y-4 mt-5">
-      <Frame title="lianban ladder / 连板梯队" meta={`总 ${data.zt_pool.total} 只`}>
+      <Frame title="连板梯队" meta={`总 ${data.zt_pool.total} 只`}>
         <LianbanLadder items={data.zt_pool.ladder} />
       </Frame>
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <Frame title="lhb · top net buy">
+        <Frame title="龙虎榜 · 净买额 Top">
           <LHBTable items={data.lhb.top_net_buy} />
         </Frame>
-        <Frame title="lhb · famous seats">
+        <Frame title="龙虎榜 · 知名席位">
           <LHBTable items={data.lhb.famous_seat_active} />
         </Frame>
-        <Frame title="zt industry distribution (top 5)">
+        <Frame title="涨停行业分布 Top 5">
           <IndustryDistribution items={data.zt_pool.industry_distribution} />
         </Frame>
-        <Frame title="watchlist observation">
+        <Frame title="自选 / 持仓观察">
           <WatchlistTable items={data.watchlist_observation} />
         </Frame>
       </div>
@@ -690,7 +707,7 @@ function AISummarySection({ data }: { data: MarketBriefSnapshot }) {
   const hasContent = !!data.ai_summary_md?.trim();
 
   return (
-    <Frame title="ai summary / AI 综合判断" className="mt-5">
+    <Frame title="AI 综合判断" className="mt-5">
       <div className="px-3 pb-3">
         <button
           type="button"
@@ -799,7 +816,7 @@ export default function MarketBriefPage() {
         title="市场速览"
         badges={
           <span className="mono text-[10px] px-1.5 h-4 inline-flex items-center bg-elevated border border-line-subtle text-ink-secondary tracking-wider">
-            MARKET BRIEF
+            市场速览
           </span>
         }
         meta={
@@ -807,7 +824,7 @@ export default function MarketBriefPage() {
             <span>
               <span className="text-ink-secondary">{data.date}</span>
               <span className="px-1.5 text-ink-tertiary">·</span>
-              <span>captured {formatTimestamp(data.captured_at)}</span>
+              <span>更新于 {formatTimestamp(data.captured_at)}</span>
               {!isHistoryView && (
                 <>
                   <span className="px-1.5 text-ink-tertiary">·</span>
@@ -833,7 +850,7 @@ export default function MarketBriefPage() {
                       <span className="px-1.5 text-ink-tertiary">·</span>
                       <span
                         className="ml-1.5 mono text-[10px] px-1.5 h-4 inline-flex items-center gap-1 border bg-ok/10 text-ok border-ok/30"
-                        title={entries.map(([k, v]) => `${k}: ${v}`).join("\n")}
+                        title={entries.map(([k, v]) => `${srcLabel(k)}: ${v}`).join("\n")}
                       >
                         ✓ 数据源 {entries.length}/{entries.length}
                       </span>
@@ -851,7 +868,7 @@ export default function MarketBriefPage() {
                         className="ml-1.5 mono text-[10px] px-1.5 h-4 inline-flex items-center border bg-ok/10 text-ok border-ok/30"
                         title={entries
                           .filter(([, s]) => isOk(s))
-                          .map(([k, v]) => `${k}: ${v}`)
+                          .map(([k, v]) => `${srcLabel(k)}: ${v}`)
                           .join("\n")}
                       >
                         ✓ {okCount} 正常
@@ -861,18 +878,18 @@ export default function MarketBriefPage() {
                       <span
                         key={src}
                         className="ml-1.5 mono text-[10px] px-1.5 h-4 inline-flex items-center border bg-warn/10 text-warn border-warn/30"
-                        title={`${src}: ${status}`}
+                        title={`${srcLabel(src)}: ${status}`}
                       >
-                        ⚠ {src}
+                        ⚠ {srcLabel(src)}
                       </span>
                     ))}
                     {failures.map(([src, status]) => (
                       <span
                         key={src}
                         className="ml-1.5 mono text-[10px] px-1.5 h-4 inline-flex items-center border bg-danger/10 text-danger border-danger/30"
-                        title={`${src}: ${status}`}
+                        title={`${srcLabel(src)}: ${status}`}
                       >
-                        ✗ {src}
+                        ✗ {srcLabel(src)}
                       </span>
                     ))}
                   </>
@@ -978,7 +995,7 @@ export default function MarketBriefPage() {
           <MarketBriefKPI data={data} />
           {!isHistoryView && <TrendSparklines days={7} />}
           {data.risk_warnings.length > 0 && (
-            <Frame title="risk warnings">
+            <Frame title="风险提示">
               <ul className="px-3 pb-3 space-y-1">
                 {data.risk_warnings.map((rw, i) => (
                   <li key={i} className="text-[12px] text-warn flex gap-2">
