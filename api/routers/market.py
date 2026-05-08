@@ -56,6 +56,90 @@ router = APIRouter(
 
 
 # ---------------------------------------------------------------------- #
+# 日线缓存按需 fetch / 增量更新
+# ---------------------------------------------------------------------- #
+_DAILY_DEFAULT_DAYS = 730  # 首次拉取覆盖 2 年（≈ 480 个交易日，给指标足够回看）
+
+
+def _ensure_daily_cache(code: str) -> dict[str, Any]:
+    """日线 parquet 不存在则全量拉，存在但 last_date < 今天则增量拉.
+
+    A 股 6 位代码外（如港股 5 位）原样跳过：当前 ``data.fetcher.fetch_daily``
+    仅支持 A 股；港股走另一套缓存策略（issue #629/#691）。
+
+    返回 ``{"action": "fetched|refreshed|cached|skipped", "rows_added": int,
+    "last_date": "YYYY-MM-DD"}``，**不抛异常** —— 拉取失败仅写日志，让
+    上游决定是返回旧缓存还是 NOT_FOUND。
+    """
+    from data.fetcher import fetch_daily
+    from data.storage import (
+        get_data_last_date,
+        get_stock_path,
+        load_dataframe,
+        save_dataframe,
+    )
+    from utils.clock import today as clock_today
+
+    if not (code.isdigit() and len(code) == 6):
+        return {"action": "skipped", "rows_added": 0, "last_date": ""}
+
+    path = get_stock_path(code, data_type="daily")
+    today = clock_today()
+    today_yyyymmdd = today.strftime("%Y%m%d")
+
+    if not path.exists():
+        # 首次拉取：覆盖 2 年
+        start = (pd.Timestamp(today) - pd.Timedelta(days=_DAILY_DEFAULT_DAYS)).strftime("%Y%m%d")
+        try:
+            df = fetch_daily(code, start_date=start, end_date=today_yyyymmdd)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("ensure_daily_cache(%s) 首次拉取失败: %s", code, exc)
+            return {"action": "fetch_error", "rows_added": 0, "last_date": "", "error": str(exc)[:200]}
+        if df.empty:
+            return {"action": "empty", "rows_added": 0, "last_date": ""}
+        save_dataframe(df, path)
+        last = pd.to_datetime(df["date"]).max().strftime("%Y-%m-%d")
+        return {"action": "fetched", "rows_added": len(df), "last_date": last}
+
+    last_ts = get_data_last_date(code)
+    if last_ts is None or last_ts.date() >= today:
+        return {
+            "action": "cached",
+            "rows_added": 0,
+            "last_date": last_ts.strftime("%Y-%m-%d") if last_ts is not None else "",
+        }
+
+    # 增量：从 last_date + 1 拉到 today，避免重复请求已有数据
+    start = (last_ts + pd.Timedelta(days=1)).strftime("%Y%m%d")
+    try:
+        df_new = fetch_daily(code, start_date=start, end_date=today_yyyymmdd)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "ensure_daily_cache(%s) 增量拉取 %s~%s 失败: %s",
+            code, start, today_yyyymmdd, exc,
+        )
+        return {
+            "action": "refresh_error",
+            "rows_added": 0,
+            "last_date": last_ts.strftime("%Y-%m-%d"),
+            "error": str(exc)[:200],
+        }
+    if df_new.empty:
+        return {"action": "cached", "rows_added": 0, "last_date": last_ts.strftime("%Y-%m-%d")}
+
+    df_old = load_dataframe(path)
+    merged = (
+        pd.concat([df_old, df_new], ignore_index=True)
+        .drop_duplicates(subset=["date"], keep="last")
+        .sort_values("date")
+        .reset_index(drop=True)
+    )
+    save_dataframe(merged, path)
+    last = pd.to_datetime(merged["date"]).max().strftime("%Y-%m-%d")
+    return {"action": "refreshed", "rows_added": len(df_new), "last_date": last}
+
+
+# ---------------------------------------------------------------------- #
 # Watchlist
 # ---------------------------------------------------------------------- #
 class WatchlistItem(BaseModel):
@@ -148,6 +232,10 @@ def stock_daily(
         pattern="^(asc|desc)$",
         description="asc=按日期升序（默认，给 chart 用） / desc=最新在前（给分页表用）",
     ),
+    refresh: bool = Query(
+        True,
+        description="True=自动同步缓存（无则全量拉，落后则增量拉）；False=纯查本地",
+    ),
 ) -> Envelope:
     """单股日线 OHLCV.
 
@@ -159,9 +247,14 @@ def stock_daily(
     返回 ``meta.total`` = 全表总行数（用于前端分页器）。
     """
     path = DAILY_DIR / f"{code}.parquet"
+    cache_meta: dict[str, Any] = {"action": "skipped", "rows_added": 0}
+    if refresh:
+        cache_meta = _ensure_daily_cache(code)
     if not path.exists():
+        # ensure 失败或 fetch 返回空 / 港股等不支持 → 报 NOT_FOUND，附 reason
+        reason = cache_meta.get("error") or cache_meta.get("action")
         raise APIError(
-            f"本地未缓存 {code} 的日线数据；请先用 examples.demo_data 拉取",
+            f"本地无 {code} 的日线数据，且按需拉取失败（{reason}）",
             code=Code.NOT_FOUND,
         )
     df_full = pd.read_parquet(path).sort_values("date").reset_index(drop=True)
@@ -213,6 +306,7 @@ def stock_daily(
                 "order": order,
                 "full_first_date": pd.Timestamp(full_first).strftime("%Y-%m-%d") if full_first is not None else "",
                 "full_last_date": pd.Timestamp(full_last).strftime("%Y-%m-%d") if full_last is not None else "",
+                "cache": cache_meta,
             },
         }
     )
