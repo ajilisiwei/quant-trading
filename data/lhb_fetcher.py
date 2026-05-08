@@ -228,6 +228,10 @@ def fetch_lhb_day(d: date | str | None = None, *, enrich_top_n: int = 0) -> LHBD
         import akshare as ak
 
         df = ak.stock_lhb_detail_em(start_date=yyyymmdd, end_date=yyyymmdd)
+        # 当日尚未发布（如交易日 17:30 前）akshare 返回 None
+        if df is None or (hasattr(df, "empty") and df.empty):
+            out.items = []
+            return out
         items = _df_to_records(df)
         seats = load_seats()
         # Stage 1：从『解读』/『上榜原因』fuzzy 匹配（覆盖率低，akshare 字段简略）

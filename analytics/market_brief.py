@@ -55,6 +55,7 @@ from data.fund_flow_fetcher import (
     fetch_sector_flow,
     main_money_flow_bottom,
     main_money_flow_top,
+    save_individual_flow,
     sector_money_flow_top,
 )
 from data.lhb_fetcher import (
@@ -448,6 +449,12 @@ def _build_fund_flow_section(
         if flow is None:
             flow = fetch_individual_flow(target_iso)
             status["individual_flow"] = "ok" if flow.error is None else f"error: {flow.error}"
+            # 落盘以便 _build_observation_for_codes（M5 自选 join）下游复用
+            if flow.error is None and flow.items:
+                try:
+                    save_individual_flow(flow)
+                except Exception as save_exc:  # noqa: BLE001
+                    logger.debug("individual_flow 落盘失败（不阻断）: %s", save_exc)
         else:
             status["individual_flow"] = "cached"
         if flow.items:
