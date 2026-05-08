@@ -808,26 +808,76 @@ export default function MarketBriefPage() {
               <span className="text-ink-secondary">{data.date}</span>
               <span className="px-1.5 text-ink-tertiary">·</span>
               <span>captured {formatTimestamp(data.captured_at)}</span>
-              {Object.keys(data.sources_status ?? {}).length > 0 && (
-                <span className="px-1.5 text-ink-tertiary">·</span>
-              )}
-              {Object.entries(data.sources_status ?? {}).map(
-                ([src, status]) => (
-                  <span
-                    key={src}
-                    className={cn(
-                      "ml-1.5 mono text-[10px] px-1 h-4 inline-flex items-center border",
-                      status === "ok"
-                        ? "bg-up/10 text-up border-up/30"
-                        : status === "stale"
-                          ? "bg-warn/10 text-warn border-warn/30"
-                          : "bg-down/10 text-down border-down/30",
-                    )}
-                  >
-                    {src}={status}
+              {!isHistoryView && (
+                <>
+                  <span className="px-1.5 text-ink-tertiary">·</span>
+                  <span className="text-ink-tertiary" title="snapshot 由 17:35 cron 生成；前端每 5 分钟自动重新获取一次缓存">
+                    自动 5 分钟刷新
                   </span>
-                ),
+                </>
               )}
+              {(() => {
+                const entries = Object.entries(data.sources_status ?? {});
+                if (entries.length === 0) return null;
+
+                const isOk = (s: string) => s === "ok" || s === "cached";
+                const isWarn = (s: string) =>
+                  s === "stale" || s === "empty" || s === "skipped";
+                const failures = entries.filter(([, s]) => !isOk(s) && !isWarn(s));
+                const warnings = entries.filter(([, s]) => isWarn(s));
+
+                // 全部 ok：折叠为简洁单标签
+                if (failures.length === 0 && warnings.length === 0) {
+                  return (
+                    <>
+                      <span className="px-1.5 text-ink-tertiary">·</span>
+                      <span
+                        className="ml-1.5 mono text-[10px] px-1.5 h-4 inline-flex items-center gap-1 border bg-ok/10 text-ok border-ok/30"
+                        title={entries.map(([k, v]) => `${k}: ${v}`).join("\n")}
+                      >
+                        ✓ 数据源 {entries.length}/{entries.length}
+                      </span>
+                    </>
+                  );
+                }
+
+                // 有问题：只显示 warn / error 标签，ok 折叠为计数
+                const okCount = entries.length - failures.length - warnings.length;
+                return (
+                  <>
+                    <span className="px-1.5 text-ink-tertiary">·</span>
+                    {okCount > 0 && (
+                      <span
+                        className="ml-1.5 mono text-[10px] px-1.5 h-4 inline-flex items-center border bg-ok/10 text-ok border-ok/30"
+                        title={entries
+                          .filter(([, s]) => isOk(s))
+                          .map(([k, v]) => `${k}: ${v}`)
+                          .join("\n")}
+                      >
+                        ✓ {okCount} 正常
+                      </span>
+                    )}
+                    {warnings.map(([src, status]) => (
+                      <span
+                        key={src}
+                        className="ml-1.5 mono text-[10px] px-1.5 h-4 inline-flex items-center border bg-warn/10 text-warn border-warn/30"
+                        title={`${src}: ${status}`}
+                      >
+                        ⚠ {src}
+                      </span>
+                    ))}
+                    {failures.map(([src, status]) => (
+                      <span
+                        key={src}
+                        className="ml-1.5 mono text-[10px] px-1.5 h-4 inline-flex items-center border bg-danger/10 text-danger border-danger/30"
+                        title={`${src}: ${status}`}
+                      >
+                        ✗ {src}
+                      </span>
+                    ))}
+                  </>
+                );
+              })()}
             </span>
           ) : (
             <span>尚无数据</span>
