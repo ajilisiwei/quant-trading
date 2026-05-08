@@ -36,6 +36,7 @@ import {
 } from "@/components/domain/States";
 import { Button } from "@/components/ui/Button";
 import { Markdown } from "@/components/ui/Markdown";
+import { TrendSparklines } from "@/components/market-brief/TrendSparklines";
 import { buildMarketBriefMock } from "@/lib/market-brief-mock";
 
 // ─────────────────────────────────────────────────────────── //
@@ -925,6 +926,7 @@ export default function MarketBriefPage() {
             </div>
           )}
           <MarketBriefKPI data={data} />
+          {!isHistoryView && <TrendSparklines days={7} />}
           {data.risk_warnings.length > 0 && (
             <Frame title="risk warnings">
               <ul className="px-3 pb-3 space-y-1">
