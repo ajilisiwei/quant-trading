@@ -264,7 +264,14 @@ def fetch_lhb_day(d: date | str | None = None, *, enrich_top_n: int = 0) -> LHBD
         out.items = items
         out.famous_seat_count = sum(1 for it in items if it.get("famous_seat"))
     except Exception as exc:  # noqa: BLE001
-        out.error = f"{type(exc).__name__}: {str(exc)[:200]}"
+        # akshare 在 17:30 前查询当日时 data_json["result"] 为 None 触发
+        # TypeError: 'NoneType' object is not subscriptable —— 这是『当日
+        # 龙虎榜尚未发布』的合理状态，不应当作硬错误（前端会一直红）。
+        msg = str(exc)
+        if "NoneType" in msg and "subscriptable" in msg:
+            logger.info("fetch_lhb_day(%s): 龙虎榜当日尚未发布", yyyymmdd)
+            return out  # error 留 None，items 留 [] —— status 显示 "ok"
+        out.error = f"{type(exc).__name__}: {msg[:200]}"
         logger.warning("fetch_lhb_day(%s) 失败: %s", yyyymmdd, exc)
     return out
 
