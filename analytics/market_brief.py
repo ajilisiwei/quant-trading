@@ -41,6 +41,7 @@ from analytics.market_brief_schema import (
     SectorMoneyFlowItem,
     SentimentLabel,
     StockMoneyFlowItem,
+    WatchObservationItem,
     ZTPoolView,
     ZTStock,
 )
@@ -641,6 +642,118 @@ def _build_headline_news(status: dict[str, str], limit: int = 5) -> list[NewsIte
 
 
 # ---------------------------------------------------------------------- #
+# 自选 / 持仓股 join（M5）
+# ---------------------------------------------------------------------- #
+def _build_observation_for_codes(
+    codes: list[tuple[str, str]],
+    individual_flow: IndividualFlowDay | None,
+    pools: dict[str, Any],
+    lhb_view: LHBView,
+) -> list[WatchObservationItem]:
+    """对 ``codes`` 列表里的每只股票，从已聚合的数据切片产出 WatchObservationItem.
+
+    :param codes: list of (code, name)
+    :param individual_flow: 全市场个股资金流向（已 fetch）
+    :param pools: zt/dt pool day dict
+    :param lhb_view: 当日龙虎榜视图
+
+    避免再调 akshare：用已落盘 / 已构造好的对象做 in-memory join.
+    """
+    if not codes:
+        return []
+
+    # 索引化加速：code → record
+    flow_idx: dict[str, dict[str, Any]] = {}
+    if individual_flow is not None:
+        for it in individual_flow.items:
+            c = str(it.get("代码") or "").strip()
+            if c:
+                flow_idx[c] = it
+
+    # pools 是 dict[str, ZTPoolDay]；items 在 .items 字段
+    zt_pool_obj = pools.get("zt")
+    dt_pool_obj = pools.get("dt")
+    zt_codes = {str(it.get("代码") or "") for it in (zt_pool_obj.items if zt_pool_obj else [])}
+    dt_codes = {str(it.get("代码") or "") for it in (dt_pool_obj.items if dt_pool_obj else [])}
+    lhb_codes = {it.code for it in lhb_view.top_net_buy} | {
+        it.code for it in lhb_view.famous_seat_active
+    }
+
+    out: list[WatchObservationItem] = []
+    for code, name in codes:
+        flow = flow_idx.get(code)
+        change_pct = None
+        last_price = None
+        main_net_yi = None
+        if flow is not None:
+            change_pct = _to_float(flow.get("今日涨跌幅"))
+            last_price = _to_float(flow.get("最新价"))
+            main_net_yi = _yi(flow.get("今日主力净流入-净额"))
+
+        is_zt = code in zt_codes
+        is_dt = code in dt_codes
+        on_lhb = code in lhb_codes
+
+        warnings: list[str] = []
+        # 风险提示：跌停 + 主力大幅净流出 + 上龙虎榜
+        if is_dt:
+            warnings.append("⚠️ 当日跌停")
+        if main_net_yi is not None and main_net_yi <= -0.5:
+            warnings.append(f"主力净流出 {abs(main_net_yi):.2f} 亿")
+        if change_pct is not None and change_pct <= -7.0:
+            warnings.append(f"大幅下跌 {change_pct:.2f}%")
+        if is_zt and main_net_yi is not None and main_net_yi <= -0.3:
+            warnings.append("涨停诱多（主力净流出）")
+        if on_lhb and not is_zt:
+            warnings.append("非涨停上龙虎榜（异动）")
+
+        out.append(WatchObservationItem(
+            code=code,
+            name=name,
+            change_pct=change_pct,
+            last_price=last_price,
+            main_net_inflow_yi=main_net_yi,
+            is_zt=is_zt,
+            is_dt=is_dt,
+            on_lhb=on_lhb,
+            risk_warnings=warnings,
+        ))
+
+    # 按涨幅降序展示（用户视觉一致）
+    out.sort(key=lambda w: (w.change_pct if w.change_pct is not None else -999), reverse=True)
+    return out
+
+
+def _list_watchlist_codes() -> list[tuple[str, str]]:
+    """从 data.watchlist_store 拿 (code, name) 列表."""
+    try:
+        from data.watchlist_store import get_default_store
+
+        return [
+            (str(w.get("code") or ""), str(w.get("name") or ""))
+            for w in get_default_store().list_all()
+            if w.get("code")
+        ]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("watchlist 读取失败: %s", exc)
+        return []
+
+
+def _list_holding_codes() -> list[tuple[str, str]]:
+    """从 paper broker 拿当前持仓（默认账户 / 第一个活跃账户）."""
+    try:
+        from broker import open_paper_broker
+
+        broker = open_paper_broker()
+        # get_positions 需要 prices；传空 dict 用 avg_cost 兜底（这里只取 code/name）
+        positions = broker.get_positions({})
+        return [(p.code, p.name or p.code) for p in positions.values() if p.qty > 0]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("paper broker 持仓读取失败: %s", exc)
+        return []
+
+
+# ---------------------------------------------------------------------- #
 # 顶层入口
 # ---------------------------------------------------------------------- #
 def build_market_snapshot(
@@ -693,6 +806,22 @@ def build_market_snapshot(
     # 6. 头条新闻
     headlines = _build_headline_news(status)
 
+    # 7. 自选 / 持仓股 join（M5）—— 用第 3 步已 fetch 的 individual_flow 在内存做 join
+    # individual_flow 也在 _build_fund_flow_section 内被读出，这里再读一次
+    # （命中 parquet 缓存，几乎零成本）
+    individual_flow = _load_individual_flow_cached(target_iso)
+    watchlist_codes = _list_watchlist_codes()
+    watchlist_obs = _build_observation_for_codes(
+        watchlist_codes, individual_flow, pools, lhb_view,
+    )
+    status["watchlist_observation"] = "ok" if watchlist_codes else "empty"
+
+    holding_codes = _list_holding_codes()
+    holding_obs = _build_observation_for_codes(
+        holding_codes, individual_flow, pools, lhb_view,
+    )
+    status["holding_observation"] = "ok" if holding_codes else "empty"
+
     snapshot = MarketBriefSnapshot(
         date=target_date_obj,
         captured_at=datetime.now(),
@@ -710,10 +839,10 @@ def build_market_snapshot(
         main_money_flow_top=main_top,
         main_money_flow_bottom=main_bot,
         lhb=lhb_view,
-        watchlist_observation=[],   # M5 填
-        holding_observation=[],     # M5 填
+        watchlist_observation=watchlist_obs,
+        holding_observation=holding_obs,
         sentiment=SentimentLabel(),  # M3 / M4 重写
-        risk_warnings=[],            # M5 填
+        risk_warnings=[],            # M3 / M4 重写
         headline_news=headlines,
         ai_summary_md="",            # M4 填
         sources_status=status,

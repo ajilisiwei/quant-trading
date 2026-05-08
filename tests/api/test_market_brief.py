@@ -282,10 +282,11 @@ class TestAggregator:
         # 头条
         assert len(snap.headline_news) == 2
         assert snap.headline_news[0].title == "央行降准 0.25 个百分点"
-        # M5 / M4 字段留空
-        assert snap.watchlist_observation == []
-        assert snap.holding_observation == []
+        # M4 字段留空（LLM 在 post_pipeline 填）
         assert snap.ai_summary_md == ""
+        # M5：watchlist / holding 在 conftest 隔离了 store → 默认为空
+        assert isinstance(snap.watchlist_observation, list)
+        assert isinstance(snap.holding_observation, list)
         # sources_status：每个源都有 entry，全部 ok
         assert snap.sources_status["zt_pool"] in ("ok", "cached")
         assert snap.sources_status["lhb"] in ("ok", "cached")
@@ -588,3 +589,110 @@ class TestAPI:
     ) -> None:
         resp = client.get("/api/market-brief/today")
         assert resp.status_code == 401
+
+
+# ====================================================================== #
+# M5 · 自选 / 持仓股 join + 风险提示
+# ====================================================================== #
+class TestObservationJoin:
+    """_build_observation_for_codes 是纯函数 in-memory join，方便单测."""
+
+    def test_join_marks_zt_dt_lhb_and_warnings(self) -> None:
+        from data.fund_flow_fetcher import IndividualFlowDay
+        from analytics.market_brief import _build_observation_for_codes
+        from analytics.market_brief_schema import (
+            FamousSeat, LHBStockItem, LHBView,
+        )
+        from data.zt_pool_fetcher import ZTPoolDay
+
+        flow = IndividualFlowDay(
+            date="2026-05-07",
+            items=[
+                {
+                    "代码": "600519", "名称": "贵州茅台",
+                    "今日涨跌幅": 9.99, "最新价": 1500.0,
+                    "今日主力净流入-净额": -50_000_000.0,  # -0.5 亿（净流出）
+                },
+                {
+                    "代码": "000999", "名称": "正常股",
+                    "今日涨跌幅": 1.5, "最新价": 20.0,
+                    "今日主力净流入-净额": 10_000_000.0,
+                },
+                {
+                    "代码": "300999", "名称": "跌停股",
+                    "今日涨跌幅": -10.0, "最新价": 8.0,
+                    "今日主力净流入-净额": -200_000_000.0,
+                },
+            ],
+        )
+        pools = {
+            "zt": ZTPoolDay(date="2026-05-07", kind="zt",
+                            items=[{"代码": "600519"}]),
+            "dt": ZTPoolDay(date="2026-05-07", kind="dt",
+                            items=[{"代码": "300999"}]),
+        }
+        lhb_view = LHBView(
+            top_net_buy=[
+                LHBStockItem(code="600519", name="贵州茅台", net_buy_yi=2.0),
+            ],
+            famous_seat_active=[],
+        )
+
+        codes = [
+            ("600519", "贵州茅台"),
+            ("000999", "正常股"),
+            ("300999", "跌停股"),
+            ("888888", "未在榜单"),  # flow 里没有 → 全 None
+        ]
+        obs = _build_observation_for_codes(codes, flow, pools, lhb_view)
+
+        # 排序：按涨幅降序 → 茅台 9.99 / 正常 1.5 / 跌停 -10 / 未在榜 None(末位)
+        assert [o.code for o in obs] == ["600519", "000999", "300999", "888888"]
+
+        # 茅台：涨停 + 上龙虎榜 + 主力净流出 0.5 亿 → 命中『涨停诱多』
+        m = obs[0]
+        assert m.is_zt is True
+        assert m.is_dt is False
+        assert m.on_lhb is True
+        assert m.main_net_inflow_yi == pytest.approx(-0.5, abs=1e-3)
+        assert any("涨停诱多" in w for w in m.risk_warnings)
+        assert any("主力净流出" in w for w in m.risk_warnings)
+
+        # 跌停股：跌停 + 大幅净流出
+        d = obs[2]
+        assert d.is_dt is True
+        assert any("当日跌停" in w for w in d.risk_warnings)
+        assert any("大幅下跌" in w for w in d.risk_warnings)
+
+        # 正常股：无 risk_warnings
+        n = obs[1]
+        assert n.risk_warnings == []
+        assert n.is_zt is False
+        assert n.is_dt is False
+        assert n.on_lhb is False
+
+        # 不在 flow 里的股票：字段 None，但仍出现（末位）
+        nf = obs[3]
+        assert nf.code == "888888"
+        assert nf.change_pct is None
+        assert nf.last_price is None
+        assert nf.main_net_inflow_yi is None
+
+    def test_empty_codes_returns_empty(self) -> None:
+        from analytics.market_brief import _build_observation_for_codes
+        from analytics.market_brief_schema import LHBView
+
+        assert _build_observation_for_codes([], None, {}, LHBView()) == []
+
+    def test_handles_none_individual_flow(self) -> None:
+        from analytics.market_brief import _build_observation_for_codes
+        from analytics.market_brief_schema import LHBView
+
+        # individual_flow=None 时不 crash，全 None 字段
+        obs = _build_observation_for_codes(
+            [("600519", "贵州茅台")], None, {}, LHBView(),
+        )
+        assert len(obs) == 1
+        assert obs[0].change_pct is None
+        assert obs[0].main_net_inflow_yi is None
+        assert obs[0].risk_warnings == []

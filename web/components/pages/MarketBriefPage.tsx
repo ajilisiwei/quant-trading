@@ -1,8 +1,16 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, RefreshCw, TrendingUp } from "lucide-react";
+import {
+  Calendar,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+  TrendingUp,
+} from "lucide-react";
 import { api, ApiError } from "@/lib/api";
 import { changeColor, formatPercent, formatTimestamp } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -724,24 +732,60 @@ function AISummarySection({ data }: { data: MarketBriefSnapshot }) {
 
 export default function MarketBriefPage() {
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const searchParams = useSearchParams();
   const [useMockFallback, setUseMockFallback] = useState(false);
 
+  // M5: 历史回看 — URL ?date=YYYY-MM-DD 指定历史日；缺省 = 今日
+  const dateParam = searchParams?.get("date") || null;
+  const isHistoryView = dateParam !== null;
+
   const today = useQuery({
-    queryKey: ["market-brief", "today"],
-    queryFn: () => api<MarketBriefSnapshot>("/api/market-brief/today"),
-    refetchInterval: 5 * 60_000,
+    queryKey: ["market-brief", dateParam ?? "today"],
+    queryFn: () =>
+      api<MarketBriefSnapshot>(
+        isHistoryView
+          ? `/api/market-brief/${dateParam}`
+          : "/api/market-brief/today",
+      ),
+    // 历史日数据已定稿，无需自动刷新；今日盘后 5min 刷一次
+    refetchInterval: isHistoryView ? false : 5 * 60_000,
     retry: 1,
   });
 
   const regenerate = useMutation({
     mutationFn: async () =>
-      api<MarketBriefSnapshot>("/api/market-brief/regenerate", {
-        method: "POST",
-      }),
+      api<MarketBriefSnapshot>(
+        `/api/market-brief/regenerate${
+          isHistoryView ? `?date=${dateParam}` : ""
+        }`,
+        { method: "POST" },
+      ),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["market-brief"] });
     },
   });
+
+  // 历史日导航：上一日 / 下一日 / 跳到今天
+  const navigateToDate = (newDate: string | null) => {
+    const url = newDate ? `/market-brief?date=${newDate}` : "/market-brief";
+    router.push(url);
+  };
+  const shiftDate = (days: number) => {
+    const base = dateParam ?? today.data?.date ?? new Date().toISOString().slice(0, 10);
+    const d = new Date(base + "T00:00:00");
+    d.setDate(d.getDate() + days);
+    // 跳过周末（粗略：周六往前推 1 天到周五；周日往前推 2 天到周五；周日 +1 跳到周一）
+    const dow = d.getDay();
+    if (days < 0) {
+      if (dow === 6) d.setDate(d.getDate() - 1);   // Sat → Fri
+      else if (dow === 0) d.setDate(d.getDate() - 2);  // Sun → Fri
+    } else {
+      if (dow === 6) d.setDate(d.getDate() + 2);   // Sat → Mon
+      else if (dow === 0) d.setDate(d.getDate() + 1);  // Sun → Mon
+    }
+    navigateToDate(d.toISOString().slice(0, 10));
+  };
 
   const error = today.error as ApiError | null;
   // 后端未就绪时用 mock 兜底（dev fallback）
@@ -789,19 +833,57 @@ export default function MarketBriefPage() {
           )
         }
         actions={
-          <Button
-            variant="primary"
-            leftIcon={
-              <RefreshCw
-                strokeWidth={2}
-                className={regenerate.isPending ? "animate-spin" : undefined}
-              />
-            }
-            onClick={() => regenerate.mutate()}
-            disabled={regenerate.isPending}
-          >
-            {regenerate.isPending ? "重新生成中…" : "重新生成"}
-          </Button>
+          <div className="flex items-center gap-2">
+            {/* 历史日导航 */}
+            <button
+              type="button"
+              onClick={() => shiftDate(-1)}
+              className="h-7 w-7 mono text-[11.5px] border border-line-subtle hover:border-line text-ink-secondary inline-flex items-center justify-center"
+              title="上一交易日"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
+            </button>
+            <input
+              type="date"
+              value={dateParam ?? today.data?.date ?? ""}
+              onChange={(e) => navigateToDate(e.target.value || null)}
+              max={new Date().toISOString().slice(0, 10)}
+              className="h-7 px-2 mono text-[11.5px] bg-elevated border border-line-subtle text-ink-secondary focus:border-accent outline-none"
+              title="选择历史日期"
+            />
+            <button
+              type="button"
+              onClick={() => shiftDate(1)}
+              className="h-7 w-7 mono text-[11.5px] border border-line-subtle hover:border-line text-ink-secondary inline-flex items-center justify-center"
+              title="下一交易日"
+            >
+              <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+            </button>
+            {isHistoryView && (
+              <button
+                type="button"
+                onClick={() => navigateToDate(null)}
+                className="h-7 px-2.5 mono text-[11.5px] border border-accent/60 text-accent hover:bg-accent/10 inline-flex items-center gap-1"
+                title="回到今日"
+              >
+                <Calendar className="w-3 h-3" strokeWidth={1.5} />
+                今日
+              </button>
+            )}
+            <Button
+              variant="primary"
+              leftIcon={
+                <RefreshCw
+                  strokeWidth={2}
+                  className={regenerate.isPending ? "animate-spin" : undefined}
+                />
+              }
+              onClick={() => regenerate.mutate()}
+              disabled={regenerate.isPending}
+            >
+              {regenerate.isPending ? "重新生成中…" : "重新生成"}
+            </Button>
+          </div>
         }
       />
 
