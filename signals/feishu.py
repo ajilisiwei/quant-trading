@@ -387,10 +387,59 @@ def send_daily_summary(
         for sig in signals_today:
             stype = str(sig.get("type", "")).upper()
             emoji, _ = _SIGNAL_THEME.get(stype, ("⚪", "grey"))
-            lines.append(
-                f"- {emoji} {stype} {sig.get('name', '')}({sig.get('code', '')}) "
-                f"@ {float(sig.get('price', 0)):.2f}"
+            price = sig.get("price")
+            try:
+                price_str = f" @ {float(price):.2f}" if price is not None else ""
+            except (TypeError, ValueError):
+                price_str = ""
+
+            # 涨跌幅（如有）
+            chg = sig.get("change_pct")
+            try:
+                chg_str = (
+                    f" {('+' if float(chg) >= 0 else '')}{float(chg):.2f}%"
+                    if chg is not None else ""
+                )
+            except (TypeError, ValueError):
+                chg_str = ""
+
+            # 策略名 + id（id 作为 fallback / 调试用）
+            strat_name = sig.get("strategy_name") or sig.get("strategy") or ""
+            strat_id = sig.get("strategy") or ""
+            strat_label = (
+                f"{strat_name} ({strat_id})"
+                if strat_name and strat_id and strat_name != strat_id
+                else strat_name or strat_id
             )
+
+            reason = (sig.get("reason") or "").strip()
+
+            # 主行：emoji 类型 名称(代码) @ 价 ±涨跌
+            lines.append(
+                f"- {emoji} **{stype}** {sig.get('name', '')}({sig.get('code', '')})"
+                f"{price_str}{chg_str}"
+            )
+            # 副行：策略 + 触发原因（缩进区分主从）
+            if strat_label and reason:
+                lines.append(f"  ↳ 策略 `{strat_label}` · {reason}")
+            elif strat_label:
+                lines.append(f"  ↳ 策略 `{strat_label}`")
+            elif reason:
+                lines.append(f"  ↳ {reason}")
+
+            # 止损 / 止盈（如风控带出）
+            sl = sig.get("stop_loss")
+            tp = sig.get("take_profit")
+            extras: list[str] = []
+            try:
+                if sl is not None:
+                    extras.append(f"止损 {float(sl):.2f}")
+                if tp is not None:
+                    extras.append(f"止盈 {float(tp):.2f}")
+            except (TypeError, ValueError):
+                pass
+            if extras:
+                lines.append(f"  ↳ {' · '.join(extras)}")
 
     title = f"📊 每日简报 {date}"
     color = "blue"

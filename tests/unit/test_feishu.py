@@ -280,6 +280,40 @@ class TestSendDailySummary:
         feishu.send_daily_summary("2026-05-01", stats={"positions": 0})
         assert captured["payload"]["card"]["header"]["template"] == "blue"
 
+    def test_summary_renders_strategy_and_reason(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """信号副行应展示 策略 + 触发原因 + 涨跌（增强版模板）."""
+        captured = _capture_payload(monkeypatch)
+        feishu.send_daily_summary(
+            "2026-05-08 11:00 · 盘中扫描 (5min)",
+            stats={"positions": 0},
+            signals_today=[
+                {
+                    "type": "BUY",
+                    "code": "601866",
+                    "name": "中远海发",
+                    "price": 2.72,
+                    "strategy": "dsl_53",
+                    "strategy_name": "smoke_above_269",
+                    "reason": "加仓 buy_above_269 触发（size 100%）",
+                    "change_pct": 3.45,
+                    "stop_loss": 2.60,
+                    "take_profit": 3.10,
+                },
+            ],
+        )
+        body = captured["payload"]["card"]["elements"][0]["text"]["content"]
+        # 主行：类型 + 名称 + 价 + 涨跌
+        assert "BUY" in body and "中远海发(601866)" in body and "@ 2.72" in body
+        assert "+3.45%" in body
+        # 副行：策略 + reason
+        assert "smoke_above_269" in body
+        assert "dsl_53" in body  # id 也保留以便调试
+        assert "加仓 buy_above_269 触发" in body
+        # 风控提示
+        assert "止损 2.60" in body and "止盈 3.10" in body
+
 
 class TestSendBacktestReport:
     def test_positive_return(self, monkeypatch: pytest.MonkeyPatch) -> None:

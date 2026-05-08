@@ -427,6 +427,12 @@ def run(
         try:
             from signals.feishu import send_daily_summary
 
+            # strategy id → 友好 name（如 dsl_53 → smoke_above_269）
+            strat_name_map: dict[str, str] = {
+                str(s.get("id")): str(s.get("name") or s.get("id"))
+                for s in strategies
+            }
+
             send_daily_summary(
                 date=f"{target_time.strftime('%Y-%m-%d %H:%M')} · 盘中扫描 ({granularity.value})",
                 stats={"positions": 0, "positions_detail": [], "daily_pnl": None},
@@ -437,7 +443,11 @@ def run(
                         "name": s.get("name") or s.get("code"),
                         "price": s.get("price"),
                         "strategy": s.get("strategy"),
+                        "strategy_name": strat_name_map.get(
+                            str(s.get("strategy") or ""), ""
+                        ),
                         "reason": s.get("reason"),
+                        "change_pct": s.get("change_pct"),
                     }
                     for s in passed_filtered[:20]
                 ],
