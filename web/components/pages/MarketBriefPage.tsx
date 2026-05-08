@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -37,6 +37,7 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Markdown } from "@/components/ui/Markdown";
 import { TrendSparklines } from "@/components/market-brief/TrendSparklines";
+import { SortableTh, useSortable } from "@/components/market-brief/sortable";
 import { buildMarketBriefMock } from "@/lib/market-brief-mock";
 
 // ─────────────────────────────────────────────────────────── //
@@ -229,6 +230,13 @@ function MarketBriefKPI({ data }: { data: MarketBriefSnapshot }) {
 // ─────────────────────────────────────────────────────────── //
 
 function BoardTable({ items, kind }: { items: BoardItem[]; kind: "gain" | "loss" }) {
+  const { sorted, sort, toggle } = useSortable<BoardItem, "name" | "change_pct" | "leader" | "leader_change_pct" | "up_count">(items, {
+    name: (r) => r.name,
+    change_pct: (r) => r.change_pct,
+    leader: (r) => r.leader_stock,
+    leader_change_pct: (r) => r.leader_change_pct,
+    up_count: (r) => r.up_count,
+  });
   if (items.length === 0) {
     return <EmptyState title="暂无板块数据" />;
   }
@@ -237,15 +245,15 @@ function BoardTable({ items, kind }: { items: BoardItem[]; kind: "gain" | "loss"
       <table className="w-full text-[12px]">
         <thead>
           <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
-            <th className="text-left px-3 py-1.5">板块</th>
-            <th className="text-right px-3 py-1.5">涨跌</th>
-            <th className="text-left px-3 py-1.5">龙头</th>
-            <th className="text-right px-3 py-1.5">龙头涨跌</th>
-            <th className="text-right px-3 py-1.5">涨/跌家</th>
+            <SortableTh sortKey="name" label="板块" align="left" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="leader" label="龙头" align="left" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="leader_change_pct" label="龙头涨跌" align="right" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="up_count" label="涨/跌家" align="right" state={sort} onToggle={toggle} />
           </tr>
         </thead>
         <tbody>
-          {items.map((it, i) => (
+          {sorted.map((it, i) => (
             <tr
               key={`${kind}-${it.name}-${i}`}
               className="border-b border-line-subtle/60 hover:bg-elevated/40"
@@ -286,6 +294,11 @@ function SectorFlowTable({
   items: SectorMoneyFlowItem[];
   kind: "in" | "out";
 }) {
+  const { sorted, sort, toggle } = useSortable<SectorMoneyFlowItem, "name" | "net_flow_yi" | "change_pct">(items, {
+    name: (r) => r.name,
+    net_flow_yi: (r) => r.net_flow_yi,
+    change_pct: (r) => r.change_pct,
+  });
   if (items.length === 0) {
     return <EmptyState title="暂无资金流向数据" />;
   }
@@ -294,13 +307,13 @@ function SectorFlowTable({
       <table className="w-full text-[12px]">
         <thead>
           <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
-            <th className="text-left px-3 py-1.5">板块</th>
-            <th className="text-right px-3 py-1.5">净{kind === "in" ? "流入" : "流出"}</th>
-            <th className="text-right px-3 py-1.5">涨跌</th>
+            <SortableTh sortKey="name" label="板块" align="left" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="net_flow_yi" label={`净${kind === "in" ? "流入" : "流出"}`} align="right" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
           </tr>
         </thead>
         <tbody>
-          {items.map((it, i) => (
+          {sorted.map((it, i) => (
             <tr
               key={`${kind}-${it.name}-${i}`}
               className="border-b border-line-subtle/60 hover:bg-elevated/40"
@@ -323,6 +336,13 @@ function SectorFlowTable({
 }
 
 function StockFlowTable({ items }: { items: StockMoneyFlowItem[] }) {
+  const { sorted, sort, toggle } = useSortable<StockMoneyFlowItem, "code" | "name" | "change_pct" | "main_net_inflow_yi" | "main_net_inflow_pct">(items, {
+    code: (r) => r.code,
+    name: (r) => r.name,
+    change_pct: (r) => r.change_pct,
+    main_net_inflow_yi: (r) => r.main_net_inflow_yi,
+    main_net_inflow_pct: (r) => r.main_net_inflow_pct,
+  });
   if (items.length === 0) {
     return <EmptyState title="暂无个股资金数据" />;
   }
@@ -331,15 +351,15 @@ function StockFlowTable({ items }: { items: StockMoneyFlowItem[] }) {
       <table className="w-full text-[12px]">
         <thead>
           <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
-            <th className="text-left px-3 py-1.5">代码</th>
-            <th className="text-left px-3 py-1.5">名称</th>
-            <th className="text-right px-3 py-1.5">涨跌</th>
-            <th className="text-right px-3 py-1.5">主力净流入</th>
-            <th className="text-right px-3 py-1.5">主力占比</th>
+            <SortableTh sortKey="code" label="代码" align="left" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="name" label="名称" align="left" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="main_net_inflow_yi" label="主力净流入" align="right" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="main_net_inflow_pct" label="主力占比" align="right" state={sort} onToggle={toggle} />
           </tr>
         </thead>
         <tbody>
-          {items.map((it) => (
+          {sorted.map((it) => (
             <tr
               key={it.code}
               className="border-b border-line-subtle/60 hover:bg-elevated/40"
@@ -508,20 +528,36 @@ function LianbanLadder({ items }: { items: LianbanLadderItem[] }) {
 }
 
 function IndustryDistribution({ items }: { items: IndustryHotItem[] }) {
+  const top = useMemo(() => items.slice(0, 5), [items]);
+  const { sorted, sort, toggle } = useSortable<IndustryHotItem, "industry" | "count">(top, {
+    industry: (r) => r.industry,
+    count: (r) => r.count,
+  });
   if (items.length === 0) return <EmptyState title="暂无行业分布" />;
-  const top = items.slice(0, 5);
   return (
-    <ul className="px-3 pb-3 space-y-1.5">
-      {top.map((it) => (
-        <li
-          key={it.industry}
-          className="flex items-center justify-between text-[12px] py-1 border-b border-line-subtle/60 last:border-b-0"
-        >
-          <span className="text-ink-primary">{it.industry}</span>
-          <span className="mono text-[11.5px] text-up">{it.count} 只</span>
-        </li>
-      ))}
-    </ul>
+    <div className="overflow-x-auto">
+      <table className="w-full text-[12px]">
+        <thead>
+          <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
+            <SortableTh sortKey="industry" label="行业" align="left" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="count" label="涨停数" align="right" state={sort} onToggle={toggle} />
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((it) => (
+            <tr
+              key={it.industry}
+              className="border-b border-line-subtle/60 hover:bg-elevated/40"
+            >
+              <td className="px-3 py-1.5 text-ink-primary">{it.industry}</td>
+              <td className="px-3 py-1.5 text-right mono text-[11.5px] text-up">
+                {it.count} 只
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -545,21 +581,28 @@ function FamousSeatBadge({ item }: { item: LHBStockItem }) {
 }
 
 function LHBTable({ items }: { items: LHBStockItem[] }) {
+  const { sorted, sort, toggle } = useSortable<LHBStockItem, "code" | "name" | "change_pct" | "net_buy_yi" | "famous_seat">(items, {
+    code: (r) => r.code,
+    name: (r) => r.name,
+    change_pct: (r) => r.change_pct,
+    net_buy_yi: (r) => r.net_buy_yi,
+    famous_seat: (r) => r.famous_seat?.alias ?? null,
+  });
   if (items.length === 0) return <EmptyState title="暂无龙虎榜数据" />;
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-[12px]">
         <thead>
           <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
-            <th className="text-left px-3 py-1.5">代码</th>
-            <th className="text-left px-3 py-1.5">名称</th>
-            <th className="text-right px-3 py-1.5">涨跌</th>
-            <th className="text-right px-3 py-1.5">净买入</th>
-            <th className="text-left px-3 py-1.5">席位 / 原因</th>
+            <SortableTh sortKey="code" label="代码" align="left" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="name" label="名称" align="left" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="net_buy_yi" label="净买入" align="right" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="famous_seat" label="席位 / 原因" align="left" state={sort} onToggle={toggle} />
           </tr>
         </thead>
         <tbody>
-          {items.map((it) => (
+          {sorted.map((it) => (
             <tr
               key={`${it.code}-${it.famous_seat?.alias ?? "x"}`}
               className="border-b border-line-subtle/60 hover:bg-elevated/40"
@@ -601,6 +644,15 @@ function LHBTable({ items }: { items: LHBStockItem[] }) {
 }
 
 function WatchlistTable({ items }: { items: WatchObservationItem[] }) {
+  const { sorted, sort, toggle } = useSortable<WatchObservationItem, "code" | "name" | "change_pct" | "main_net_inflow_yi" | "flags">(items, {
+    code: (r) => r.code,
+    name: (r) => r.name,
+    change_pct: (r) => r.change_pct,
+    main_net_inflow_yi: (r) => r.main_net_inflow_yi,
+    flags: (r) =>
+      // 优先级排序：涨停 > 跌停 > 龙虎榜 > 风险数 > 无
+      (r.is_zt ? 4 : 0) + (r.is_dt ? 3 : 0) + (r.on_lhb ? 2 : 0) + (r.risk_warnings.length > 0 ? 1 : 0),
+  });
   if (items.length === 0) {
     return (
       <EmptyState
@@ -614,15 +666,15 @@ function WatchlistTable({ items }: { items: WatchObservationItem[] }) {
       <table className="w-full text-[12px]">
         <thead>
           <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
-            <th className="text-left px-3 py-1.5">代码</th>
-            <th className="text-left px-3 py-1.5">名称</th>
-            <th className="text-right px-3 py-1.5">涨跌</th>
-            <th className="text-right px-3 py-1.5">主力净流入</th>
-            <th className="text-left px-3 py-1.5">标记</th>
+            <SortableTh sortKey="code" label="代码" align="left" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="name" label="名称" align="left" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="main_net_inflow_yi" label="主力净流入" align="right" state={sort} onToggle={toggle} />
+            <SortableTh sortKey="flags" label="标记" align="left" state={sort} onToggle={toggle} />
           </tr>
         </thead>
         <tbody>
-          {items.map((it) => (
+          {sorted.map((it) => (
             <tr
               key={it.code}
               className="border-b border-line-subtle/60 hover:bg-elevated/40"
