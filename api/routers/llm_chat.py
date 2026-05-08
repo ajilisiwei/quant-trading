@@ -25,6 +25,7 @@ from api.errors import APIError, Code
 from llm.cost import BudgetExceeded, usage_today
 from llm.provider.base import ProviderError
 from llm.qa import QAContext, ask
+from llm.qa.analyze import analyze_stock
 from llm.session import get_session_store
 from llm.tools.registry import ALL_TOOLS
 
@@ -78,6 +79,34 @@ def chat_ask(body: AskBody) -> Envelope:
     except ValueError as exc:
         raise APIError(str(exc), code=Code.BAD_REQUEST) from exc
     return success(resp.to_dict())
+
+
+# ---------------------------------------------------------------------- #
+# /chat/analyze · 个股结构化 AI 分析（Tier 1）
+# ---------------------------------------------------------------------- #
+@router.post(
+    "/chat/analyze",
+    response_model=Envelope,
+    summary="个股结构化 AI 分析（情绪/操作/狙击点位/风险）",
+)
+def analyze(
+    code: str = Query(..., min_length=6, max_length=6, description="6 位 A 股代码"),
+) -> Envelope:
+    """同步生成结构化分析报告。后端 prefetch K 线 + 多因子评分 + 7 日新闻
+    后调一次 LLM，强制 JSON 输出。失败自动重试 1 次。
+    """
+    try:
+        analysis = analyze_stock(code)
+    except BudgetExceeded as exc:
+        raise APIError(
+            f"今日 LLM 预算已耗尽 ({exc.used:.3f} / {exc.limit:.3f} 元)",
+            code=Code.UNPROCESSABLE,
+        ) from exc
+    except ProviderError as exc:
+        raise APIError(f"LLM provider 错误: {exc}", code=Code.TASK_FAILED) from exc
+    except ValueError as exc:
+        raise APIError(str(exc), code=Code.BAD_REQUEST) from exc
+    return success(analysis.model_dump())
 
 
 # ---------------------------------------------------------------------- #

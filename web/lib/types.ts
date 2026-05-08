@@ -1197,3 +1197,49 @@ export interface MarketBriefSnapshot {
   /** e.g. {"zt_pool": "ok", "lhb": "ok", "north_flow": "stale"} */
   sources_status: Record<string, string>;
 }
+
+
+// ====================================================================== //
+// AI 个股结构化分析（POST /api/llm/chat/analyze?code=...）
+// ====================================================================== //
+
+export interface SniperPoints {
+  ideal_buy: number;
+  ideal_buy_note: string;
+  secondary_buy: number;
+  secondary_buy_note: string;
+  stop_loss: number;
+  stop_loss_note: string;
+  take_profit: number;
+  take_profit_note: string;
+}
+
+export type StockOperation =
+  | "买入" | "加仓" | "持有" | "观望" | "减仓" | "卖出";
+
+export type StockTrend =
+  | "看多" | "震荡偏多" | "震荡" | "震荡偏空" | "看空";
+
+export type StockSentimentLabel =
+  | "极度恐惧" | "恐惧" | "中性" | "贪婪" | "极度贪婪";
+
+export interface StockAnalysis {
+  code: string;
+  name: string;
+  as_of: string;
+  last_close: number;
+  key_insight: string;
+  sentiment_score: number;       // 0-100
+  sentiment_label: StockSentimentLabel;
+  operation: StockOperation;
+  trend: StockTrend;
+  sniper_points: SniperPoints;
+  risk_alerts: string[];
+  positive_catalysts: string[];
+  technical_summary: string;
+  chips_health: string;
+  provider: string;
+  tokens_in: number;
+  tokens_out: number;
+  cost_yuan: number;
+}
