@@ -1243,3 +1243,44 @@ export interface StockAnalysis {
   tokens_out: number;
   cost_yuan: number;
 }
+
+
+// ====================================================================== //
+// 个股资讯 / 公告 / 财报（GET /api/market/stocks/{code}/news + /financials）
+// ====================================================================== //
+
+export interface StockNewsItem {
+  title: string;
+  publish_at: string | null;
+  /** "资讯" | "公告" */
+  type: string;
+  source: string;
+  summary: string | null;
+  url: string | null;
+}
+
+export interface StockNewsResponse {
+  code: string;
+  name: string | null;
+  items: StockNewsItem[];
+  source: string;
+}
+
+export interface StockFinancialPeriod {
+  period: string;
+  revenue_yi: number | null;
+  net_profit_yi: number | null;
+  eps: number | null;
+  roe_pct: number | null;
+  gross_margin_pct: number | null;
+  net_margin_pct: number | null;
+  revenue_yoy_pct: number | null;
+  net_profit_yoy_pct: number | null;
+}
+
+export interface StockFinancials {
+  code: string;
+  latest_period: string | null;
+  items: StockFinancialPeriod[];
+  source: string;
+}

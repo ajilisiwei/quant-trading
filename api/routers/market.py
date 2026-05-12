@@ -663,6 +663,67 @@ def delete_cached_stock(code: str) -> Envelope:
 
 
 # ---------------------------------------------------------------------- #
+# 个股资讯 / 公告 / 财报（前端 AI 个股分析详情用；与 LLM 工具共享 JSONCache）
+# ---------------------------------------------------------------------- #
+@router.get(
+    "/stocks/{code}/news",
+    response_model=Envelope,
+    summary="个股资讯 + 公告（合并）",
+)
+def stock_news(
+    code: str,
+    days: int = Query(14, ge=1, le=30, description="回溯天数"),
+) -> Envelope:
+    """近 ``days`` 天的资讯与公告（来源 stock_news_em + 巨潮）.
+
+    与 LLM tool ``get_stock_news`` 共用 ``JSONCache("stock_news", ttl=1h)``，
+    所以 LLM 调用过的代码再走 HTTP 是直接命中缓存。
+    """
+    if not code.isdigit() or len(code) != 6:
+        raise APIError("code 需为 6 位数字", code=Code.INVALID_INPUT)
+
+    from data import news_fetcher
+    from data.cache import JSONCache
+
+    cache = JSONCache("stock_news", ttl_seconds=60 * 60)
+    cache_key = f"{code}__{days}"
+    try:
+        data = cache.get_or_fetch(
+            cache_key,
+            lambda: news_fetcher.fetch_stock_news(code, days=days),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("stock_news(%s) 失败", code)
+        raise APIError(f"AKShare 调用失败: {exc!s}", code=Code.TASK_FAILED) from exc
+    return success(data)
+
+
+@router.get(
+    "/stocks/{code}/financials",
+    response_model=Envelope,
+    summary="最近 4 期核心财报指标（收入 / 利润 / ROE / 毛利率…）",
+)
+def stock_financials(code: str) -> Envelope:
+    """与 LLM tool ``get_company_financials`` 共用 ``JSONCache("financials", ttl=4h)``."""
+    if not code.isdigit() or len(code) != 6:
+        raise APIError("code 需为 6 位数字", code=Code.INVALID_INPUT)
+
+    from data import news_fetcher
+    from data.cache import JSONCache
+
+    cache = JSONCache("financials", ttl_seconds=4 * 3600)
+    try:
+        data = cache.get_or_fetch(
+            code,
+            lambda: news_fetcher.fetch_company_financials(code),
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("stock_financials(%s) 失败", code)
+        raise APIError(f"AKShare 调用失败: {exc!s}", code=Code.TASK_FAILED) from exc
+    return success(data)
+
+
+# ---------------------------------------------------------------------- #
 # Helpers
 # ---------------------------------------------------------------------- #
 def _read_yaml() -> Any:
