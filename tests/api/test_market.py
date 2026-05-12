@@ -408,6 +408,33 @@ class TestEnsureDailyCache:
         assert market_mod._ensure_daily_cache("399001")["action"] == "skipped"
         assert market_mod._ensure_daily_cache("000905")["action"] == "skipped"
 
+    def test_000001_treated_as_individual_stock_not_index(self, monkeypatch, tmp_path):
+        """**回归测试**：000001 是平安银行（深圳主板个股），不是指数；
+        早期版本曾误把它加入 _KNOWN_INDEX_CODES，导致用户拿不到平安银行 K 线。"""
+        import pandas as pd
+        from api.routers import market as market_mod
+        self._redirect_paths(monkeypatch, tmp_path)
+
+        called_with: dict = {}
+
+        def fake_fetch(code, start_date, end_date, adjust="qfq"):
+            called_with["code"] = code
+            return pd.DataFrame([
+                {"date": pd.Timestamp("2026-05-08"), "open": 11.0, "high": 11.2,
+                 "low": 10.9, "close": 11.1, "volume": 1000, "amount": 1e6,
+                 "change_pct": 0.5},
+            ])
+
+        monkeypatch.setattr("data.fetcher.fetch_daily", fake_fetch)
+        result = market_mod._ensure_daily_cache("000001")
+        # 应走正常 fetch 路径，而非 skipped
+        assert result["action"] == "fetched", (
+            f"000001 应被识别为平安银行个股，但 action={result['action']}"
+        )
+        assert called_with.get("code") == "000001"
+        # 同样验证 000002（万科 A）
+        assert market_mod._ensure_daily_cache("000002")["action"] == "fetched"
+
     def test_index_code_fallback_returns_fetch_error_not_raise(
         self, monkeypatch, tmp_path
     ):
