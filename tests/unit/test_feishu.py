@@ -368,6 +368,37 @@ class TestSendMultiAccountSummary:
         # 兜底走 send_daily_summary（空状态）—— 仍应发出一份卡
         assert captured.get("payload") is not None
 
+    def test_body_has_no_total_init_dead_code(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Bug 2 回归：模板从未渲染 ``total_init``，源码里不应保留死代码
+
+        变量。这里既校验渲染后的卡片 body 不含字符串 ``total_init``，也校验
+        ``signals.feishu`` 源码里不再出现 ``total_init`` 标识符（防回归）。
+        """
+        import inspect
+
+        captured = _capture_payload(monkeypatch)
+        accounts = [
+            {
+                "id": 5, "name": "[AI] 600506 统一股份", "strategy_id": "dsl_2",
+                "net_value": 100_500.0, "cash": 98_900.0,
+                "daily_pnl": 123.45, "daily_pnl_pct": 0.12,
+                "cumulative_pnl_pct": 0.50,
+                "positions": [],
+            },
+        ]
+        feishu.send_multi_account_summary("2026-05-09", accounts)
+        body = captured["payload"]["card"]["elements"][0]["text"]["content"]
+        assert "total_init" not in body
+
+        # 源码层面也校验：``total_init`` 标识符不应出现在 send_multi_account_summary
+        src = inspect.getsource(feishu.send_multi_account_summary)
+        # 注释 / NOTE 里可以提到 ``total_init`` 这个词，但不应作为变量赋值
+        assert "total_init =" not in src, (
+            "send_multi_account_summary 不应再赋值 total_init（Bug 2 死代码）"
+        )
+
 
 class TestSendBacktestReport:
     def test_positive_return(self, monkeypatch: pytest.MonkeyPatch) -> None:

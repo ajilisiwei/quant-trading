@@ -60,16 +60,90 @@ router = APIRouter(
 # ---------------------------------------------------------------------- #
 _DAILY_DEFAULT_DAYS = 730  # 首次拉取覆盖 2 年（≈ 480 个交易日，给指标足够回看）
 
+# A 股个股代码前缀白名单（沪深主板 60/00、创业板 30、科创板 68）。
+# 指数代码（如 000300 沪深 300、399001 深证成指）虽然也是 6 位数字，
+# 但走的是另一套接口，扔给 ``fetch_daily`` 会因为返回 DataFrame 列结构
+# 不同而抛 ``KeyError: 'date'``。这里用前缀白名单过滤掉。
+_INDIVIDUAL_STOCK_PREFIXES: tuple[str, ...] = ("60", "00", "30", "68")
+# 例外：``000300`` / ``000016`` / ``000905`` 等 ``000xxx`` 实为指数代码，
+# 落入 "00" 前缀但不是个股；用一个显式白名单的反向匹配过滤。
+_KNOWN_INDEX_CODES: frozenset[str] = frozenset({
+    "000001",  # 上证综指（与平安银行同代码，不同市场；指数侧不归 fetch_daily）
+    "000016", "000300", "000688", "000852", "000903", "000905",
+    "399001", "399005", "399006", "399300", "399905",
+})
+
+
+def _is_individual_stock_code(code: str) -> bool:
+    """判断是否为个股代码（可走 ``fetch_daily``）.
+
+    指数代码（沪深 300 等）虽然形似个股，但接口不同；
+    返回 False 让上游直接 skip，避免 ``KeyError`` 噪音日志。
+    """
+    if not (code.isdigit() and len(code) == 6):
+        return False
+    if code in _KNOWN_INDEX_CODES:
+        return False
+    return code[:2] in _INDIVIDUAL_STOCK_PREFIXES
+
+
+def _is_after_market_close() -> bool:
+    """判断当前时刻是否已进入"盘后/非交易"时段.
+
+    A 股 15:00 收盘，新浪/akshare 一般 16:00 后才稳定吐出全天 K 线（含
+    最终成交量、复权价）。在此之前若把当日 ``last_ts.date() == today`` 当作
+    "已最新"直接 cached，会出现 11:00 fetch 的盘中不完整 bar 永远不被
+    刷新的 bug。所以仅当 ``hour >= 16`` 才认为"今日数据已稳定"。
+    """
+    from utils.clock import now as clock_now
+
+    return clock_now().hour >= 16
+
+
+# 短期方案：用 filelock 防止同 code 并发重复拉取（多进程 / 多线程都能挡）；
+# 若环境未安装 filelock（``pip install filelock``），降级为 no-op，保持
+# 兼容现状。
+# TODO(perf): 长期应迁移到 FastAPI ``BackgroundTasks`` + 异步队列，避免
+# 同步 fetch 阻塞 event loop。
+try:  # pragma: no cover - import guard
+    from filelock import FileLock as _FileLock  # type: ignore
+    _HAS_FILELOCK = True
+except Exception:  # noqa: BLE001
+    _HAS_FILELOCK = False
+
+    class _FileLock:  # type: ignore[no-redef]
+        """No-op 兜底 —— 没装 filelock 时不加锁，行为与改动前一致。"""
+
+        def __init__(self, *_a: Any, **_kw: Any) -> None:
+            pass
+
+        def __enter__(self) -> "_FileLock":
+            return self
+
+        def __exit__(self, *_a: Any) -> None:
+            return None
+
 
 def _ensure_daily_cache(code: str) -> dict[str, Any]:
-    """日线 parquet 不存在则全量拉，存在但 last_date < 今天则增量拉.
+    """日线 parquet 不存在则全量拉，存在但需要刷新则增量拉.
 
-    A 股 6 位代码外（如港股 5 位）原样跳过：当前 ``data.fetcher.fetch_daily``
-    仅支持 A 股；港股走另一套缓存策略（issue #629/#691）。
+    刷新策略（today = clock today）：
 
-    返回 ``{"action": "fetched|refreshed|cached|skipped", "rows_added": int,
-    "last_date": "YYYY-MM-DD"}``，**不抛异常** —— 拉取失败仅写日志，让
-    上游决定是返回旧缓存还是 NOT_FOUND。
+    - ``last_ts.date() > today``：未来日期，理论不应出现 → cached（兜底）。
+    - ``last_ts.date() == today and not _is_after_market_close()``：盘中
+      已存在的当日 bar 是不完整的，重新增量拉一次（``fetch_daily`` 起始日
+      ``= last_ts``，concat + drop_duplicates(keep="last") 自然覆盖当日）。
+    - ``last_ts.date() == today and _is_after_market_close()``：盘后数据
+      已稳定 → cached。
+    - ``last_ts.date() < today``：常规增量拉。
+
+    A 股 6 位代码外（如港股 5 位）以及指数代码（``000300`` 等）原样跳过：
+    当前 ``data.fetcher.fetch_daily`` 仅支持 A 股个股；港股走另一套缓存
+    策略（issue #629/#691），指数另有专用 fetcher。
+
+    返回 ``{"action": "fetched|refreshed|cached|skipped|fetch_error|...",
+    "rows_added": int, "last_date": "YYYY-MM-DD"}``，**不抛异常** —— 拉取
+    失败仅写日志，让上游决定是返回旧缓存还是 NOT_FOUND。
     """
     from data.fetcher import fetch_daily
     from data.storage import (
@@ -80,63 +154,97 @@ def _ensure_daily_cache(code: str) -> dict[str, Any]:
     )
     from utils.clock import today as clock_today
 
-    if not (code.isdigit() and len(code) == 6):
+    if not _is_individual_stock_code(code):
         return {"action": "skipped", "rows_added": 0, "last_date": ""}
 
     path = get_stock_path(code, data_type="daily")
     today = clock_today()
     today_yyyymmdd = today.strftime("%Y%m%d")
+    lock_path = path.with_suffix(path.suffix + ".lock")
 
-    if not path.exists():
-        # 首次拉取：覆盖 2 年
-        start = (pd.Timestamp(today) - pd.Timedelta(days=_DAILY_DEFAULT_DAYS)).strftime("%Y%m%d")
+    with _FileLock(str(lock_path), timeout=30):
+        if not path.exists():
+            # 首次拉取：覆盖 2 年
+            start = (pd.Timestamp(today) - pd.Timedelta(days=_DAILY_DEFAULT_DAYS)).strftime("%Y%m%d")
+            try:
+                df = fetch_daily(code, start_date=start, end_date=today_yyyymmdd)
+            except KeyError as exc:
+                # 指数等"伪个股"代码会触发列结构不一致 → KeyError('date')
+                logger.warning(
+                    "ensure_daily_cache(%s) 首次拉取列缺失（疑似指数代码）: %s",
+                    code, exc,
+                )
+                return {"action": "fetch_error", "rows_added": 0, "last_date": "",
+                        "error": f"unsupported code (KeyError: {exc})"[:200]}
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("ensure_daily_cache(%s) 首次拉取失败: %s", code, exc)
+                return {"action": "fetch_error", "rows_added": 0, "last_date": "", "error": str(exc)[:200]}
+            if df.empty:
+                return {"action": "empty", "rows_added": 0, "last_date": ""}
+            save_dataframe(df, path)
+            last = pd.to_datetime(df["date"]).max().strftime("%Y-%m-%d")
+            return {"action": "fetched", "rows_added": len(df), "last_date": last}
+
+        last_ts = get_data_last_date(code)
+        if last_ts is None:
+            return {"action": "cached", "rows_added": 0, "last_date": ""}
+
+        last_date = last_ts.date()
+        if last_date > today:
+            # 未来日期，理论不应出现 → cached 兜底
+            return {
+                "action": "cached", "rows_added": 0,
+                "last_date": last_ts.strftime("%Y-%m-%d"),
+            }
+        if last_date == today and _is_after_market_close():
+            return {
+                "action": "cached", "rows_added": 0,
+                "last_date": last_ts.strftime("%Y-%m-%d"),
+            }
+
+        # 增量：当日盘中需重写当日 bar → start = last_ts；
+        # last_date < today 时仍从 last_ts + 1 起步避免重复请求。
+        if last_date == today:
+            start = last_ts.strftime("%Y%m%d")
+        else:
+            start = (last_ts + pd.Timedelta(days=1)).strftime("%Y%m%d")
+
         try:
-            df = fetch_daily(code, start_date=start, end_date=today_yyyymmdd)
+            df_new = fetch_daily(code, start_date=start, end_date=today_yyyymmdd)
+        except KeyError as exc:
+            logger.warning(
+                "ensure_daily_cache(%s) 增量拉取列缺失（疑似指数代码）: %s",
+                code, exc,
+            )
+            return {
+                "action": "refresh_error", "rows_added": 0,
+                "last_date": last_ts.strftime("%Y-%m-%d"),
+                "error": f"unsupported code (KeyError: {exc})"[:200],
+            }
         except Exception as exc:  # noqa: BLE001
-            logger.warning("ensure_daily_cache(%s) 首次拉取失败: %s", code, exc)
-            return {"action": "fetch_error", "rows_added": 0, "last_date": "", "error": str(exc)[:200]}
-        if df.empty:
-            return {"action": "empty", "rows_added": 0, "last_date": ""}
-        save_dataframe(df, path)
-        last = pd.to_datetime(df["date"]).max().strftime("%Y-%m-%d")
-        return {"action": "fetched", "rows_added": len(df), "last_date": last}
+            logger.warning(
+                "ensure_daily_cache(%s) 增量拉取 %s~%s 失败: %s",
+                code, start, today_yyyymmdd, exc,
+            )
+            return {
+                "action": "refresh_error",
+                "rows_added": 0,
+                "last_date": last_ts.strftime("%Y-%m-%d"),
+                "error": str(exc)[:200],
+            }
+        if df_new.empty:
+            return {"action": "cached", "rows_added": 0, "last_date": last_ts.strftime("%Y-%m-%d")}
 
-    last_ts = get_data_last_date(code)
-    if last_ts is None or last_ts.date() >= today:
-        return {
-            "action": "cached",
-            "rows_added": 0,
-            "last_date": last_ts.strftime("%Y-%m-%d") if last_ts is not None else "",
-        }
-
-    # 增量：从 last_date + 1 拉到 today，避免重复请求已有数据
-    start = (last_ts + pd.Timedelta(days=1)).strftime("%Y%m%d")
-    try:
-        df_new = fetch_daily(code, start_date=start, end_date=today_yyyymmdd)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "ensure_daily_cache(%s) 增量拉取 %s~%s 失败: %s",
-            code, start, today_yyyymmdd, exc,
+        df_old = load_dataframe(path)
+        merged = (
+            pd.concat([df_old, df_new], ignore_index=True)
+            .drop_duplicates(subset=["date"], keep="last")
+            .sort_values("date")
+            .reset_index(drop=True)
         )
-        return {
-            "action": "refresh_error",
-            "rows_added": 0,
-            "last_date": last_ts.strftime("%Y-%m-%d"),
-            "error": str(exc)[:200],
-        }
-    if df_new.empty:
-        return {"action": "cached", "rows_added": 0, "last_date": last_ts.strftime("%Y-%m-%d")}
-
-    df_old = load_dataframe(path)
-    merged = (
-        pd.concat([df_old, df_new], ignore_index=True)
-        .drop_duplicates(subset=["date"], keep="last")
-        .sort_values("date")
-        .reset_index(drop=True)
-    )
-    save_dataframe(merged, path)
-    last = pd.to_datetime(merged["date"]).max().strftime("%Y-%m-%d")
-    return {"action": "refreshed", "rows_added": len(df_new), "last_date": last}
+        save_dataframe(merged, path)
+        last = pd.to_datetime(merged["date"]).max().strftime("%Y-%m-%d")
+        return {"action": "refreshed", "rows_added": len(df_new), "last_date": last}
 
 
 # ---------------------------------------------------------------------- #

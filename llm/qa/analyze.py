@@ -181,8 +181,16 @@ def _prefetch(code: str) -> _PrefetchedContext:
     news = get_stock_news({"code": code, "days": 7, "limit": 8})
 
     name = score.get("name") or news.get("name") or code
-    last_close = float(score.get("last_close") or 0)
+    last_close_raw = score.get("last_close")
+    if last_close_raw is None or float(last_close_raw) <= 0:
+        raise ValueError(
+            f"score_stock 未返回有效 last_close（{last_close_raw!r}），无法生成分析"
+        )
+    last_close = float(last_close_raw)
+
     as_of = score.get("last_date") or ""
+    if not as_of:
+        raise ValueError("score_stock 未返回有效 last_date，无法生成分析")
     return _PrefetchedContext(
         name=name, last_close=last_close, as_of=as_of,
         kline=kline, score=score, news=news,

@@ -124,6 +124,53 @@ class TestAnalyzeStock:
         assert result.code == "600506"
         assert prov.calls == 2
 
+    def test_raises_when_prefetch_returns_zero_close(self, monkeypatch):
+        """Bug 4 回归：score_stock 返回 last_close=0 / 缺失 → ValueError，
+        不应把 0.00 元喂给 LLM 生成无意义狙击点位。"""
+        import llm.qa.analyze as mod
+
+        def fake_score_zero(_args):
+            return {
+                "code": "600506", "name": "统一股份",
+                "last_date": "2026-05-07", "last_close": 0,
+                "score": 0.0, "signal": "WAIT",
+                "sub_scores": {}, "reasons": [], "risks": [],
+            }
+
+        monkeypatch.setattr(mod, "score_stock", fake_score_zero)
+        monkeypatch.setattr(mod, "get_kline", lambda _a: {"code": "600506", "items": []})
+        monkeypatch.setattr(
+            mod, "get_stock_news",
+            lambda _a: {"code": "600506", "name": "统一股份", "items": []},
+        )
+
+        prov = _StubProvider()
+        with pytest.raises(ValueError, match="last_close"):
+            analyze_stock("600506", provider=prov)
+        assert prov.calls == 0  # 不应触发 LLM 调用
+
+    def test_raises_when_prefetch_missing_as_of(self, monkeypatch):
+        """Bug 4 回归：last_date 缺失同样应抛 ValueError。"""
+        import llm.qa.analyze as mod
+
+        def fake_score_no_date(_args):
+            return {
+                "code": "600506", "name": "统一股份",
+                "last_date": "", "last_close": 18.25,
+                "score": 50.0, "signal": "HOLD",
+                "sub_scores": {}, "reasons": [], "risks": [],
+            }
+
+        monkeypatch.setattr(mod, "score_stock", fake_score_no_date)
+        monkeypatch.setattr(mod, "get_kline", lambda _a: {"code": "600506", "items": []})
+        monkeypatch.setattr(
+            mod, "get_stock_news",
+            lambda _a: {"code": "600506", "name": "统一股份", "items": []},
+        )
+        prov = _StubProvider()
+        with pytest.raises(ValueError, match="last_date"):
+            analyze_stock("600506", provider=prov)
+
     def test_backend_fills_missing_metadata(self, monkeypatch):
         """LLM 漏写 code / name / as_of / last_close 时后端兜底填充."""
         _patch_prefetch(monkeypatch)

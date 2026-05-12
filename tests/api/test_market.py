@@ -208,11 +208,11 @@ class TestTickerIntradayFallback:
 class TestEnsureDailyCache:
     """``_ensure_daily_cache`` 三个分支：首次拉取 / 增量 / 已是最新."""
 
-    def _redirect_paths(self, monkeypatch, tmp_path):
+    def _redirect_paths(self, monkeypatch, tmp_path, *, hour: int = 17):
         import api.routers.market as market_mod
         from utils import clock as clock_mod
         from config.settings import get_settings
-        from datetime import date
+        from datetime import date, datetime
 
         daily_dir = tmp_path / "daily"
         daily_dir.mkdir(parents=True, exist_ok=True)
@@ -221,6 +221,12 @@ class TestEnsureDailyCache:
         settings = get_settings()
         monkeypatch.setattr(settings, "data_dir", tmp_path)
         monkeypatch.setattr(clock_mod, "today", lambda: date(2026, 5, 8))
+        # Bug 1 修复后：``_is_after_market_close`` 依赖 ``clock.now()``。
+        # 默认设为 17:00（盘后），让现有断言（cached when last == today）继续通过。
+        monkeypatch.setattr(
+            clock_mod, "now",
+            lambda h=hour: datetime(2026, 5, 8, h, 0, 0),
+        )
         return daily_dir
 
     def test_skipped_for_non_a_share(self, monkeypatch, tmp_path):
@@ -316,3 +322,108 @@ class TestEnsureDailyCache:
         result = market_mod._ensure_daily_cache("600519")
         assert result["action"] == "fetch_error"
         assert "akshare timeout" in result.get("error", "")
+
+    # ------------------------------------------------------------------ #
+    # Bug 1 回归：盘中拿到的当日不完整 bar 必须能在盘后被增量覆盖
+    # ------------------------------------------------------------------ #
+    def test_refreshes_within_today_during_trading_hours(
+        self, monkeypatch, tmp_path
+    ):
+        """盘中（hour < 16）即使 ``last_date == today`` 也要刷新当日 bar."""
+        import pandas as pd
+        from api.routers import market as market_mod
+        from data.storage import save_dataframe, get_stock_path
+
+        # 11:00 触发：当前缓存里已经存在一条当日不完整 bar（close=10.0）
+        self._redirect_paths(monkeypatch, tmp_path, hour=11)
+        save_dataframe(
+            pd.DataFrame([
+                {"date": pd.Timestamp("2026-05-07"), "open": 9.8, "high": 10.0,
+                 "low": 9.7, "close": 9.9, "volume": 900, "amount": 9e5, "change_pct": 0.5},
+                {"date": pd.Timestamp("2026-05-08"), "open": 10.0, "high": 10.1,
+                 "low": 9.95, "close": 10.0, "volume": 500, "amount": 5e5, "change_pct": 1.0},
+            ]),
+            get_stock_path("600519", data_type="daily"),
+        )
+
+        def fake_fetch(code, start_date, end_date, adjust="qfq"):
+            # 关键断言：start_date 必须 ≤ 当日，使新 bar 能覆盖已有 bar
+            assert start_date == "20260508", f"应从今日重新拉取，实际 {start_date}"
+            return pd.DataFrame([
+                # 模拟下午盘后完整数据：close 已变 10.2
+                {"date": pd.Timestamp("2026-05-08"), "open": 10.0, "high": 10.3,
+                 "low": 9.9, "close": 10.2, "volume": 1500, "amount": 1.5e6, "change_pct": 2.0},
+            ])
+
+        monkeypatch.setattr("data.fetcher.fetch_daily", fake_fetch)
+        result = market_mod._ensure_daily_cache("600519")
+        assert result["action"] == "refreshed", result
+        assert result["last_date"] == "2026-05-08"
+
+        merged = pd.read_parquet(get_stock_path("600519", data_type="daily"))
+        merged = merged.sort_values("date").reset_index(drop=True)
+        assert len(merged) == 2  # 当日 bar 被覆盖而非追加
+        today_row = merged.iloc[-1]
+        assert float(today_row["close"]) == pytest.approx(10.2)
+        assert float(today_row["volume"]) == pytest.approx(1500)
+
+    def test_cached_today_after_market_close(self, monkeypatch, tmp_path):
+        """盘后（hour >= 16）``last_date == today`` 直接 cached，不再 fetch."""
+        import pandas as pd
+        from api.routers import market as market_mod
+        from data.storage import save_dataframe, get_stock_path
+
+        self._redirect_paths(monkeypatch, tmp_path, hour=17)
+        save_dataframe(
+            pd.DataFrame([
+                {"date": pd.Timestamp("2026-05-08"), "open": 10.0, "high": 10.3,
+                 "low": 9.9, "close": 10.2, "volume": 1500, "amount": 1.5e6, "change_pct": 2.0},
+            ]),
+            get_stock_path("600519", data_type="daily"),
+        )
+
+        def fail_fetch(*a, **kw):
+            raise AssertionError("盘后已 cached，不应再调 fetch_daily")
+
+        monkeypatch.setattr("data.fetcher.fetch_daily", fail_fetch)
+        result = market_mod._ensure_daily_cache("600519")
+        assert result["action"] == "cached"
+        assert result["last_date"] == "2026-05-08"
+
+    # ------------------------------------------------------------------ #
+    # Bug 3 回归：指数代码（000300 等）必须 skip，不抛 KeyError
+    # ------------------------------------------------------------------ #
+    def test_skipped_for_index_code(self, monkeypatch, tmp_path):
+        """``000300`` 沪深 300 指数代码：前缀白名单兜底直接 skipped。"""
+        from api.routers import market as market_mod
+        self._redirect_paths(monkeypatch, tmp_path)
+
+        def fail_fetch(*a, **kw):
+            raise AssertionError("指数代码不应调用 fetch_daily（个股接口）")
+
+        monkeypatch.setattr("data.fetcher.fetch_daily", fail_fetch)
+        result = market_mod._ensure_daily_cache("000300")
+        assert result["action"] == "skipped"
+        # 抽几个常见指数都覆盖一下
+        assert market_mod._ensure_daily_cache("399001")["action"] == "skipped"
+        assert market_mod._ensure_daily_cache("000905")["action"] == "skipped"
+
+    def test_index_code_fallback_returns_fetch_error_not_raise(
+        self, monkeypatch, tmp_path
+    ):
+        """假设白名单未来漏掉某指数代码：fetch 抛 KeyError 时归类 fetch_error，
+        不向调用方抛异常。"""
+        from api.routers import market as market_mod
+        self._redirect_paths(monkeypatch, tmp_path)
+
+        # 注入"未在白名单内"的代码：临时把 _KNOWN_INDEX_CODES 清空，让 600519
+        # 落入正常分支，再强制 fetch 抛 KeyError 模拟列结构异常
+        monkeypatch.setattr(market_mod, "_KNOWN_INDEX_CODES", frozenset())
+
+        def keyerror_fetch(*a, **kw):
+            raise KeyError("date")
+
+        monkeypatch.setattr("data.fetcher.fetch_daily", keyerror_fetch)
+        result = market_mod._ensure_daily_cache("600519")
+        assert result["action"] == "fetch_error"
+        assert "KeyError" in result.get("error", "")

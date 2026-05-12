@@ -480,11 +480,10 @@ def send_multi_account_summary(
         )
 
     total_net = sum(float(a.get("net_value") or 0) for a in accounts)
-    total_init = sum(
-        float(a.get("net_value") or 0) - float(a.get("cumulative_pnl_pct") or 0) / 100.0
-        * float(a.get("net_value") or 0)
-        for a in accounts
-    )
+    # NOTE: 历史上这里存在 ``total_init`` 死代码，公式错误（`net - pct/100 * net`
+    # 是 *减去单点收益*，而正确的反推应是 ``net / (1 + pct/100)``）。模板从未
+    # 使用该值，已删除避免误导后续维护者。如需合计初始本金，请改用
+    # ``sum(nv / (1 + pnl_pct/100) for ...)``。
     total_pnl_today = sum(float(a.get("daily_pnl") or 0) for a in accounts)
     total_pnl_today_pct = (
         (total_pnl_today / (total_net - total_pnl_today)) * 100.0
