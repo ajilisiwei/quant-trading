@@ -58,9 +58,9 @@ import {
   type PageSize,
 } from "@/components/domain/Pagination";
 
-type TabId = "watchlist" | "cached" | "detail" | "brief";
+type TabId = "brief" | "watchlist" | "cached" | "detail";
 
-const _TAB_IDS: readonly TabId[] = ["watchlist", "cached", "detail", "brief"];
+const _TAB_IDS: readonly TabId[] = ["brief", "watchlist", "cached", "detail"];
 
 export default function MarketPage() {
   const searchParams = useSearchParams();
@@ -72,7 +72,7 @@ export default function MarketPage() {
       ? (initialTab as TabId)
       : initialCode
         ? "detail"
-        : "watchlist",
+        : "brief",
   );
   const [activeCode, setActiveCode] = useState<string | null>(initialCode);
   const queryClient = useQueryClient();
@@ -171,10 +171,10 @@ export default function MarketPage() {
           active={tab}
           onChange={(id) => setTab(id as TabId)}
           tabs={[
+            { id: "brief", label: "市场速览" },
             { id: "watchlist", label: "自选", badge: watchlist.data?.total ?? 0 },
             { id: "cached", label: "已缓存", badge: cached.data?.total ?? 0 },
             { id: "detail", label: "K 线详情" },
-            { id: "brief", label: "市场速览" },
           ]}
         />
       </div>
