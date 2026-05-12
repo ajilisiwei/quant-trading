@@ -22,6 +22,7 @@ import { TabPanel } from "@/components/ui/TabPanel";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmProvider";
 import { StockAnalysisCard } from "@/components/market/StockAnalysisCard";
+import { StockCodeInput } from "@/components/domain/StockCodeInput";
 
 type TabId = "chat" | "analysis";
 
@@ -478,44 +479,53 @@ function EmptyHint({ onPick }: { onPick: (q: string) => void }) {
 export type { ToolInvocation };
 
 // ─────────────────────────────────────────────────────────── //
-// 结构化分析 section —— 输入 6 位 A 股代码 → 一次产出
+// 结构化分析 section —— 输入 A 股代码 / 名称 → 一次产出
 // 情绪/操作/趋势/狙击点位/风险/利好/技术筹码 (StockAnalysisCard)
 // ─────────────────────────────────────────────────────────── //
 function AnalyzeStockSection() {
-  const [pendingCode, setPendingCode] = useState("");
+  const [query, setQuery] = useState("");
   const [activeCode, setActiveCode] = useState<string | null>(null);
+  const [activeName, setActiveName] = useState<string | null>(null);
+
+  const canSubmit = /^\d{6}$/.test(query.trim());
+
+  const open = (code: string, name?: string) => {
+    setActiveCode(code);
+    setActiveName(name ?? null);
+  };
 
   const submit = () => {
-    const c = pendingCode.trim();
-    if (!/^\d{6}$/.test(c)) return;
-    setActiveCode(c);
+    if (!canSubmit) return;
+    open(query.trim());
   };
 
   return (
     <Frame
       title="AI 个股分析"
-      meta={activeCode ?? "输入代码生成结构化报告"}
+      meta={
+        activeCode
+          ? activeName
+            ? `${activeCode} · ${activeName}`
+            : activeCode
+          : "输入代码或名称生成结构化报告"
+      }
     >
       <div className="px-3 pt-3 pb-3 flex flex-wrap items-center gap-2 border-b border-line-subtle">
-        <input
-          value={pendingCode}
-          onChange={(e) => setPendingCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              submit();
-            }
-          }}
-          placeholder="6 位 A 股代码 · 例 600506"
-          className="w-44 h-7 px-2 mono text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-tertiary"
+        <StockCodeInput
+          value={query}
+          onChange={setQuery}
+          onSelect={(s) => open(s.code, s.name)}
+          placeholder="代码或名称 · 例 600506 / 茅台"
+          className="w-56 relative"
+          inputClassName="w-full h-7 px-2 mono text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-tertiary"
         />
         <button
           type="button"
           onClick={submit}
-          disabled={!/^\d{6}$/.test(pendingCode.trim())}
+          disabled={!canSubmit}
           className={cn(
             "h-7 px-3 mono text-[11.5px] inline-flex items-center gap-1.5 border",
-            /^\d{6}$/.test(pendingCode.trim())
+            canSubmit
               ? "border-accent/60 text-accent hover:bg-accent/10"
               : "border-line-subtle text-ink-tertiary cursor-not-allowed",
           )}
@@ -524,7 +534,7 @@ function AnalyzeStockSection() {
           打开分析
         </button>
         <span className="mono text-[10.5px] text-ink-tertiary ml-2">
-          回车确认 · 卡片内可重新生成
+          ↑/↓ 选中 · 回车确认 · 卡片内可重新生成
         </span>
       </div>
 
@@ -533,8 +543,9 @@ function AnalyzeStockSection() {
           <StockAnalysisCard code={activeCode} />
         ) : (
           <div className="px-3 py-6 mono text-[11.5px] text-ink-tertiary">
-            输入股票代码，将基于 K 线 + 多因子评分 + 7 日新闻一次性生成
-            『情绪指数 / 操作建议 / 趋势预测 / 4 个狙击点位 / 风险提示 / 利好催化』。
+            输入股票代码或名称（如 600519 / 茅台），将基于 K 线 + 多因子评分
+            + 7 日新闻一次性生成『情绪指数 / 操作建议 / 趋势预测 / 4 个狙击点位
+            / 风险提示 / 利好催化』。
           </div>
         )}
       </div>
