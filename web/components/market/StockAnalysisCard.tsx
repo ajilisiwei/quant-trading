@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -24,6 +25,8 @@ import type {
 
 interface Props {
   code: string;
+  /** 挂载或 code 变化时自动触发一次分析（默认 false：保持点击触发） */
+  autoRun?: boolean;
 }
 
 function sentimentRing(score: number): { color: string; bg: string; label: string } {
@@ -117,11 +120,21 @@ function SniperBlock({
   );
 }
 
-export function StockAnalysisCard({ code }: Props) {
+export function StockAnalysisCard({ code, autoRun = false }: Props) {
   const m = useMutation({
     mutationFn: (c: string) =>
       api<StockAnalysis>(`/api/llm/chat/analyze?code=${c}`, { method: "POST" }),
   });
+
+  const { mutate } = m;
+  useEffect(() => {
+    if (!autoRun) return;
+    if (!/^\d{6}$/.test(code)) return;
+    mutate(code);
+    // 仅在 code 或 autoRun 变化时重跑；mutate 是 react-query 稳定引用，
+    // 不放进依赖也安全。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [code, autoRun]);
 
   const data = m.data;
 
