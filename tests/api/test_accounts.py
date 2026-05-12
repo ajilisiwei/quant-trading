@@ -318,3 +318,141 @@ def test_snapshots_404(client: TestClient, auth_headers: dict) -> None:
     )
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "NOT_FOUND"
+
+
+# ---------------------------------------------------------------------- #
+# /api/accounts/{id}/positions
+# ---------------------------------------------------------------------- #
+def test_positions_empty(client: TestClient, auth_headers: dict) -> None:
+    """新建账户无持仓 → items 空 + total=0."""
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    target = listing["items"][0]
+    resp = client.get(
+        f"/api/accounts/{target['id']}/positions",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["items"] == []
+    assert data["total"] == 0
+    assert data["limit"] == 100
+    assert data["offset"] == 0
+
+
+def test_positions_after_buy(client: TestClient, auth_headers: dict) -> None:
+    """下单后 /positions 应返回 1 条持仓."""
+    from broker.accounts import get_default_manager
+
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    target = listing["items"][0]
+    broker = get_default_manager().get_broker(target["id"])
+    broker.submit_order(
+        "000001", "平安银行", "BUY", 10.0, 100,
+        enforce_ashare_rules=False,
+    )
+
+    resp = client.get(
+        f"/api/accounts/{target['id']}/positions",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["total"] == 1
+    assert len(data["items"]) == 1
+    pos = data["items"][0]
+    assert pos["code"] == "000001"
+    assert pos["qty"] == 100
+    assert "available_qty" in pos
+    assert "cost" in pos
+
+
+def test_positions_404(client: TestClient, auth_headers: dict) -> None:
+    resp = client.get(
+        "/api/accounts/99999/positions", headers=auth_headers
+    )
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "NOT_FOUND"
+
+
+# ---------------------------------------------------------------------- #
+# /api/accounts/{id}/trades
+# ---------------------------------------------------------------------- #
+def test_trades_empty(client: TestClient, auth_headers: dict) -> None:
+    """新账户无交易 → items 空."""
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    target = listing["items"][0]
+    resp = client.get(
+        f"/api/accounts/{target['id']}/trades",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["items"] == []
+    assert data["total"] == 0
+
+
+def test_trades_after_buy(client: TestClient, auth_headers: dict) -> None:
+    """下单后 /trades 应反映成交流水（id 倒序）."""
+    from broker.accounts import get_default_manager
+
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    target = listing["items"][0]
+    broker = get_default_manager().get_broker(target["id"])
+    broker.submit_order(
+        "000001", "平安银行", "BUY", 10.0, 100,
+        enforce_ashare_rules=False,
+    )
+    broker.submit_order(
+        "000002", "万科A", "BUY", 8.0, 200,
+        enforce_ashare_rules=False,
+    )
+
+    resp = client.get(
+        f"/api/accounts/{target['id']}/trades?limit=200",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["total"] == 2
+    assert len(data["items"]) == 2
+    # id 倒序（最新在前）
+    codes = [it["code"] for it in data["items"]]
+    assert codes == ["000002", "000001"]
+    first = data["items"][0]
+    assert first["side"] == "BUY"
+    assert first["qty"] == 200
+    assert "submitted_at" in first
+    assert "commission" in first
+
+
+def test_trades_since_filter(
+    client: TestClient, auth_headers: dict
+) -> None:
+    """since 比所有交易日期都大 → items 应为空."""
+    from broker.accounts import get_default_manager
+
+    listing = client.get("/api/accounts", headers=auth_headers).json()["data"]
+    target = listing["items"][0]
+    broker = get_default_manager().get_broker(target["id"])
+    broker.submit_order(
+        "000001", "平安银行", "BUY", 10.0, 100,
+        enforce_ashare_rules=False,
+    )
+
+    resp = client.get(
+        f"/api/accounts/{target['id']}/trades?since=2099-01-01",
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["items"] == []
+    # total 仍为全表 count（不受 since 影响）
+    assert data["total"] == 1
+
+
+def test_trades_404(client: TestClient, auth_headers: dict) -> None:
+    resp = client.get(
+        "/api/accounts/99999/trades", headers=auth_headers
+    )
+    assert resp.status_code == 404
+    assert resp.json()["error"]["code"] == "NOT_FOUND"

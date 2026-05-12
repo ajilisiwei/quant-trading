@@ -90,7 +90,13 @@ def chat_ask(body: AskBody) -> Envelope:
     summary="个股结构化 AI 分析（情绪/操作/狙击点位/风险）",
 )
 def analyze(
-    code: str = Query(..., min_length=6, max_length=6, description="6 位 A 股代码"),
+    code: str = Query(
+        ...,
+        min_length=6,
+        max_length=6,
+        pattern=r"^\d{6}$",
+        description="6 位 A 股代码",
+    ),
 ) -> Envelope:
     """同步生成结构化分析报告。后端 prefetch K 线 + 多因子评分 + 7 日新闻
     后调一次 LLM，强制 JSON 输出。失败自动重试 1 次。

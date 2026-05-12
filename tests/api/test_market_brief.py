@@ -541,6 +541,32 @@ class TestAPI:
         )
         assert resp.status_code == 404
 
+    def test_get_today_report_ok(
+        self, client: TestClient, auth_headers: dict[str, str],
+        isolated_api_market_brief_dir: Path,
+    ) -> None:
+        """``/today/report`` 命中今日 fixture → 200 + markdown."""
+        today = date.today()
+        md = "## 今日定调\n小幅震荡，关注半导体方向"
+        _write_fixture_snapshot(isolated_api_market_brief_dir, today, ai_md=md)
+        resp = client.get(
+            "/api/market-brief/today/report", headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        assert "text/markdown" in resp.headers["content-type"]
+        assert resp.text == md
+
+    def test_get_today_report_404_when_missing(
+        self, client: TestClient, auth_headers: dict[str, str],
+        isolated_api_market_brief_dir: Path,
+    ) -> None:
+        """今日尚无 snapshot → 404 而非 400."""
+        resp = client.get(
+            "/api/market-brief/today/report", headers=auth_headers,
+        )
+        assert resp.status_code == 404
+        assert resp.json()["error"]["code"] == "NOT_FOUND"
+
     def test_regenerate(
         self, client: TestClient, auth_headers: dict[str, str],
         isolated_api_market_brief_dir: Path,

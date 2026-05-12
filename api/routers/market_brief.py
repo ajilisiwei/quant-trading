@@ -27,6 +27,7 @@ from analytics.market_brief_schema import MarketBriefSnapshot
 from api.auth import require_token
 from api.envelope import Envelope, success
 from api.errors import APIError, Code
+from utils.clock import today as clock_today
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +69,7 @@ def _snapshot_payload(snap: MarketBriefSnapshot) -> dict[str, Any]:
     summary="当日市场速览（缓存命中走 JSON，不命中实时 build）",
 )
 def get_today() -> Envelope:
-    today = _date.today()
+    today = clock_today()
     snap = mb.load_snapshot(today)
     if snap is None:
         logger.info("today snapshot 不存在，实时 build %s", today)
@@ -108,7 +109,7 @@ def regenerate(
     date: str | None = Query(default=None, description="目标日期 YYYY-MM-DD；默认今日"),
     enrich_top_n: int = Query(default=0, ge=0, le=100),
 ) -> Envelope:
-    target = _parse_date(date) if date else _date.today()
+    target = _parse_date(date) if date else clock_today()
     logger.info("regenerate market_brief date=%s enrich_top_n=%d", target, enrich_top_n)
     try:
         snap = mb.build_market_snapshot(
@@ -121,6 +122,31 @@ def regenerate(
             code=Code.INTERNAL_ERROR,
         ) from exc
     return success(_snapshot_payload(snap))
+
+
+# ---------------------------------------------------------------------- #
+# GET /today/report  （特殊化 today，避免 _parse_date('today') 拒绝）
+#
+# 必须排在 ``/{date}/report`` 之前注册：FastAPI 按声明顺序匹配，先注册的
+# specific 路由会比 path-param 通配优先命中。
+# ---------------------------------------------------------------------- #
+@router.get(
+    "/today/report",
+    response_class=PlainTextResponse,
+    summary="今日 ai_summary_md（content-type: text/markdown）",
+)
+def get_today_report_markdown() -> PlainTextResponse:
+    target = clock_today()
+    snap = mb.load_snapshot(target)
+    if snap is None:
+        raise APIError(
+            f"market_brief {target.isoformat()} 不存在",
+            code=Code.NOT_FOUND,
+        )
+    return PlainTextResponse(
+        content=snap.ai_summary_md or "",
+        media_type="text/markdown; charset=utf-8",
+    )
 
 
 # ---------------------------------------------------------------------- #

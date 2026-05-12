@@ -230,6 +230,109 @@ def get_account_snapshots(
 
 
 # ---------------------------------------------------------------------- #
+# GET /api/accounts/{id}/positions —— 当前持仓
+# ---------------------------------------------------------------------- #
+@router.get(
+    "/{account_id}/positions",
+    response_model=Envelope,
+    summary="账户当前持仓",
+)
+def get_account_positions(
+    account_id: int,
+    limit: int = Query(100, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+) -> Envelope:
+    """返回指定账户的当前持仓（按 broker.get_positions({}) 估值）.
+
+    - ``name`` 缺失时用全市场名册兜底.
+    - 不存在的 account_id → 404.
+    """
+    mgr = _manager()
+    try:
+        broker = mgr.get_broker(account_id)
+    except AccountNotFound as exc:
+        raise APIError(str(exc), code=Code.NOT_FOUND) from exc
+
+    from data.stock_names import get_name_map
+
+    name_map = get_name_map()
+    positions = broker.get_positions({})
+    all_items = [
+        {
+            "code": p.code,
+            "name": p.name or name_map.get(p.code) or "",
+            "qty": p.qty,
+            "available_qty": getattr(p, "available_qty", p.qty),
+            "cost": p.cost,
+            "market_value": p.market_value,
+            "market": p.market,
+            "currency": p.currency,
+        }
+        for p in positions.values()
+    ]
+    total = len(all_items)
+    page = all_items[offset : offset + limit]
+    return success(
+        {"items": page, "total": total, "limit": limit, "offset": offset}
+    )
+
+
+# ---------------------------------------------------------------------- #
+# GET /api/accounts/{id}/trades —— 成交流水
+# ---------------------------------------------------------------------- #
+@router.get(
+    "/{account_id}/trades",
+    response_model=Envelope,
+    summary="账户成交流水",
+)
+def get_account_trades(
+    account_id: int,
+    limit: int = Query(200, ge=1, le=1000),
+    offset: int = Query(0, ge=0),
+    since: str | None = Query(
+        None,
+        description="过滤 submitted_at 日期 >= since（YYYY-MM-DD）",
+    ),
+) -> Envelope:
+    """读 ``broker.list_trades(limit=..., offset=...)`` 返回成交流水.
+
+    - 默认 limit=200; 按 id 倒序.
+    - 提供 ``since`` 时只保留 ``submitted_at.date() >= since``（应用层过滤）.
+    - 不存在的 account_id → 404.
+    """
+    mgr = _manager()
+    try:
+        broker = mgr.get_broker(account_id)
+    except AccountNotFound as exc:
+        raise APIError(str(exc), code=Code.NOT_FOUND) from exc
+
+    trades = broker.list_trades(limit=limit, offset=offset)
+    if since:
+        trades = [t for t in trades if t.submitted_at.date().isoformat() >= since]
+    items = [
+        {
+            "id": t.id,
+            "code": t.code,
+            "name": t.name,
+            "side": t.side,
+            "price": t.price,
+            "qty": t.qty,
+            "commission": t.commission,
+            "cash_delta": t.cash_delta,
+            "note": t.note,
+            "submitted_at": t.submitted_at.isoformat(),
+            "market": t.market,
+            "currency": t.currency,
+        }
+        for t in trades
+    ]
+    total = broker.count_trades()
+    return success(
+        {"items": items, "total": total, "limit": limit, "offset": offset}
+    )
+
+
+# ---------------------------------------------------------------------- #
 # PATCH /api/accounts/{id} —— 更新元信息
 # ---------------------------------------------------------------------- #
 @router.patch("/{account_id}", response_model=Envelope, summary="更新账户元信息")

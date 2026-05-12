@@ -165,3 +165,12 @@ class TestAnalyzeEndpoint:
         # Query 校验拒绝（min_length=6）
         resp = client.post("/api/llm/chat/analyze?code=ABC", headers=auth_headers)
         assert resp.status_code in (400, 422)
+
+    def test_endpoint_422_on_non_digit_code(
+        self, client: TestClient, auth_headers: dict
+    ):
+        """6 位但非纯数字 → pattern 校验 422，不进 analyze_stock 业务层."""
+        resp = client.post(
+            "/api/llm/chat/analyze?code=ABCDEF", headers=auth_headers
+        )
+        assert resp.status_code in (400, 422)
