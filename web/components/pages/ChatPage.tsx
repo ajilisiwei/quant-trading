@@ -15,11 +15,15 @@ import type {
 } from "@/lib/types";
 import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
+import { Tabs } from "@/components/domain/Tabs";
 import { ErrorBanner, EmptyState, SectionSkeleton } from "@/components/domain/States";
 import { Markdown } from "@/components/ui/Markdown";
+import { TabPanel } from "@/components/ui/TabPanel";
 import { Button } from "@/components/ui/Button";
 import { useConfirm } from "@/components/ui/ConfirmProvider";
 import { StockAnalysisCard } from "@/components/market/StockAnalysisCard";
+
+type TabId = "chat" | "analysis";
 
 /**
  * 「AI 问股」双栏页面 (左：会话列表 / 右：对话区).
@@ -33,6 +37,7 @@ import { StockAnalysisCard } from "@/components/market/StockAnalysisCard";
 export default function ChatPage() {
   const qc = useQueryClient();
   const confirm = useConfirm();
+  const [tab, setTab] = useState<TabId>("chat");
   const [activeId, setActiveId] = useState<number | null>(null);
   const [input, setInput] = useState("");
   const [pendingError, setPendingError] = useState<string | null>(null);
@@ -143,86 +148,99 @@ export default function ChatPage() {
         }
       />
 
-      {/* 结构化分析（同步多轮工具 + 强约束 JSON output）*/}
-      <AnalyzeStockSection />
+      <Tabs
+        active={tab}
+        onChange={(id) => setTab(id as TabId)}
+        tabs={[
+          { id: "chat", label: "AI 问股" },
+          { id: "analysis", label: "个股分析" },
+        ]}
+      />
 
-      <div className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] gap-4 min-h-[500px]">
-        {/* 左：会话列表 */}
-        <SessionList
-          items={sessions.data?.items ?? []}
-          loading={sessions.isLoading}
-          activeId={activeId}
-          onSelect={setActiveId}
-          onCreate={() => {
-            setActiveId(null);
-            setInput("");
-          }}
-          onArchive={(id) => archiveMut.mutate(id)}
-          onDelete={async (id, title) => {
-            const ok = await confirm({
-              title: "删除会话",
-              description: `会话「${title}」及全部消息将被永久删除，不可恢复。`,
-              confirmLabel: "删除",
-              tone: "danger",
-            });
-            if (ok) deleteMut.mutate(id);
-          }}
-        />
+      <TabPanel active={tab === "chat"}>
+        <div className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] gap-4 min-h-[500px]">
+          {/* 左：会话列表 */}
+          <SessionList
+            items={sessions.data?.items ?? []}
+            loading={sessions.isLoading}
+            activeId={activeId}
+            onSelect={setActiveId}
+            onCreate={() => {
+              setActiveId(null);
+              setInput("");
+            }}
+            onArchive={(id) => archiveMut.mutate(id)}
+            onDelete={async (id, title) => {
+              const ok = await confirm({
+                title: "删除会话",
+                description: `会话「${title}」及全部消息将被永久删除，不可恢复。`,
+                confirmLabel: "删除",
+                tone: "danger",
+              });
+              if (ok) deleteMut.mutate(id);
+            }}
+          />
 
-        {/* 右：对话区 */}
-        <Frame
-          title={detail.data?.session.title ?? "新会话"}
-          meta={
-            activeId
-              ? `id=${activeId} · ${visibleMessages.length} 条`
-              : "未选中"
-          }
-        >
-          <div className="px-3 pb-3 flex flex-col gap-3">
-            {/* 消息流 */}
-            <div className="overflow-y-auto max-h-[calc(100vh-360px)] min-h-[300px] flex flex-col gap-3 pt-1">
-              {detail.isLoading && activeId !== null && <SectionSkeleton height={120} />}
-              {(!activeId || visibleMessages.length === 0) && !ask.isPending && (
-                <EmptyHint onPick={(q) => setInput(q)} />
-              )}
-              {visibleMessages.map((m) => (
-                <MessageRow key={m.id} message={m} />
-              ))}
-              {ask.isPending && <PendingRow />}
-              {pendingError && <ErrorBanner error={new Error(pendingError)} />}
-            </div>
+          {/* 右：对话区 */}
+          <Frame
+            title={detail.data?.session.title ?? "新会话"}
+            meta={
+              activeId
+                ? `id=${activeId} · ${visibleMessages.length} 条`
+                : "未选中"
+            }
+          >
+            <div className="px-3 pb-3 flex flex-col gap-3">
+              {/* 消息流 */}
+              <div className="overflow-y-auto max-h-[calc(100vh-360px)] min-h-[300px] flex flex-col gap-3 pt-1">
+                {detail.isLoading && activeId !== null && <SectionSkeleton height={120} />}
+                {(!activeId || visibleMessages.length === 0) && !ask.isPending && (
+                  <EmptyHint onPick={(q) => setInput(q)} />
+                )}
+                {visibleMessages.map((m) => (
+                  <MessageRow key={m.id} message={m} />
+                ))}
+                {ask.isPending && <PendingRow />}
+                {pendingError && <ErrorBanner error={new Error(pendingError)} />}
+              </div>
 
-            {/* 输入栏 */}
-            <div className="flex items-end gap-2 border-t border-line-subtle pt-3">
-              <textarea
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                rows={3}
-                placeholder="问点什么 · 比如「600519 现在怎么样？」"
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault();
-                    submit();
-                  }
-                }}
-                className="flex-1 resize-y px-3 py-2 mono text-[12.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-tertiary"
-              />
-              <Button
-                variant="primary"
-                leftIcon={<Send strokeWidth={2} />}
-                onClick={submit}
-                disabled={!input.trim() || ask.isPending}
-                className="self-end"
-              >
-                {ask.isPending ? "推理中…" : "发送"}
-              </Button>
+              {/* 输入栏 */}
+              <div className="flex items-end gap-2 border-t border-line-subtle pt-3">
+                <textarea
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  rows={3}
+                  placeholder="问点什么 · 比如「600519 现在怎么样？」"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                      e.preventDefault();
+                      submit();
+                    }
+                  }}
+                  className="flex-1 resize-y px-3 py-2 mono text-[12.5px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-tertiary"
+                />
+                <Button
+                  variant="primary"
+                  leftIcon={<Send strokeWidth={2} />}
+                  onClick={submit}
+                  disabled={!input.trim() || ask.isPending}
+                  className="self-end"
+                >
+                  {ask.isPending ? "推理中…" : "发送"}
+                </Button>
+              </div>
+              <div className="mono text-[10.5px] text-ink-muted">
+                ⌘+Enter 发送
+              </div>
             </div>
-            <div className="mono text-[10.5px] text-ink-muted">
-              ⌘+Enter 发送
-            </div>
-          </div>
-        </Frame>
-      </div>
+          </Frame>
+        </div>
+      </TabPanel>
+
+      <TabPanel active={tab === "analysis"}>
+        {/* 结构化分析（同步多轮工具 + 强约束 JSON output）*/}
+        <AnalyzeStockSection />
+      </TabPanel>
     </div>
   );
 }
