@@ -36,10 +36,9 @@
 #   15:20  watchlist 日线刷新（先于扫描，确保扫描看到最新）
 #   15:30  EOD 信号扫描
 #   17:00  EOD 流水（撮合 + 持仓快照）
-#   17:30  日报飞书推送（最迟，确保前面都跑完）
+#   17:30  账户每日简报飞书推送（多账户汇总：净值 / 持仓 / 当日 PnL）
 30 15  * * 1-5    cd /app && python -m scripts.daily_signal_scan
 0  17  * * 1-5    cd /app && python -m scripts.eod_pipeline
-30 17  * * 1-5    cd /app && python -m scripts.daily_report
 30 17  * * 1-5    cd /app && python -m scripts.account_report
 
 # --- Sprint 18 Phase B · 市场速览 ----------------------------------- #

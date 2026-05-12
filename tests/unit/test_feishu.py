@@ -315,6 +315,60 @@ class TestSendDailySummary:
         assert "止损 2.60" in body and "止盈 3.10" in body
 
 
+class TestSendMultiAccountSummary:
+    """多账户汇总模板（Sprint 18 替代 daily_report 的 watchlist 误导推送）."""
+
+    def test_renders_all_accounts_with_positions(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured = _capture_payload(monkeypatch)
+        accounts = [
+            {
+                "id": 5, "name": "[AI] 600506 统一股份", "strategy_id": "dsl_2",
+                "net_value": 100_500.0, "cash": 98_900.0,
+                "daily_pnl": 123.45, "daily_pnl_pct": 0.12,
+                "cumulative_pnl_pct": 0.50,
+                "positions": [
+                    {"code": "600506", "name": "统一股份", "qty": 100,
+                     "cost": 18.05, "last_price": 18.25, "pnl_pct": 1.11},
+                ],
+            },
+            {
+                "id": 6, "name": "[AI] 002245 蔚蓝锂芯", "strategy_id": "dsl_47",
+                "net_value": 100_000.0, "cash": 100_000.0,
+                "daily_pnl": 0.0, "daily_pnl_pct": 0.0,
+                "cumulative_pnl_pct": 0.0,
+                "positions": [],
+            },
+        ]
+        feishu.send_multi_account_summary("2026-05-09", accounts)
+        card = captured["payload"]["card"]
+        body = card["elements"][0]["text"]["content"]
+
+        # 合计行
+        assert "合计净值" in body
+        assert "活跃账户" in body and "2 个" in body
+        # 账户分段
+        assert "#5" in body and "[AI] 600506 统一股份" in body
+        assert "dsl_2" in body
+        assert "#6" in body and "[AI] 002245" in body
+        # 持仓行
+        assert "统一股份(600506)" in body
+        assert "100 股" in body
+        # 空仓账户兜底
+        assert "暂无持仓" in body
+        # 卡片色：合计正盈 → 红（A 股语义）
+        assert card["header"]["template"] == "red"
+
+    def test_empty_falls_back_to_daily_summary(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        captured = _capture_payload(monkeypatch)
+        feishu.send_multi_account_summary("2026-05-09", [])
+        # 兜底走 send_daily_summary（空状态）—— 仍应发出一份卡
+        assert captured.get("payload") is not None
+
+
 class TestSendBacktestReport:
     def test_positive_return(self, monkeypatch: pytest.MonkeyPatch) -> None:
         captured = _capture_payload(monkeypatch)

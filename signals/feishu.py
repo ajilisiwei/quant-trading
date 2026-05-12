@@ -449,6 +449,103 @@ def send_daily_summary(
     return _post_card(_build_card(title, color, "\n".join(lines), _now_str()))
 
 
+def send_multi_account_summary(
+    date: str,
+    accounts: list[dict[str, Any]],
+) -> bool:
+    """多账户每日简报（Sprint 18 替代 daily_report.py 的伪持仓推送）.
+
+    :param date: 标题日期 ``YYYY-MM-DD``。
+    :param accounts: 账户摘要列表，每项形如::
+
+            {
+                "id": 5, "name": "[AI] 600506 统一股份", "strategy_id": "dsl_2",
+                "net_value": 100123.45, "cash": 95000.0,
+                "daily_pnl": 123.45, "daily_pnl_pct": 0.12,
+                "cumulative_pnl_pct": 1.23,
+                "positions": [
+                    {"code":"600506","name":"统一股份","qty":100,
+                     "cost":18.05,"last_price":18.25,"pnl_pct":1.11},
+                ],
+            }
+
+    卡片颜色由所有账户的合计 PnL 决定（红=正/绿=负，A 股语义）；
+    每个账户一段，含净值 / 现金 / 当日 / 累计 / 持仓明细。
+    """
+    if not accounts:
+        return send_daily_summary(
+            date=date,
+            stats={"positions": 0, "positions_detail": [], "daily_pnl": None},
+            signals_today=[],
+        )
+
+    total_net = sum(float(a.get("net_value") or 0) for a in accounts)
+    total_init = sum(
+        float(a.get("net_value") or 0) - float(a.get("cumulative_pnl_pct") or 0) / 100.0
+        * float(a.get("net_value") or 0)
+        for a in accounts
+    )
+    total_pnl_today = sum(float(a.get("daily_pnl") or 0) for a in accounts)
+    total_pnl_today_pct = (
+        (total_pnl_today / (total_net - total_pnl_today)) * 100.0
+        if (total_net - total_pnl_today) else 0.0
+    )
+    total_positions = sum(len(a.get("positions") or []) for a in accounts)
+
+    lines: list[str] = []
+    sign_today = "+" if total_pnl_today >= 0 else ""
+    lines.append(f"**合计净值**: ¥{total_net:,.2f}")
+    lines.append(
+        f"**今日合计盈亏**: {sign_today}¥{total_pnl_today:,.2f} "
+        f"({sign_today}{total_pnl_today_pct:.2f}%)"
+    )
+    lines.append(f"**活跃账户**: {len(accounts)} 个 / 总持仓 {total_positions} 只")
+
+    for a in accounts:
+        nv = float(a.get("net_value") or 0)
+        cash = float(a.get("cash") or 0)
+        pnl_d = float(a.get("daily_pnl") or 0)
+        pnl_d_pct = float(a.get("daily_pnl_pct") or 0)
+        pnl_c_pct = float(a.get("cumulative_pnl_pct") or 0)
+        sid = a.get("strategy_id") or ""
+        sd = "+" if pnl_d >= 0 else ""
+        sc = "+" if pnl_c_pct >= 0 else ""
+        positions = a.get("positions") or []
+
+        head_strat = f" `{sid}`" if sid else ""
+        lines.append(
+            f"\n**#{a.get('id', '?')} {a.get('name', '')}**{head_strat}"
+        )
+        lines.append(
+            f"  净值 ¥{nv:,.2f}  现金 ¥{cash:,.2f}  当日 {sd}¥{pnl_d:,.2f} "
+            f"({sd}{pnl_d_pct:.2f}%)  累计 {sc}{pnl_c_pct:.2f}%"
+        )
+
+        if positions:
+            for p in positions:
+                code = p.get("code", "")
+                name = p.get("name", "")
+                qty = p.get("qty", 0)
+                cost = float(p.get("cost") or 0)
+                last_price = float(p.get("last_price") or cost)
+                pos_pnl_pct = float(p.get("pnl_pct") or 0)
+                sp = "+" if pos_pnl_pct >= 0 else ""
+                lines.append(
+                    f"  · {name}({code}) {qty} 股 @ {cost:.2f} → {last_price:.2f} "
+                    f"({sp}{pos_pnl_pct:.2f}%)"
+                )
+        else:
+            lines.append("  · 暂无持仓（全现金）")
+
+    title = f"📊 账户每日简报 {date}"
+    color = "blue"
+    if total_pnl_today > 0:
+        color = "red"   # A 股语义：盈利 = 红
+    elif total_pnl_today < 0:
+        color = "green"
+    return _post_card(_build_card(title, color, "\n".join(lines), _now_str()))
+
+
 def send_backtest_report(
     report_data: dict[str, Any],
     trades: list[dict[str, Any]],
@@ -523,5 +620,6 @@ __all__ = [
     "sandbox_clear",
     "send_feishu_signal",
     "send_daily_summary",
+    "send_multi_account_summary",
     "send_backtest_report",
 ]

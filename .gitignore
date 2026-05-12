@@ -78,3 +78,8 @@ data/market_brief/
 data/fund_flow/
 data/lhb/
 data/zt_pool/
+
+# 本地运行时日志 / PID
+.logs/
+# 账户/数据 DB 备份
+*.db.bak.*

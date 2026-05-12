@@ -1,4 +1,4 @@
-"""scripts.account_report 单元测试."""
+"""scripts.account_report 单元测试（Sprint 18 多账户重写后）."""
 
 from __future__ import annotations
 
@@ -13,90 +13,55 @@ from scripts import account_report as ar
 pytestmark = pytest.mark.unit
 
 
-class TestLoadWatchlist:
-    def test_reads(self, tmp_path: Path) -> None:
-        cfg = tmp_path / "c.yaml"
-        cfg.write_text(
-            'portfolio:\n'
-            '  watchlist:\n'
-            '    - {code: "600519", name: "贵州茅台"}\n'
-            '    - {code: "000001", name: "平安银行"}\n',
-            encoding="utf-8",
-        )
-        result = ar._load_watchlist(cfg)
-        assert result == [
-            {"code": "600519", "name": "贵州茅台"},
-            {"code": "000001", "name": "平安银行"},
-        ]
-
-    def test_missing_returns_empty(self, tmp_path: Path) -> None:
-        assert ar._load_watchlist(tmp_path / "missing.yaml") == []
+class _MockSpec:
+    def __init__(self, id_: int, name: str, strategy_id: str = "", initial_cash: float = 100_000.0):
+        self.id = id_
+        self.name = name
+        self.strategy_id = strategy_id
+        self.initial_cash = initial_cash
 
 
-class TestBuildStats:
+# ---------------------------------------------------------------------- #
+# _build_account_summary
+# ---------------------------------------------------------------------- #
+class TestBuildAccountSummary:
     def test_with_positions(self, tmp_path: Path) -> None:
         from broker import PaperBroker
 
         broker = PaperBroker(db_path=tmp_path / "p.db", initial_cash=100_000.0)
         broker.submit_order("000001", "平安", "BUY", 10.0, 100)
-        # 价格上涨到 12
         prices = {"000001": 12.0}
-        stats = ar._build_stats(broker, prices)
-        assert stats["positions"] == 1
-        # 净值 = 现金 (98999.75) + 市值 (1200) = 100199.75
-        assert stats["net_value"] == pytest.approx(100_199.75)
-        assert stats["positions_detail"][0]["code"] == "000001"
+        spec = _MockSpec(5, "[AI] 测试账户", "dsl_2", 100_000.0)
+        summary = ar._build_account_summary(spec, broker, prices)
+
+        assert summary["id"] == 5
+        assert summary["name"] == "[AI] 测试账户"
+        assert summary["strategy_id"] == "dsl_2"
+        # 净值 = 现金（接近 99_000）+ 市值 1200
+        assert summary["net_value"] == pytest.approx(100_199.75, abs=1.0)
+        assert len(summary["positions"]) == 1
+        pos = summary["positions"][0]
+        assert pos["code"] == "000001"
+        assert pos["last_price"] == 12.0
+        # cost=10 → last=12 → +20%
+        assert pos["pnl_pct"] == pytest.approx(20.0, abs=0.5)
 
     def test_empty_account(self, tmp_path: Path) -> None:
         from broker import PaperBroker
 
         broker = PaperBroker(db_path=tmp_path / "p.db", initial_cash=50_000.0)
-        stats = ar._build_stats(broker, {})
-        assert stats["positions"] == 0
-        assert stats["net_value"] == pytest.approx(50_000.0)
+        spec = _MockSpec(11, "[基准] 空", "benchmark_hs300", 50_000.0)
+        summary = ar._build_account_summary(spec, broker, {})
+        assert summary["positions"] == []
+        assert summary["net_value"] == pytest.approx(50_000.0)
+        assert summary["cumulative_pnl_pct"] == pytest.approx(0.0)
 
 
-class TestMain:
-    def test_skips_when_no_webhook(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(ar, "get_webhook_url", lambda: "")
-        with patch.object(ar, "open_paper_broker") as mocked_open:
-            ar.main()
-        mocked_open.assert_not_called()
-
-    def test_sends_summary(
-        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-    ) -> None:
-        from broker import PaperBroker
-
-        broker = PaperBroker(db_path=tmp_path / "p.db", initial_cash=100_000.0)
-        broker.submit_order("000001", "平安", "BUY", 10.0, 100)
-
-        cfg = tmp_path / "config.yaml"
-        cfg.write_text(
-            'portfolio:\n  watchlist:\n    - {code: "000001", name: "平安"}\n',
-            encoding="utf-8",
-        )
-        monkeypatch.setattr(ar, "DEFAULT_CONFIG_PATH", cfg)
-        monkeypatch.setattr(ar, "get_webhook_url", lambda: "https://x")
-        monkeypatch.setattr(ar, "open_paper_broker", lambda: broker)
-        monkeypatch.setattr(ar, "_collect_prices", lambda codes: {"000001": 11.0})
-
-        with patch.object(
-            ar, "send_daily_summary", return_value=True
-        ) as mocked_send:
-            ar.main()
-
-        mocked_send.assert_called_once()
-        kwargs = mocked_send.call_args.kwargs
-        assert kwargs["stats"]["positions"] == 1
-        assert "000001" in [
-            p["code"] for p in kwargs["stats"]["positions_detail"]
-        ]
-
-
+# ---------------------------------------------------------------------- #
+# _collect_prices
+# ---------------------------------------------------------------------- #
 class TestCollectPrices:
     def test_skips_failed_loads(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # 让 _last_close_for 对部分代码返回 None
         def fake_last_close(code: str):
             if code == "BAD":
                 return None
@@ -105,3 +70,61 @@ class TestCollectPrices:
         monkeypatch.setattr(ar, "_last_close_for", fake_last_close)
         result = ar._collect_prices(["A", "BAD", "C"])
         assert result == {"A": 10.5, "C": 10.5}
+
+
+# ---------------------------------------------------------------------- #
+# main()
+# ---------------------------------------------------------------------- #
+class TestMain:
+    def test_skips_when_no_webhook(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(ar, "get_webhook_url", lambda: "")
+        with patch.object(ar, "get_default_manager") as mocked:
+            ar.main()
+        mocked.assert_not_called()
+
+    def test_skips_when_no_accounts(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(ar, "get_webhook_url", lambda: "https://x")
+        fake_mgr = MagicMock()
+        fake_mgr.list.return_value = []
+        monkeypatch.setattr(ar, "get_default_manager", lambda: fake_mgr)
+        with patch.object(ar, "send_multi_account_summary") as mocked_send:
+            ar.main()
+        mocked_send.assert_not_called()
+
+    def test_aggregates_multi_accounts_and_pushes(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        from broker import PaperBroker
+
+        # 两个账户：一个有持仓，一个空
+        b1 = PaperBroker(db_path=tmp_path / "a1.db", initial_cash=100_000.0)
+        b1.submit_order("000001", "平安", "BUY", 10.0, 100)
+        b2 = PaperBroker(db_path=tmp_path / "a2.db", initial_cash=50_000.0)
+
+        spec1 = _MockSpec(5, "[AI] A1", "dsl_2", 100_000.0)
+        spec2 = _MockSpec(6, "[AI] A2", "dsl_47", 50_000.0)
+
+        fake_mgr = MagicMock()
+        fake_mgr.list.return_value = [spec1, spec2]
+        fake_mgr.get_broker.side_effect = lambda aid: {5: b1, 6: b2}[aid]
+        monkeypatch.setattr(ar, "get_default_manager", lambda: fake_mgr)
+
+        monkeypatch.setattr(ar, "get_webhook_url", lambda: "https://x")
+        monkeypatch.setattr(ar, "_collect_prices", lambda codes: {"000001": 11.0})
+
+        with patch.object(
+            ar, "send_multi_account_summary", return_value=True
+        ) as mocked_send:
+            ar.main()
+
+        mocked_send.assert_called_once()
+        kwargs = mocked_send.call_args.kwargs
+        accounts = kwargs["accounts"]
+        assert len(accounts) == 2
+        # 第一个账户应有持仓
+        a1 = next(a for a in accounts if a["id"] == 5)
+        assert len(a1["positions"]) == 1
+        assert a1["positions"][0]["code"] == "000001"
+        # 第二个空
+        a2 = next(a for a in accounts if a["id"] == 6)
+        assert a2["positions"] == []

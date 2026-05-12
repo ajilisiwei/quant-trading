@@ -1,42 +1,39 @@
-"""定时任务：模拟账户每日简报（独立于 daily_signal_scan）.
+"""定时任务：多账户每日简报（飞书推送）.
 
-用途：
-    单纯查看模拟账户当前的现金/持仓/今日盈亏，不做任何买卖。
-    适合在没有信号触发的日子也每天推一份简报。
+Sprint 18 重写：用 :class:`broker.accounts.AccountManager` 遍历所有非
+archived 账户，**汇总**成一份多账户卡片推飞书。替代旧 ``daily_report.py``
+（已删，那个把 config.yaml watchlist 伪装成持仓很误导）。
 
-典型 cron::
+每个账户：
+- 净值 = cash + 持仓市值
+- 当日 PnL = portfolio_value × daily_pnl_pct%
+- 累计 PnL = (net_value - initial_cash) / initial_cash
 
-    50 15 * * 1-5 cd /path/to/quant-trading && \\
-        QT_FEISHU_WEBHOOK="https://open.feishu.cn/..." \\
-        .venv/bin/python -m scripts.account_report
+cron::
 
-实现思路：
-    - watchlist + 持仓共同构成"需要拉收盘价"的股票集合；
-    - 用 backtest.feed.load_backtrader_data 拿最近收盘价（命中本地缓存近零成本）；
-    - 调 PaperBroker.get_risk_context 读快照；
-    - 推送一份每日简报；
-    - 末尾 take_snapshot 写入今日基线（idempotent，重复跑不会出错）。
+    30 17 * * 1-5 cd /app && python -m scripts.account_report
+
+末尾会对每个账户 ``take_snapshot`` 写入今日基线（idempotent）。
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
-from pathlib import Path
+from datetime import timedelta
 from typing import Iterable
 
-import yaml
-
 from backtest.feed import load_backtrader_data
-from broker import open_paper_broker
-from signals.feishu import ENV_FEISHU_WEBHOOK, get_webhook_url, send_daily_summary
+from broker.accounts import get_default_manager
+from signals.feishu import (
+    ENV_FEISHU_WEBHOOK,
+    get_webhook_url,
+    send_multi_account_summary,
+)
 from utils.clock import today as clock_today, today_str
 
 logger = logging.getLogger(__name__)
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "config.yaml"
-LOOKBACK_DAYS = 10  # 拉最近 10 个自然日，找最后一根 bar
+LOOKBACK_DAYS = 10  # 拉最近 10 自然日找最后一根 bar
 
 
 def _setup_logging() -> None:
@@ -47,24 +44,8 @@ def _setup_logging() -> None:
     )
 
 
-def _load_watchlist(config_path: Path | None = None) -> list[dict[str, str]]:
-    path = config_path if config_path is not None else DEFAULT_CONFIG_PATH
-    if not path.exists():
-        return []
-    with path.open("r", encoding="utf-8") as fh:
-        raw = yaml.safe_load(fh) or {}
-    portfolio = (raw or {}).get("portfolio") if isinstance(raw, dict) else None
-    if not isinstance(portfolio, dict):
-        return []
-    return [
-        {"code": str(item["code"]), "name": str(item.get("name", ""))}
-        for item in (portfolio.get("watchlist") or [])
-        if isinstance(item, dict) and item.get("code")
-    ]
-
-
 def _last_close_for(code: str) -> float | None:
-    """加载最近 ``LOOKBACK_DAYS`` 天数据，返回最后一根 bar 的收盘价."""
+    """最近 ``LOOKBACK_DAYS`` 天数据中最后一根 bar 收盘价；命中本地缓存近零成本."""
     end = clock_today()
     start = end - timedelta(days=LOOKBACK_DAYS)
     try:
@@ -92,32 +73,45 @@ def _collect_prices(codes: Iterable[str]) -> dict[str, float]:
     return out
 
 
-def _build_stats(broker, prices: dict[str, float]) -> dict:
+def _build_account_summary(spec, broker, prices: dict[str, float]) -> dict:
+    """单账户摘要 dict（与 send_multi_account_summary schema 对齐）."""
     portfolio_value = broker.get_portfolio_value(prices)
     daily_pnl_pct = broker.get_daily_pnl_pct(prices)
     daily_pnl = portfolio_value * daily_pnl_pct / 100.0
-    positions = broker.get_positions(prices)
-    positions_detail = []
-    for p in positions.values():
-        last_price = (
-            prices.get(p.code, p.cost) if prices else p.cost
-        )
-        positions_detail.append(
+    cumulative_pnl_pct = (
+        (portfolio_value - spec.initial_cash) / spec.initial_cash * 100.0
+        if spec.initial_cash else 0.0
+    )
+
+    raw_positions = broker.get_positions(prices)
+    positions: list[dict] = []
+    for p in raw_positions.values():
+        last_price = prices.get(p.code, p.cost)
+        pnl_pct = ((last_price - p.cost) / p.cost * 100.0) if p.cost else 0.0
+        positions.append(
             {
                 "code": p.code,
                 "name": p.name,
-                "qty": (
-                    f"{p.qty} 股 @ 成本 {p.cost:.2f} → 现 {last_price:.2f}"
-                ),
+                "qty": p.qty,
                 "cost": p.cost,
+                "last_price": last_price,
+                "pnl_pct": pnl_pct,
             }
         )
+
+    cash_fn = getattr(broker, "get_cash", None)
+    cash = float(cash_fn()) if callable(cash_fn) else 0.0
+
     return {
+        "id": spec.id,
+        "name": spec.name,
+        "strategy_id": spec.strategy_id,
         "net_value": portfolio_value,
+        "cash": cash,
         "daily_pnl": daily_pnl,
         "daily_pnl_pct": daily_pnl_pct,
-        "positions": len(positions),
-        "positions_detail": positions_detail,
+        "cumulative_pnl_pct": cumulative_pnl_pct,
+        "positions": positions,
     }
 
 
@@ -131,31 +125,46 @@ def main() -> None:
         )
         return
 
-    broker = open_paper_broker()
-    watchlist = _load_watchlist()
+    manager = get_default_manager()
+    specs = manager.list(include_archived=False)
+    if not specs:
+        logger.warning("无活跃账户，跳过推送")
+        return
 
-    # 同时收集 watchlist 里的代码 + 已持仓代码
-    holdings = list(broker.get_positions({}).keys())
-    target_codes = sorted({item["code"] for item in watchlist} | set(holdings))
+    # 收集所有账户的持仓 code 并拉最新价（一次性，避免重复请求）
+    all_codes: set[str] = set()
+    brokers: list = []
+    for spec in specs:
+        broker = manager.get_broker(spec.id)
+        brokers.append((spec, broker))
+        all_codes.update(broker.get_positions({}).keys())
 
-    prices = _collect_prices(target_codes)
+    prices = _collect_prices(all_codes) if all_codes else {}
 
-    stats = _build_stats(broker, prices)
+    accounts: list[dict] = []
+    for spec, broker in brokers:
+        try:
+            accounts.append(_build_account_summary(spec, broker, prices))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("账户 #%d 摘要失败（跳过）: %s", spec.id, exc)
+
+    total_net = sum(a["net_value"] for a in accounts)
+    total_pnl = sum(a["daily_pnl"] for a in accounts)
     logger.info(
-        "账户摘要 | 净值=%.2f 当日盈亏=%+.2f%% (%+.2f) 持仓=%d 只",
-        stats["net_value"],
-        stats["daily_pnl_pct"],
-        stats["daily_pnl"],
-        stats["positions"],
+        "多账户简报 | 账户=%d 合计净值=%.2f 当日合计盈亏=%+.2f",
+        len(accounts), total_net, total_pnl,
     )
 
-    # 推送
     today = today_str()
-    ok = send_daily_summary(date=today, stats=stats, signals_today=[])
+    ok = send_multi_account_summary(date=today, accounts=accounts)
     logger.info("飞书推送结果: %s", ok)
 
-    # 写入今日快照（作为明日盈亏基线）
-    broker.take_snapshot(prices)
+    # 写每个账户今日快照（明日盈亏基线）
+    for spec, broker in brokers:
+        try:
+            broker.take_snapshot(prices)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("账户 #%d take_snapshot 失败（跳过）: %s", spec.id, exc)
 
 
 if __name__ == "__main__":
