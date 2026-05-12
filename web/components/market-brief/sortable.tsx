@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/lib/cn";
 
 // 通用列排序：三态切换 desc → asc → 原始顺序。
@@ -16,9 +16,22 @@ export function useSortable<T, K extends string>(
   defaultSort: SortState<K> = null,
 ) {
   const [sort, setSort] = useState<SortState<K>>(defaultSort);
+  // 用 ref 锁住 getters 引用，避免调用方每次 render 重建 getter 对象
+  // 触发 useMemo 无效重排。仅当 key set 变化时刷新 ref，
+  // getter 函数引用变化忽略（业务上 getter 是纯函数，逻辑稳定）。
+  const gettersRef = useRef(getters);
+  useEffect(() => {
+    const prevKeys = Object.keys(gettersRef.current).sort().join("|");
+    const nextKeys = Object.keys(getters).sort().join("|");
+    if (prevKeys !== nextKeys) {
+      gettersRef.current = getters;
+    }
+  }, [getters]);
+
   const sorted = useMemo(() => {
     if (!sort) return rows;
-    const get = getters[sort.key];
+    const get = gettersRef.current[sort.key];
+    if (!get) return rows;
     const factor = sort.dir === "asc" ? 1 : -1;
     return [...rows].sort((a, b) => {
       const va = get(a);
@@ -33,7 +46,7 @@ export function useSortable<T, K extends string>(
       else cmp = String(va).localeCompare(String(vb), "zh-CN");
       return cmp * factor;
     });
-  }, [rows, sort, getters]);
+  }, [rows, sort]);
 
   const toggle = (key: K) =>
     setSort((cur) => {

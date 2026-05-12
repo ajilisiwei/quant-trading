@@ -248,7 +248,10 @@ export function StockAnalysisCard({ code }: Props) {
               ) : (
                 <ul className="space-y-1.5">
                   {data.risk_alerts.map((r, i) => (
-                    <li key={i} className="text-[12px] text-ink-primary leading-relaxed flex gap-2">
+                    <li
+                      key={`risk-${i}-${String(r).slice(0, 24)}`}
+                      className="text-[12px] text-ink-primary leading-relaxed flex gap-2"
+                    >
                       <span className="text-down mt-0.5">•</span>
                       <span>{r}</span>
                     </li>
@@ -266,7 +269,10 @@ export function StockAnalysisCard({ code }: Props) {
               ) : (
                 <ul className="space-y-1.5">
                   {data.positive_catalysts.map((p, i) => (
-                    <li key={i} className="text-[12px] text-ink-primary leading-relaxed flex gap-2">
+                    <li
+                      key={`catalyst-${i}-${String(p).slice(0, 24)}`}
+                      className="text-[12px] text-ink-primary leading-relaxed flex gap-2"
+                    >
                       <span className="text-up mt-0.5">•</span>
                       <span>{p}</span>
                     </li>

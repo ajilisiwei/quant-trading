@@ -253,9 +253,9 @@ function BoardTable({ items, kind }: { items: BoardItem[]; kind: "gain" | "loss"
           </tr>
         </thead>
         <tbody>
-          {sorted.map((it, i) => (
+          {sorted.map((it) => (
             <tr
-              key={`${kind}-${it.name}-${i}`}
+              key={`${kind}-${it.name}`}
               className="border-b border-line-subtle/60 hover:bg-elevated/40"
             >
               <td className="px-3 py-1.5">{it.name}</td>
@@ -313,9 +313,9 @@ function SectorFlowTable({
           </tr>
         </thead>
         <tbody>
-          {sorted.map((it, i) => (
+          {sorted.map((it) => (
             <tr
-              key={`${kind}-${it.name}-${i}`}
+              key={`${kind}-${it.name}`}
               className="border-b border-line-subtle/60 hover:bg-elevated/40"
             >
               <td className="px-3 py-1.5">{it.name}</td>
@@ -715,7 +715,7 @@ function WatchlistTable({ items }: { items: WatchObservationItem[] }) {
                 )}
                 {it.risk_warnings.map((rw, i) => (
                   <span
-                    key={i}
+                    key={`${it.code}-rw-${i}-${String(rw).slice(0, 16)}`}
                     className="mono text-[10px] px-1 h-4 inline-flex items-center bg-warn/15 text-warn"
                   >
                     {rw}
@@ -1050,7 +1050,10 @@ export default function MarketBriefPage() {
             <Frame title="风险提示">
               <ul className="px-3 pb-3 space-y-1">
                 {data.risk_warnings.map((rw, i) => (
-                  <li key={i} className="text-[12px] text-warn flex gap-2">
+                  <li
+                    key={`brief-rw-${i}-${String(rw).slice(0, 24)}`}
+                    className="text-[12px] text-warn flex gap-2"
+                  >
                     <span className="text-ink-tertiary mono">·</span>
                     <span>{rw}</span>
                   </li>

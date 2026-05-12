@@ -20,10 +20,11 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
-from typing import Iterable
+from typing import Any, Iterable
 
 from backtest.feed import load_backtrader_data
-from broker.accounts import get_default_manager
+from broker.accounts import AccountSpec, get_default_manager
+from broker.paper import PaperBroker
 from signals.feishu import (
     ENV_FEISHU_WEBHOOK,
     get_webhook_url,
@@ -73,7 +74,11 @@ def _collect_prices(codes: Iterable[str]) -> dict[str, float]:
     return out
 
 
-def _build_account_summary(spec, broker, prices: dict[str, float]) -> dict:
+def _build_account_summary(
+    spec: AccountSpec,
+    broker: PaperBroker,
+    prices: dict[str, float],
+) -> dict[str, Any]:
     """单账户摘要 dict（与 send_multi_account_summary schema 对齐）."""
     portfolio_value = broker.get_portfolio_value(prices)
     daily_pnl_pct = broker.get_daily_pnl_pct(prices)
