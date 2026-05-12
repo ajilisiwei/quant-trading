@@ -87,12 +87,8 @@ export const PAGE_REGISTRY: Record<string, PageMeta> = {
     icon: Radio,
     Component: lazy(() => import("@/components/pages/SignalsPage")),
   },
-  "/market-brief": {
-    href: "/market-brief",
-    title: "市场速览",
-    icon: Activity,
-    Component: lazy(() => import("@/components/pages/MarketBriefPage")),
-  },
+  // /market-brief 已并入 /market 的『市场速览』tab（参见 MarketPage）；
+  // 老 URL 通过 app/market-brief/page.tsx 重定向到 /market?tab=brief
   "/replay": {
     href: "/replay",
     title: "实盘演练",

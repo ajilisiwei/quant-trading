@@ -44,6 +44,7 @@ import {
   EmptyState,
 } from "@/components/domain/States";
 import { CandleChart } from "@/components/domain/CandleChart";
+import MarketBriefPage from "@/components/pages/MarketBriefPage";
 import { StockLink } from "@/components/domain/StockLink";
 import { useConfirm } from "@/components/ui/ConfirmProvider";
 import { Button } from "@/components/ui/Button";
@@ -57,7 +58,9 @@ import {
   type PageSize,
 } from "@/components/domain/Pagination";
 
-type TabId = "watchlist" | "cached" | "detail";
+type TabId = "watchlist" | "cached" | "detail" | "brief";
+
+const _TAB_IDS: readonly TabId[] = ["watchlist", "cached", "detail", "brief"];
 
 export default function MarketPage() {
   const searchParams = useSearchParams();
@@ -65,7 +68,7 @@ export default function MarketPage() {
   const initialTab = (searchParams?.get("tab") as TabId | null) ?? null;
 
   const [tab, setTab] = useState<TabId>(
-    initialTab && ["watchlist", "cached", "detail"].includes(initialTab)
+    initialTab && (_TAB_IDS as readonly string[]).includes(initialTab)
       ? (initialTab as TabId)
       : initialCode
         ? "detail"
@@ -79,7 +82,7 @@ export default function MarketPage() {
     const c = searchParams?.get("code");
     const t = searchParams?.get("tab") as TabId | null;
     if (c && c !== activeCode) setActiveCode(c);
-    if (t && ["watchlist", "cached", "detail"].includes(t) && t !== tab) {
+    if (t && (_TAB_IDS as readonly string[]).includes(t) && t !== tab) {
       setTab(t as TabId);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -171,6 +174,7 @@ export default function MarketPage() {
             { id: "watchlist", label: "自选", badge: watchlist.data?.total ?? 0 },
             { id: "cached", label: "已缓存", badge: cached.data?.total ?? 0 },
             { id: "detail", label: "K 线详情" },
+            { id: "brief", label: "市场速览" },
           ]}
         />
       </div>
@@ -183,6 +187,9 @@ export default function MarketPage() {
       </TabPanel>
       <TabPanel active={tab === "detail"}>
         <DetailTab code={activeCode} />
+      </TabPanel>
+      <TabPanel active={tab === "brief"}>
+        <MarketBriefPage />
       </TabPanel>
     </div>
   );
