@@ -44,7 +44,6 @@ import {
   EmptyState,
 } from "@/components/domain/States";
 import { CandleChart } from "@/components/domain/CandleChart";
-import { StockAnalysisCard } from "@/components/market/StockAnalysisCard";
 import { StockLink } from "@/components/domain/StockLink";
 import { useConfirm } from "@/components/ui/ConfirmProvider";
 import { Button } from "@/components/ui/Button";
@@ -1022,7 +1021,6 @@ function DetailContent({ code }: { code: string }) {
   );
 
   return (
-    <div className="space-y-4">
     <Frame title="K 线详情" meta={code}>
       <div className="px-3 pt-2 pb-2 flex items-center justify-between border-b border-line-subtle">
         {granularityChips}
@@ -1189,8 +1187,6 @@ function DetailContent({ code }: { code: string }) {
         </div>
       )}
     </Frame>
-    <StockAnalysisCard code={code} />
-    </div>
   );
 }
 

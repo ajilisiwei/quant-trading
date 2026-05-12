@@ -11,7 +11,6 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
-import { Frame } from "@/components/domain/Frame";
 import { ErrorBanner } from "@/components/domain/States";
 import type {
   StockAnalysis,
@@ -127,7 +126,7 @@ export function StockAnalysisCard({ code }: Props) {
   const data = m.data;
 
   return (
-    <Frame title="AI 个股分析" meta={code}>
+    <div className="border border-line-subtle bg-base">
       {/* 顶部：触发按钮 + 状态 */}
       <div className="px-3 pt-2 pb-3 border-b border-line-subtle flex items-center justify-between">
         <div className="text-[11px] text-ink-tertiary">
@@ -300,6 +299,6 @@ export function StockAnalysisCard({ code }: Props) {
           </div>
         </div>
       )}
-    </Frame>
+    </div>
   );
 }
