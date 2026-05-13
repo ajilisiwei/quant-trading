@@ -10,7 +10,6 @@
 # 推荐：webhook_url 留空，从环境变量 QT_FEISHU_WEBHOOK 注入。
 feishu:
   webhook_url: ""
-  channel: "quant-trading"
 
 # 回测/运行参数
 backtest:
@@ -28,57 +27,20 @@ markets:
     quote: "RMB"            # 计价币
     calendar: "ASHARE"      # 对应 markets.calendar 注册的日历
 
-# 持仓监控（用于 scripts/daily_report.py / daily_signal_scan.py）
+# 自选股 (watchlist) —— 首次启动种子
 #
-# **运行时主存储是 SQLite**（``data/watchlist.db``）—— 通过 Web UI /
-# /api/market/watchlist 修改的内容都会落在 DB。本节点仅作为「首次启动种子」：
-# 当 DB 表为空时，会自动 seed 这里的条目。后续编辑请走 Web UI 或 HTTP API；
-# 直接改这里**不会**影响已 seed 完毕的运行实例。
+# **运行时主存储是 SQLite**（``data/watchlist.db``），由 Web UI /
+# ``/api/market/watchlist`` 增删。本节仅在 DB 表**完全为空**时一次性 seed；
+# 已有数据后改这里不会再触发 seed。
+#
+# 默认留空 = 新部署起初无自选股，由用户在 UI 上手动添加。
+# 如需批量预置，按下方格式追加：
+#   - code: '600519'
+#     name: 贵州茅台
+#     market: ASHARE
+#     sector: 食品饮料
 portfolio:
-  watchlist:
-    - code: '600519'
-      name: 贵州茅台
-      market: ASHARE
-      sector: 食品饮料
-    - code: '000333'
-      name: 美的集团
-      market: ASHARE
-      sector: 家电
-    - code: '600276'
-      name: 恒瑞医药
-      market: ASHARE
-      sector: 医药生物
-    - code: '300750'
-      name: 宁德时代
-      market: ASHARE
-      sector: 电力设备
-    - code: '002475'
-      name: 立讯精密
-      market: ASHARE
-      sector: 电子
-    - code: '000001'
-      name: 平安银行
-      market: ASHARE
-      sector: 银行
-    - code: '600009'
-      name: 上海机场
-      market: ASHARE
-      sector: 交通运输
-    - code: '601318'
-      name: 中国平安
-      market: ASHARE
-      sector: 非银金融
-    - code: '600036'
-      name: 招商银行
-      market: ASHARE
-      sector: 银行
-    - code: '601012'
-      name: 隆基绿能
-      market: ASHARE
-      sector: 电力设备
-    - code: '002594'
-      name: 比亚迪
-      market: ASHARE
+  watchlist: []
 broker:
   paper:
     # SQLite 路径（相对项目根；data/ 已被 .gitignore）
