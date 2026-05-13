@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -141,11 +141,16 @@ export function StockAnalysisCard({
   });
 
   const { mutate } = m;
+  // React 18 StrictMode 在 dev 会把 effect 跑两次以暴露副作用；这里用 ref
+  // 记录最后一次触发的 code，确保同一 code 在 autoRun 模式下只 mutate 一次，
+  // 避免同一标的被分析两次（DB 落两条历史记录）。
+  const lastFiredCodeRef = useRef<string | null>(null);
   useEffect(() => {
-    // 快照模式不自动触发请求
-    if (snapshot) return;
+    if (snapshot) return; // 快照模式不自动触发请求
     if (!autoRun) return;
     if (!/^\d{6}$/.test(code)) return;
+    if (lastFiredCodeRef.current === code) return;
+    lastFiredCodeRef.current = code;
     mutate(code);
     // 仅在 code / autoRun / snapshot 切换时重跑；mutate 是 react-query 稳定引用。
     // eslint-disable-next-line react-hooks/exhaustive-deps
