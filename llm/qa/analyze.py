@@ -180,7 +180,20 @@ def _prefetch(code: str) -> _PrefetchedContext:
     kline = get_kline({"code": code, "days": 30})
     news = get_stock_news({"code": code, "days": 7, "limit": 8})
 
-    name = score.get("name") or news.get("name") or code
+    # 优先 score / news 返回；都没有时查 data.stock_names 全 A 名册（24h cache）；
+    # 仍未命中才退化为 code 自身。
+    name = score.get("name") or news.get("name")
+    if not name or name == code:
+        try:
+            from data.stock_names import get_name as _resolve_name
+
+            resolved = _resolve_name(code)
+            if resolved:
+                name = resolved
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("stock_names.get_name(%s) 失败: %s", code, exc)
+    if not name:
+        name = code
     last_close_raw = score.get("last_close")
     if last_close_raw is None or float(last_close_raw) <= 0:
         raise ValueError(

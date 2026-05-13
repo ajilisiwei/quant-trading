@@ -439,7 +439,12 @@ class SessionStore:
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[dict[str, Any]], int]:
-        """分页列表，按 ``created_at DESC``. 只取摘要字段，不含 payload."""
+        """分页列表，按 ``created_at DESC``. 只取摘要字段，不含 payload.
+
+        附自愈：若某行 ``name`` 为空 / 等于 ``code``（早期版本 _prefetch
+        未兜底 stock_names 留下的脏数据），就用 ``data.stock_names.get_name``
+        现场补齐并写回 DB（name 列 + payload JSON）。
+        """
         where: list[str] = []
         params: list[Any] = []
         if code:
@@ -475,7 +480,63 @@ class SessionStore:
             }
             for r in rows
         ]
+        self._backfill_names(items)
         return items, int(total_row["n"])
+
+    def _backfill_names(self, items: list[dict[str, Any]]) -> None:
+        """对 ``name`` 缺失/等于 code 的行做名称回填. 失败静默（仅日志）."""
+        needs_fix = [
+            it for it in items
+            if not it.get("name") or it["name"] == it["code"]
+        ]
+        if not needs_fix:
+            return
+        try:
+            from data.stock_names import get_name as _resolve_name
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("backfill: 无法 import stock_names: %s", exc)
+            return
+        updates: list[tuple[str, int]] = []
+        for it in needs_fix:
+            try:
+                resolved = _resolve_name(it["code"])
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("backfill get_name(%s) 失败: %s", it["code"], exc)
+                continue
+            if not resolved or resolved == it["code"]:
+                continue
+            it["name"] = resolved  # 当次响应也带上修正
+            updates.append((resolved, it["id"]))
+        if not updates:
+            return
+        with self._lock, self._connect() as conn:
+            for name, rid in updates:
+                # 同时修正 payload JSON 里的 name，使详情视图也一致
+                row = conn.execute(
+                    "SELECT payload FROM stock_analysis_history WHERE id = ?",
+                    (rid,),
+                ).fetchone()
+                new_payload: str | None = None
+                if row and row["payload"]:
+                    try:
+                        data = json.loads(str(row["payload"]))
+                        if isinstance(data, dict):
+                            data["name"] = name
+                            new_payload = json.dumps(data, ensure_ascii=False)
+                    except json.JSONDecodeError:
+                        new_payload = None
+                if new_payload is not None:
+                    conn.execute(
+                        "UPDATE stock_analysis_history SET name = ?, payload = ? "
+                        "WHERE id = ?",
+                        (name, new_payload, rid),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE stock_analysis_history SET name = ? WHERE id = ?",
+                        (name, rid),
+                    )
+        logger.info("backfill_names: 修正 %d 条历史名称", len(updates))
 
     def get_analysis(self, analysis_id: int) -> dict[str, Any] | None:
         """返回完整 ``StockAnalysis`` payload + ``id`` / ``created_at``."""
