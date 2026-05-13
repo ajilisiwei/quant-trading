@@ -53,6 +53,14 @@
 35 17  * * 1-5    cd /app && python -m scripts.market_brief_pipeline
 45 17  * * 1-5    cd /app && python -m scripts.market_brief_post_pipeline
 
+# --- 板块资金流快照（行业/概念 × 今日/5日/10日 = 6 组榜单入库） -------- #
+# A 股 15:00 收盘，push2.eastmoney.com 数据 15:30 后稳定；分两次抓提高成功率：
+#   15:40  主拉（数据已稳定且早于 EOD pipeline 资源争抢）
+#   17:50  兜底（接口抽风时补一次；同 snapshot_date 自动覆盖）
+# 单次 6 个组合 ~10s；供 /sectors 页面轮动雷达 / 折线图 / AI 主线使用。
+40 15  * * 1-5    cd /app && python -m scripts.sector_flow_snapshot
+50 17  * * 1-5    cd /app && python -m scripts.sector_flow_snapshot
+
 # --- 信号事后表现追踪（T+1/T+3/T+5 命中率统计） ------------------------ #
 0 18   * * 1-5    cd /app && python -m scripts.signal_followup
 
