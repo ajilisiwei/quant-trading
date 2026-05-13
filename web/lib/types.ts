@@ -1331,6 +1331,8 @@ export interface SectorFlowItem {
   /** Sina 降级时: 总成交额(亿)；东财此接口无 → null */
   turnover_yi: number | null;
   leader_inflow_stock: string | null;
+  /** 后端用 stock_names 反查得到的 6 位代码；找不到时 null（前端展示纯文本） */
+  leader_inflow_code: string | null;
 }
 
 export interface SectorFlowResponse {

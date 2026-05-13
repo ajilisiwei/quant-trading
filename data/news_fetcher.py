@@ -1065,6 +1065,33 @@ _KIND_MAP: dict[str, str] = {
 # ---------------------------------------------------------------------- #
 
 
+# name → code 反查（用 data.stock_names 全 A 名册），24h cache 命中即取
+# Sector 接口返回的龙头股只有名称，前端要跳 K 线需要 6 位 code。
+_NAME_TO_CODE_CACHE: dict[str, str] | None = None
+
+
+def _name_to_code(name: str | None) -> str | None:
+    """O(1) 反查股票代码；失败返回 None（前端会退化为纯文本展示）."""
+    global _NAME_TO_CODE_CACHE
+    if not name:
+        return None
+    name = name.strip()
+    if not name:
+        return None
+    if _NAME_TO_CODE_CACHE is None:
+        try:
+            from data.stock_names import get_name_map
+
+            forward = get_name_map() or {}
+            _NAME_TO_CODE_CACHE = {
+                str(n).strip(): str(c) for c, n in forward.items() if n
+            }
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("build name→code map failed: %s", exc)
+            _NAME_TO_CODE_CACHE = {}
+    return _NAME_TO_CODE_CACHE.get(name)
+
+
 def _empty_sector_response(
     kind: str,
     window: str,
@@ -1153,6 +1180,7 @@ def _fetch_sector_flow_fallback_sina(
     items: list[dict[str, Any]] = []
     for _, r in df.iterrows():
         turnover = _safe_float(r.get(c_volume))
+        leader_name = str(r.get(c_leader, "")) or None
         items.append({
             "name": str(r.get(c_name, "")),
             "change_pct": _safe_float(r.get(c_chg)),
@@ -1161,7 +1189,8 @@ def _fetch_sector_flow_fallback_sina(
             "turnover_yi": (
                 round(turnover / 1e8, 2) if turnover is not None else None
             ),
-            "leader_inflow_stock": str(r.get(c_leader, "")),
+            "leader_inflow_stock": leader_name,
+            "leader_inflow_code": _name_to_code(leader_name),
         })
 
     return {
@@ -1279,15 +1308,17 @@ def fetch_sector_flow_rank(
     for _, r in df.iterrows():
         in_yuan = _safe_float(r.get(c_in))
         in_yi = round(in_yuan / 1e8, 2) if in_yuan is not None else None
+        leader_name = (
+            (str(r.get(c_leader)).strip() or None) if c_leader else None
+        )
         items.append({
             "name": str(r.get(c_name)),
             "change_pct": _safe_float(r.get(c_chg)) if c_chg else None,
             "net_inflow_yi": in_yi,
             "main_inflow_pct": _safe_float(r.get(c_in_pct)) if c_in_pct else None,
             "turnover_yi": None,
-            "leader_inflow_stock": (
-                str(r.get(c_leader) or "") if c_leader else None
-            ),
+            "leader_inflow_stock": leader_name,
+            "leader_inflow_code": _name_to_code(leader_name),
         })
 
     return {

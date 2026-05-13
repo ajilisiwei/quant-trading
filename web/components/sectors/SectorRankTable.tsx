@@ -8,6 +8,8 @@ import {
   ArrowUp,
   ChevronDown,
   RefreshCcw,
+  Search,
+  X,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -27,6 +29,7 @@ import {
   Pagination,
   type PageSize,
 } from "@/components/domain/Pagination";
+import { StockLink } from "@/components/domain/StockLink";
 import { SectorHistoryChart } from "./SectorHistoryChart";
 
 interface Props {
@@ -67,6 +70,7 @@ export function SectorRankTable({ kind, window, top = FETCH_TOP }: Props) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [size, setSize] = useState<PageSize>(20);
+  const [search, setSearch] = useState("");
 
   const degraded = !!q.data?.degraded;
   const rawItems = useMemo(() => {
@@ -76,12 +80,24 @@ export function SectorRankTable({ kind, window, top = FETCH_TOP }: Props) {
     return items.map((it, i) => ({ ...it, _rank: i + 1 }));
   }, [q.data]);
 
+  // 搜索过滤：板块名 + 领涨股 substring（大小写不敏感）
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return rawItems;
+    return rawItems.filter((it) => {
+      const name = it.name?.toLowerCase() ?? "";
+      const leader = (it.leader_inflow_stock ?? "").toLowerCase();
+      const code = (it.leader_inflow_code ?? "").toLowerCase();
+      return name.includes(q) || leader.includes(q) || code.includes(q);
+    });
+  }, [rawItems, search]);
+
   // 排序 getters；flow 列在 degraded 模式取 turnover_yi，否则 net_inflow_yi
   const { sorted, sort, toggle } = useSortable<
-    (typeof rawItems)[number],
+    (typeof filtered)[number],
     SortKey
   >(
-    rawItems,
+    filtered,
     {
       rank_orig: (r) => r._rank,
       name: (r) => r.name,
@@ -93,10 +109,10 @@ export function SectorRankTable({ kind, window, top = FETCH_TOP }: Props) {
     null, // 默认无排序状态 → 保持后端原顺序
   );
 
-  // 数据集/排序/页大小变化时把页码 reset 到第一页，避免越界空白
+  // 数据集/搜索/排序/页大小变化时把页码 reset 到第一页，避免越界空白
   useEffect(() => {
     setPage(0);
-  }, [kind, window, size, sort]);
+  }, [kind, window, size, sort, search]);
 
   const total = sorted.length;
   const totalPages = Math.max(1, Math.ceil(total / size));
@@ -108,29 +124,39 @@ export function SectorRankTable({ kind, window, top = FETCH_TOP }: Props) {
   return (
     <div className="border border-line-subtle bg-base">
       <div className="px-3 py-2 border-b border-line-subtle flex items-center justify-between flex-wrap gap-2">
-        <div className="flex items-center gap-2">
-          <span className="mono text-[11.5px] text-ink-secondary tracking-wider">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="mono text-[11.5px] text-ink-secondary tracking-wider whitespace-nowrap">
             {kind === "industry" ? "行业板块" : "概念板块"} · {windowLabel(window)}
           </span>
           {q.data && (
-            <span className="mono text-[10.5px] text-ink-tertiary">
-              · {q.data.total_count} 条 · {sourceLabel(q.data.source)} ·
-              as_of {q.data.as_of}
+            <span className="mono text-[10.5px] text-ink-tertiary truncate">
+              · {q.data.total_count} 条
+              {search.trim() && total !== rawItems.length
+                ? ` · 命中 ${total}/${rawItems.length}`
+                : ""}
+              · {sourceLabel(q.data.source)} · as_of {q.data.as_of}
             </span>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => q.refetch()}
-          disabled={q.isFetching}
-          className="h-6 px-2 mono text-[10.5px] border border-line-subtle text-ink-tertiary hover:text-accent inline-flex items-center gap-1 disabled:opacity-50"
-        >
-          <RefreshCcw
-            className={cn("w-3 h-3", q.isFetching && "animate-spin")}
-            strokeWidth={1.8}
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="搜板块 / 领涨股"
           />
-          刷新
-        </button>
+          <button
+            type="button"
+            onClick={() => q.refetch()}
+            disabled={q.isFetching}
+            className="h-7 px-2 mono text-[10.5px] border border-line-subtle text-ink-tertiary hover:text-accent inline-flex items-center gap-1 disabled:opacity-50"
+          >
+            <RefreshCcw
+              className={cn("w-3 h-3", q.isFetching && "animate-spin")}
+              strokeWidth={1.8}
+            />
+            刷新
+          </button>
+        </div>
       </div>
 
       {/* 降级提示条：东财不可用时显示 */}
@@ -352,8 +378,25 @@ function SectorRow({
             <span className="text-ink-tertiary">—</span>
           )}
         </td>
-        <td className="px-3 py-1.5 text-ink-secondary truncate max-w-[160px]">
-          {item.leader_inflow_stock || (
+        <td
+          className="px-3 py-1.5 text-ink-secondary truncate max-w-[160px]"
+          onClick={(e) => {
+            // 点击 leader 链接时阻止行 toggle（避免展开/收起干扰）
+            e.stopPropagation();
+          }}
+        >
+          {item.leader_inflow_stock ? (
+            item.leader_inflow_code ? (
+              <StockLink
+                code={item.leader_inflow_code}
+                name={item.leader_inflow_stock}
+                show="name"
+                className="text-ink-secondary"
+              />
+            ) : (
+              item.leader_inflow_stock
+            )
+          ) : (
             <span className="text-ink-tertiary">—</span>
           )}
         </td>
@@ -402,4 +445,40 @@ function sourceLabel(s: string): string {
   if (s === "east_money") return "东财";
   if (s === "sina") return "新浪";
   return s;
+}
+
+function SearchInput({
+  value,
+  onChange,
+  placeholder,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+}) {
+  return (
+    <div className="relative">
+      <Search
+        className="w-3 h-3 text-ink-tertiary absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none"
+        strokeWidth={1.8}
+      />
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={placeholder}
+        className="h-7 w-44 pl-6 pr-6 mono text-[11px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-tertiary"
+      />
+      {value && (
+        <button
+          type="button"
+          aria-label="清空"
+          onClick={() => onChange("")}
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 text-ink-tertiary hover:text-ink-primary"
+        >
+          <X className="w-3 h-3" strokeWidth={1.8} />
+        </button>
+      )}
+    </div>
+  );
 }
