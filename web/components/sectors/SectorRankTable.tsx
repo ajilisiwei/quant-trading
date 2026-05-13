@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -22,6 +22,7 @@ import {
   EmptyState,
   SectionSkeleton,
 } from "@/components/domain/States";
+import { SortableTh, useSortable } from "@/components/market-brief/sortable";
 import { SectorHistoryChart } from "./SectorHistoryChart";
 
 interface Props {
@@ -30,12 +31,21 @@ interface Props {
   top?: number;
 }
 
+type SortKey =
+  | "rank_orig"
+  | "name"
+  | "change_pct"
+  | "flow"
+  | "main_inflow_pct"
+  | "leader";
+
 /**
- * 板块资金流榜单表（按 ``net_inflow_yi`` 倒序）.
+ * 板块资金流榜单表（统一列表规范：useSortable + SortableTh）.
  *
- * - 列：rank · 名称 · 涨跌% · 主力净流入(亿) · 主力净流入% · 主流入股
- * - 点击行 → 内嵌展开 SectorHistoryChart（取该板块 snapshot 历史）
- * - 顶部带刷新按钮 + as_of 时间
+ * - 列：# / 板块 / 涨跌% / 净流入(亿)|成交额(亿) / 主力% / 主流入股|领涨股
+ *   所有列点击表头切换三态排序（desc → asc → 原始顺序，null 沉底）
+ * - 行可点击展开 SectorHistoryChart（取该板块 snapshot 历史）
+ * - 顶部：来源标签 / as_of / 刷新；降级时显示 warn 提示条
  */
 export function SectorRankTable({ kind, window, top = 30 }: Props) {
   const q = useQuery({
@@ -48,6 +58,31 @@ export function SectorRankTable({ kind, window, top = 30 }: Props) {
     staleTime: 30_000,
   });
   const [expanded, setExpanded] = useState<string | null>(null);
+
+  const degraded = !!q.data?.degraded;
+  const rawItems = useMemo(() => {
+    const items = q.data?.items ?? [];
+    // 后端已按 net_inflow_yi DESC (东财) 或 change_pct DESC (Sina) 排序
+    // 这里把原始顺序固化为 rank_orig，作为默认/还原状态
+    return items.map((it, i) => ({ ...it, _rank: i + 1 }));
+  }, [q.data]);
+
+  // 排序 getters；flow 列在 degraded 模式取 turnover_yi，否则 net_inflow_yi
+  const { sorted, sort, toggle } = useSortable<
+    (typeof rawItems)[number],
+    SortKey
+  >(
+    rawItems,
+    {
+      rank_orig: (r) => r._rank,
+      name: (r) => r.name,
+      change_pct: (r) => r.change_pct,
+      flow: (r) => (degraded ? r.turnover_yi : r.net_inflow_yi),
+      main_inflow_pct: (r) => r.main_inflow_pct,
+      leader: (r) => r.leader_inflow_stock,
+    },
+    null, // 默认无排序状态 → 保持后端原顺序
+  );
 
   return (
     <div className="border border-line-subtle bg-base">
@@ -103,50 +138,75 @@ export function SectorRankTable({ kind, window, top = 30 }: Props) {
       <div className="p-2">
         {q.isLoading && <SectionSkeleton height={160} />}
         {q.error && <ErrorBanner error={q.error as Error} />}
-        {q.data?.error && (
+        {q.data?.error && !q.data.degraded && (
           <div className="mono text-[11px] text-down px-2 py-2">
             数据源错误：{q.data.error}
           </div>
         )}
-        {q.data && q.data.items.length === 0 && !q.data.error && (
+        {q.data && rawItems.length === 0 && !q.data.error && (
           <EmptyState
             title="暂无数据"
             description="可能是 AKShare 端点返回空"
           />
         )}
-        {q.data && q.data.items.length > 0 && (
+        {rawItems.length > 0 && (
           <div className="overflow-x-auto">
-            <table className="w-full mono text-[11.5px] border-collapse">
+            <table className="w-full text-[12px]">
               <thead>
-                <tr className="text-ink-tertiary">
-                  <th className="text-right font-normal py-1.5 px-2 border-b border-line-subtle w-10">
-                    #
-                  </th>
-                  <th className="text-left font-normal py-1.5 px-2 border-b border-line-subtle">
-                    板块
-                  </th>
-                  <th className="text-right font-normal py-1.5 px-2 border-b border-line-subtle">
-                    涨跌%
-                  </th>
-                  <th className="text-right font-normal py-1.5 px-2 border-b border-line-subtle">
-                    {q.data.degraded ? "成交额(亿)" : "净流入(亿)"}
-                  </th>
-                  <th className="text-right font-normal py-1.5 px-2 border-b border-line-subtle">
-                    主力%
-                  </th>
-                  <th className="text-left font-normal py-1.5 px-2 border-b border-line-subtle">
-                    {q.data.degraded ? "领涨股" : "主流入股"}
-                  </th>
-                  <th className="w-6 border-b border-line-subtle" />
+                <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
+                  <SortableTh
+                    sortKey="rank_orig"
+                    label="#"
+                    align="right"
+                    state={sort}
+                    onToggle={toggle}
+                    className="w-12"
+                  />
+                  <SortableTh
+                    sortKey="name"
+                    label="板块"
+                    align="left"
+                    state={sort}
+                    onToggle={toggle}
+                  />
+                  <SortableTh
+                    sortKey="change_pct"
+                    label="涨跌"
+                    align="right"
+                    state={sort}
+                    onToggle={toggle}
+                  />
+                  <SortableTh
+                    sortKey="flow"
+                    label={degraded ? "成交额(亿)" : "净流入(亿)"}
+                    align="right"
+                    state={sort}
+                    onToggle={toggle}
+                  />
+                  <SortableTh
+                    sortKey="main_inflow_pct"
+                    label="主力%"
+                    align="right"
+                    state={sort}
+                    onToggle={toggle}
+                  />
+                  <SortableTh
+                    sortKey="leader"
+                    label={degraded ? "领涨股" : "主流入股"}
+                    align="left"
+                    state={sort}
+                    onToggle={toggle}
+                  />
+                  <th className="w-6 px-2" aria-hidden />
                 </tr>
               </thead>
               <tbody>
-                {q.data.items.map((it, i) => {
+                {sorted.map((it) => {
                   const isOpen = expanded === it.name;
                   return (
                     <SectorRow
                       key={it.name}
-                      rank={i + 1}
+                      rank={it._rank}
                       item={it}
                       isOpen={isOpen}
                       onToggle={() =>
@@ -154,7 +214,7 @@ export function SectorRankTable({ kind, window, top = 30 }: Props) {
                       }
                       kind={kind}
                       window={window}
-                      degraded={q.data!.degraded}
+                      degraded={degraded}
                     />
                   );
                 })}
@@ -185,27 +245,27 @@ function SectorRow({
   degraded: boolean;
 }) {
   const chg = item.change_pct;
-  // 降级模式：用 turnover_yi（永远 >=0，无方向意义），非降级用 net_inflow_yi
   const flowVal = degraded ? item.turnover_yi : item.net_inflow_yi;
   const mainPct = item.main_inflow_pct;
   return (
     <>
       <tr
         className={cn(
-          "cursor-pointer",
-          isOpen
-            ? "bg-accent/[0.06]"
-            : "hover:bg-elevated/60",
+          "border-b border-line-subtle/60 cursor-pointer",
+          isOpen ? "bg-accent/[0.06]" : "hover:bg-elevated/40",
         )}
         onClick={onToggle}
       >
-        <td className="text-right py-1.5 px-2 text-ink-tertiary tabular-nums border-b border-line-subtle/60">
+        <td className="px-3 py-1.5 text-right text-ink-tertiary tabular-nums mono text-[11.5px]">
           {rank}
         </td>
-        <td className="py-1.5 px-2 text-ink-primary border-b border-line-subtle/60">
-          {item.name}
-        </td>
-        <td className={cn("text-right py-1.5 px-2 tabular-nums border-b border-line-subtle/60", toneByPct(chg))}>
+        <td className="px-3 py-1.5 text-ink-primary">{item.name}</td>
+        <td
+          className={cn(
+            "px-3 py-1.5 text-right tabular-nums mono text-[11.5px]",
+            toneByPct(chg),
+          )}
+        >
           {chg != null ? (
             <span className="inline-flex items-center gap-0.5 justify-end">
               {chg > 0 ? (
@@ -215,31 +275,44 @@ function SectorRow({
               ) : null}
               {chg.toFixed(2)}
             </span>
-          ) : "—"}
+          ) : (
+            <span className="text-ink-tertiary">—</span>
+          )}
         </td>
         <td
           className={cn(
-            "text-right py-1.5 px-2 tabular-nums border-b border-line-subtle/60",
-            // 成交额一律非负，不需要红绿色
+            "px-3 py-1.5 text-right tabular-nums mono text-[11.5px]",
+            // 成交额一律非负，不染色；净流入按正负染色
             degraded ? "text-ink-secondary" : toneByVal(flowVal),
           )}
         >
-          {flowVal != null
-            ? `${!degraded && flowVal > 0 ? "+" : ""}${flowVal.toFixed(2)}`
-            : "—"}
+          {flowVal != null ? (
+            `${!degraded && flowVal > 0 ? "+" : ""}${flowVal.toFixed(2)}`
+          ) : (
+            <span className="text-ink-tertiary">—</span>
+          )}
         </td>
-        <td className={cn("text-right py-1.5 px-2 tabular-nums border-b border-line-subtle/60", toneByVal(mainPct))}>
-          {mainPct != null
-            ? `${mainPct > 0 ? "+" : ""}${mainPct.toFixed(2)}%`
-            : <span className="text-ink-muted">—</span>}
+        <td
+          className={cn(
+            "px-3 py-1.5 text-right tabular-nums mono text-[11.5px]",
+            toneByVal(mainPct),
+          )}
+        >
+          {mainPct != null ? (
+            `${mainPct > 0 ? "+" : ""}${mainPct.toFixed(2)}%`
+          ) : (
+            <span className="text-ink-tertiary">—</span>
+          )}
         </td>
-        <td className="py-1.5 px-2 text-ink-secondary text-[11px] border-b border-line-subtle/60 truncate max-w-[140px]">
-          {item.leader_inflow_stock || "—"}
+        <td className="px-3 py-1.5 text-ink-secondary truncate max-w-[160px]">
+          {item.leader_inflow_stock || (
+            <span className="text-ink-tertiary">—</span>
+          )}
         </td>
-        <td className="py-1.5 px-1 text-ink-tertiary border-b border-line-subtle/60">
+        <td className="px-2 py-1.5 text-ink-tertiary text-right">
           <ChevronDown
             className={cn(
-              "w-3.5 h-3.5 transition-transform",
+              "inline-block w-3.5 h-3.5 transition-transform",
               isOpen && "rotate-180",
             )}
             strokeWidth={1.6}

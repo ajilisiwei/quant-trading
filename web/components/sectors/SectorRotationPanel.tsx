@@ -16,6 +16,9 @@ import {
   ErrorBanner,
   SectionSkeleton,
 } from "@/components/domain/States";
+import { SortableTh, useSortable } from "@/components/market-brief/sortable";
+
+type RotSortKey = "rank_delta" | "name" | "rank_now" | "change_pct" | "net_inflow_yi";
 
 interface Props {
   kind: SectorKind;
@@ -104,17 +107,19 @@ export function SectorRotationPanel({ kind, window }: Props) {
         )}
         {q.data && q.data.baseline_date && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <Column
+            <RotationTable
               title="资金新进（rank 上升）"
               tone="up"
               icon={<ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.8} />}
               items={q.data.rising}
+              defaultDir="asc"
             />
-            <Column
+            <RotationTable
               title="资金撤离（rank 下降）"
               tone="down"
               icon={<ArrowDownRight className="w-3.5 h-3.5" strokeWidth={1.8} />}
               items={q.data.falling}
+              defaultDir="desc"
             />
           </div>
         )}
@@ -123,17 +128,32 @@ export function SectorRotationPanel({ kind, window }: Props) {
   );
 }
 
-function Column({
+function RotationTable({
   title,
   tone,
   icon,
   items,
+  defaultDir,
 }: {
   title: string;
   tone: "up" | "down";
   icon: React.ReactNode;
   items: SectorRotationItem[];
+  /** 默认排序方向：rising 表 asc（负值在前）；falling 表 desc（正值在前） */
+  defaultDir: "asc" | "desc";
 }) {
+  const { sorted, sort, toggle } = useSortable<SectorRotationItem, RotSortKey>(
+    items,
+    {
+      rank_delta: (r) => r.rank_delta,
+      name: (r) => r.name,
+      rank_now: (r) => r.rank_now,
+      change_pct: (r) => r.change_pct,
+      net_inflow_yi: (r) => r.net_inflow_yi,
+    },
+    { key: "rank_delta", dir: defaultDir },
+  );
+
   return (
     <div className="border border-line-subtle">
       <div
@@ -145,50 +165,113 @@ function Column({
         {icon}
         {title}
       </div>
-      <ul className="divide-y divide-line-subtle">
-        {items.length === 0 && (
-          <li className="px-3 py-3 mono text-[11px] text-ink-tertiary">
-            无数据
-          </li>
-        )}
-        {items.map((it) => {
-          const delta = it.rank_delta;
-          return (
-            <li
-              key={it.name}
-              className="px-2.5 py-1.5 flex items-center gap-2"
-            >
-              <span
-                className={cn(
-                  "mono text-[10.5px] tabular-nums w-12 text-right",
-                  tone === "up" ? "text-up" : "text-down",
-                )}
-              >
-                {delta > 0 ? `+${delta}` : delta}
-              </span>
-              <span className="text-[12px] text-ink-primary flex-1 truncate">
-                {it.name}
-              </span>
-              <span className="mono text-[10.5px] text-ink-tertiary tabular-nums">
-                #{it.rank_prev} → #{it.rank_now}
-              </span>
-              {it.net_inflow_yi != null && (
-                <span
-                  className={cn(
-                    "mono text-[10.5px] tabular-nums w-16 text-right",
-                    it.net_inflow_yi > 0 ? "text-up" : "text-down",
-                  )}
-                >
-                  {it.net_inflow_yi > 0 ? "+" : ""}
-                  {it.net_inflow_yi.toFixed(1)}亿
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      {items.length === 0 ? (
+        <div className="px-3 py-3 mono text-[11px] text-ink-tertiary">
+          无数据
+        </div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-[12px]">
+            <thead>
+              <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
+                <SortableTh
+                  sortKey="rank_delta"
+                  label="Δ"
+                  align="right"
+                  state={sort}
+                  onToggle={toggle}
+                  className="w-12"
+                />
+                <SortableTh
+                  sortKey="name"
+                  label="板块"
+                  align="left"
+                  state={sort}
+                  onToggle={toggle}
+                />
+                <SortableTh
+                  sortKey="rank_now"
+                  label="排名"
+                  align="right"
+                  state={sort}
+                  onToggle={toggle}
+                />
+                <SortableTh
+                  sortKey="change_pct"
+                  label="涨跌"
+                  align="right"
+                  state={sort}
+                  onToggle={toggle}
+                />
+                <SortableTh
+                  sortKey="net_inflow_yi"
+                  label="净流入"
+                  align="right"
+                  state={sort}
+                  onToggle={toggle}
+                />
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((it) => {
+                const delta = it.rank_delta;
+                const inflow = it.net_inflow_yi;
+                const chg = it.change_pct;
+                return (
+                  <tr
+                    key={it.name}
+                    className="border-b border-line-subtle/60 hover:bg-elevated/40"
+                  >
+                    <td
+                      className={cn(
+                        "px-3 py-1.5 text-right tabular-nums mono text-[11.5px]",
+                        tone === "up" ? "text-up" : "text-down",
+                      )}
+                    >
+                      {delta > 0 ? `+${delta}` : delta}
+                    </td>
+                    <td className="px-3 py-1.5 text-ink-primary truncate max-w-[160px]">
+                      {it.name}
+                    </td>
+                    <td className="px-3 py-1.5 text-right tabular-nums mono text-[11.5px] text-ink-tertiary">
+                      #{it.rank_prev} → #{it.rank_now}
+                    </td>
+                    <td
+                      className={cn(
+                        "px-3 py-1.5 text-right tabular-nums mono text-[11.5px]",
+                        toneByPct(chg),
+                      )}
+                    >
+                      {chg != null
+                        ? `${chg > 0 ? "+" : ""}${chg.toFixed(2)}%`
+                        : <span className="text-ink-tertiary">—</span>}
+                    </td>
+                    <td
+                      className={cn(
+                        "px-3 py-1.5 text-right tabular-nums mono text-[11.5px]",
+                        toneByPct(inflow),
+                      )}
+                    >
+                      {inflow != null
+                        ? `${inflow > 0 ? "+" : ""}${inflow.toFixed(1)}亿`
+                        : <span className="text-ink-tertiary">—</span>}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
     </div>
   );
+}
+
+function toneByPct(v: number | null | undefined): string {
+  if (v == null) return "text-ink-tertiary";
+  if (v > 0) return "text-up";
+  if (v < 0) return "text-down";
+  return "text-ink-secondary";
 }
 
 function windowLabel(w: SectorWindow): string {
