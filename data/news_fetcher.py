@@ -1043,6 +1043,84 @@ _KIND_MAP: dict[str, str] = {
 }
 
 
+def _fetch_sector_flow_fallback_sina(
+    kind: str,
+    window: str,
+    top: int,
+) -> dict[str, Any]:
+    """东财不可用时的 Sina 兜底方案。
+
+    ``stock_sector_spot`` 仅提供实时快照（无 5d/10d 历史窗口），
+    无主力净流入字段，仅有板块涨跌幅和总成交额。
+    """
+    import akshare as ak
+
+    indicator = {"industry": "新浪行业", "concept": "概念"}.get(kind, "新浪行业")
+    try:
+        df = ak.stock_sector_spot(indicator=indicator)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Sina fallback also failed for kind=%s: %s", kind, exc)
+        return {
+            "as_of": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "kind": kind,
+            "window": window,
+            "total_count": 0,
+            "items": [],
+            "source": "sina/stock_sector_spot (fallback — unavailable)",
+        }
+
+    if df is None or df.empty:
+        return {
+            "as_of": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "kind": kind,
+            "window": window,
+            "total_count": 0,
+            "items": [],
+            "source": "sina/stock_sector_spot (fallback — empty)",
+        }
+
+    cols = list(df.columns)
+    c_name = "板块"
+    c_chg = "涨跌幅"
+    c_volume = "总成交额"
+    c_leader = "股票名称"
+
+    if c_name not in cols or c_chg not in cols:
+        return {
+            "as_of": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "kind": kind,
+            "window": window,
+            "total_count": 0,
+            "items": [],
+            "source": "sina/stock_sector_spot (fallback — unexpected columns)",
+            "raw_cols": cols[:12],
+        }
+
+    df = df.copy()
+    df["_chg"] = df[c_chg].apply(_safe_float)
+    df = df.sort_values("_chg", ascending=False).head(top)
+
+    items: list[dict[str, Any]] = []
+    for _, r in df.iterrows():
+        turnover = _safe_float(r.get(c_volume))
+        items.append({
+            "name": str(r.get(c_name, "")),
+            "change_pct": _safe_float(r.get(c_chg)),
+            "net_inflow_yi": round(turnover / 1e8, 2) if turnover is not None else None,
+            "main_inflow_pct": None,
+            "leader_inflow_stock": str(r.get(c_leader, "")),
+        })
+
+    return {
+        "as_of": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "kind": kind,
+        "window": window,
+        "total_count": int(len(df)),
+        "items": items,
+        "source": "sina/stock_sector_spot (fallback)",
+    }
+
+
 def fetch_sector_flow_rank(
     kind: str = "industry",
     window: str = "today",
@@ -1076,19 +1154,33 @@ def fetch_sector_flow_rank(
 
     AKShare 不同窗口的列名包含 ``今日`` / ``5日`` / ``10日`` 前缀，这里做
     柔性匹配，避免接口微调后立刻坏。
-    """
+
+    兜底：当东财 ``push2.eastmoney.com`` 服务器不可用时（ConnectionError），
+    自动降级到新浪 ``stock_sector_spot`` 实时行情（仅 ``today`` 窗口有实质数据）。
+    """  # noqa: E501
     if kind not in _KIND_MAP:
         raise ValueError(f"非法 kind: {kind!r}（仅 industry / concept）")
     if window not in _WINDOW_MAP:
         raise ValueError(f"非法 window: {window!r}（仅 today / 5d / 10d）")
 
     import akshare as ak
+    import requests as _requests
 
     top = max(5, min(int(top or SECTOR_FLOW_MAX_ITEMS), 100))
     indicator = _WINDOW_MAP[window]
     sector_type = _KIND_MAP[kind]
 
-    df = ak.stock_sector_fund_flow_rank(indicator=indicator, sector_type=sector_type)
+    try:
+        df = ak.stock_sector_fund_flow_rank(indicator=indicator, sector_type=sector_type)
+    except _requests.exceptions.ConnectionError:
+        # 东财 API 不可用，降级到新浪
+        logger.warning(
+            "East Money API unreachable (ConnectionError), falling back to Sina spot data "
+            "for kind=%s window=%s",
+            kind, window,
+        )
+        return _fetch_sector_flow_fallback_sina(kind=kind, window=window, top=top)
+
     if df is None or df.empty:
         return {
             "as_of": datetime.now().strftime("%Y-%m-%d %H:%M"),
