@@ -74,6 +74,7 @@ def main() -> int:
 
     total_rows = 0
     successes = 0
+    skipped_degraded = 0
     failures: list[tuple[str, str, str]] = []
     for kind in kinds:
         for window in windows:
@@ -81,6 +82,16 @@ def main() -> int:
                 payload = news_fetcher.fetch_sector_flow_rank(
                     kind=kind, window=window, top=args.top,
                 )
+                # 跳过降级数据（Sina 没主力净流入，入库会污染历史折线）
+                if payload.get("degraded"):
+                    logger.warning(
+                        "snapshot %s/%s SKIPPED degraded source=%s err=%s",
+                        kind, window,
+                        payload.get("source"),
+                        (payload.get("error") or "")[:100],
+                    )
+                    skipped_degraded += 1
+                    continue
                 items = payload.get("items") or []
                 n = store.save_sector_snapshots(
                     snapshot_date=snapshot_date,
@@ -88,10 +99,11 @@ def main() -> int:
                     window=window,
                     as_of=str(payload.get("as_of", "")),
                     items=items,
+                    source=str(payload.get("source", "east_money")),
                 )
                 logger.info(
-                    "snapshot %s/%s ok rows=%d as_of=%s",
-                    kind, window, n, payload.get("as_of"),
+                    "snapshot %s/%s ok rows=%d source=%s as_of=%s",
+                    kind, window, n, payload.get("source"), payload.get("as_of"),
                 )
                 total_rows += n
                 successes += 1
@@ -100,10 +112,11 @@ def main() -> int:
                 failures.append((kind, window, str(exc)[:200]))
 
     logger.info(
-        "done date=%s total_rows=%d ok=%d/%d failures=%d",
+        "done date=%s total_rows=%d ok=%d/%d skipped_degraded=%d failures=%d",
         snapshot_date, total_rows, successes, len(kinds) * len(windows),
-        len(failures),
+        skipped_degraded, len(failures),
     )
+    # successes == 0 且全是 degraded 也算 fail（让 cron 日志能发现东财长期挂）
     if successes == 0:
         return 1
     return 0

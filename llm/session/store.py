@@ -138,6 +138,8 @@ CREATE INDEX IF NOT EXISTS ix_nl_strategies_archived ON nl_strategies (archived,
 
 -- 板块资金流快照（cron 每日 15:30 / 手动触发写入）
 -- 同 (snapshot_date, kind, window, name) UNIQUE，重复入库覆盖最新一份
+-- source 列：'east_money' | 'sina'；snapshot 脚本默认只入 east_money 数据，
+-- 避免 Sina 的"成交额冒充净流入"污染历史折线
 CREATE TABLE IF NOT EXISTS sector_flow_snapshots (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     snapshot_date   TEXT NOT NULL,
@@ -148,7 +150,9 @@ CREATE TABLE IF NOT EXISTS sector_flow_snapshots (
     change_pct      REAL,
     net_inflow_yi   REAL,
     main_inflow_pct REAL,
+    turnover_yi     REAL,
     leader_inflow_stock TEXT,
+    source          TEXT NOT NULL DEFAULT 'east_money',
     as_of           TEXT NOT NULL,
     created_at      TEXT NOT NULL,
     UNIQUE (snapshot_date, kind, window, name)
@@ -229,11 +233,30 @@ class SessionStore:
 
     @staticmethod
     def _migrate(conn: sqlite3.Connection) -> None:
-        """轻量迁移：把 Sprint 12 已建表的老 DB 升级到 Sprint 13."""
+        """轻量迁移：把老 DB 升级到当前 schema."""
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(nl_strategies)").fetchall()}
         if "dry_run" not in cols:
             conn.execute("ALTER TABLE nl_strategies ADD COLUMN dry_run TEXT")
             logger.info("迁移：nl_strategies 加 dry_run 列")
+
+        # sector_flow_snapshots: 加 turnover_yi / source（双数据源）
+        sf_cols = {
+            r["name"] for r in conn.execute(
+                "PRAGMA table_info(sector_flow_snapshots)"
+            ).fetchall()
+        }
+        if sf_cols:  # 表存在才迁移
+            if "turnover_yi" not in sf_cols:
+                conn.execute(
+                    "ALTER TABLE sector_flow_snapshots ADD COLUMN turnover_yi REAL"
+                )
+                logger.info("迁移：sector_flow_snapshots 加 turnover_yi 列")
+            if "source" not in sf_cols:
+                conn.execute(
+                    "ALTER TABLE sector_flow_snapshots ADD COLUMN source TEXT "
+                    "NOT NULL DEFAULT 'east_money'"
+                )
+                logger.info("迁移：sector_flow_snapshots 加 source 列")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -613,9 +636,13 @@ class SessionStore:
         window: str,
         as_of: str,
         items: list[dict[str, Any]],
+        source: str = "east_money",
     ) -> int:
         """批量入库一日一窗口的全部板块；同 (date,kind,window,name) 覆盖.
 
+        :param source: 数据源标签，``"east_money"`` 或 ``"sina"``。Sina
+            数据 ``net_inflow_yi=None``、``turnover_yi`` 是成交额，调用方
+            (snapshot 脚本) 通常应避免入库 Sina 数据，以保证历史折线纯净。
         :returns: 写入行数
         """
         now = self._now()
@@ -630,7 +657,9 @@ class SessionStore:
                 it.get("change_pct"),
                 it.get("net_inflow_yi"),
                 it.get("main_inflow_pct"),
+                it.get("turnover_yi"),
                 it.get("leader_inflow_stock"),
+                source,
                 as_of,
                 now,
             ))
@@ -640,14 +669,16 @@ class SessionStore:
             conn.executemany(
                 "INSERT INTO sector_flow_snapshots("
                 "snapshot_date, kind, window, name, rank, change_pct, "
-                "net_inflow_yi, main_inflow_pct, leader_inflow_stock, "
-                "as_of, created_at"
-                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "net_inflow_yi, main_inflow_pct, turnover_yi, "
+                "leader_inflow_stock, source, as_of, created_at"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(snapshot_date, kind, window, name) DO UPDATE SET "
                 "rank=excluded.rank, change_pct=excluded.change_pct, "
                 "net_inflow_yi=excluded.net_inflow_yi, "
                 "main_inflow_pct=excluded.main_inflow_pct, "
+                "turnover_yi=excluded.turnover_yi, "
                 "leader_inflow_stock=excluded.leader_inflow_stock, "
+                "source=excluded.source, "
                 "as_of=excluded.as_of, created_at=excluded.created_at",
                 rows,
             )
@@ -665,7 +696,8 @@ class SessionStore:
         with self._connect() as conn:
             rows = conn.execute(
                 "SELECT snapshot_date, rank, change_pct, net_inflow_yi, "
-                "main_inflow_pct, leader_inflow_stock, as_of "
+                "main_inflow_pct, turnover_yi, leader_inflow_stock, "
+                "source, as_of "
                 "FROM sector_flow_snapshots "
                 "WHERE name = ? AND kind = ? AND window = ? "
                 "ORDER BY snapshot_date DESC LIMIT ?",
@@ -679,7 +711,9 @@ class SessionStore:
                 "change_pct": r["change_pct"],
                 "net_inflow_yi": r["net_inflow_yi"],
                 "main_inflow_pct": r["main_inflow_pct"],
+                "turnover_yi": r["turnover_yi"],
                 "leader_inflow_stock": r["leader_inflow_stock"],
+                "source": r["source"] if "source" in r.keys() else "east_money",
                 "as_of": str(r["as_of"]),
             }
             for r in reversed(rows)

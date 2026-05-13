@@ -2,7 +2,13 @@
 
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, ChevronDown, RefreshCcw } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  ChevronDown,
+  RefreshCcw,
+} from "lucide-react";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import type {
@@ -52,7 +58,8 @@ export function SectorRankTable({ kind, window, top = 30 }: Props) {
           </span>
           {q.data && (
             <span className="mono text-[10.5px] text-ink-tertiary">
-              · {q.data.total_count} 条 · as_of {q.data.as_of}
+              · {q.data.total_count} 条 · {sourceLabel(q.data.source)} ·
+              as_of {q.data.as_of}
             </span>
           )}
         </div>
@@ -69,6 +76,29 @@ export function SectorRankTable({ kind, window, top = 30 }: Props) {
           刷新
         </button>
       </div>
+
+      {/* 降级提示条：东财不可用时显示 */}
+      {q.data?.degraded && (
+        <div className="px-3 py-2 border-b border-warn/30 bg-warn/[0.06] flex items-start gap-2">
+          <AlertTriangle
+            className="w-3.5 h-3.5 text-warn mt-0.5 flex-shrink-0"
+            strokeWidth={1.8}
+          />
+          <div className="mono text-[11px] text-warn leading-relaxed">
+            {window === "today" ? (
+              <>
+                降级数据源（新浪）· 当前显示「<span className="font-medium">成交额</span>
+                」代替主力净流入；按涨跌幅排序。{q.data?.error ? `· ${q.data.error}` : ""}
+              </>
+            ) : (
+              <>
+                新浪源不支持 {windowLabel(window)} 窗口，等东财恢复后切回。
+                {q.data?.error ? ` · ${q.data.error}` : ""}
+              </>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="p-2">
         {q.isLoading && <SectionSkeleton height={160} />}
@@ -99,13 +129,13 @@ export function SectorRankTable({ kind, window, top = 30 }: Props) {
                     涨跌%
                   </th>
                   <th className="text-right font-normal py-1.5 px-2 border-b border-line-subtle">
-                    净流入(亿)
+                    {q.data.degraded ? "成交额(亿)" : "净流入(亿)"}
                   </th>
                   <th className="text-right font-normal py-1.5 px-2 border-b border-line-subtle">
                     主力%
                   </th>
                   <th className="text-left font-normal py-1.5 px-2 border-b border-line-subtle">
-                    主流入股
+                    {q.data.degraded ? "领涨股" : "主流入股"}
                   </th>
                   <th className="w-6 border-b border-line-subtle" />
                 </tr>
@@ -124,6 +154,7 @@ export function SectorRankTable({ kind, window, top = 30 }: Props) {
                       }
                       kind={kind}
                       window={window}
+                      degraded={q.data!.degraded}
                     />
                   );
                 })}
@@ -143,6 +174,7 @@ function SectorRow({
   onToggle,
   kind,
   window,
+  degraded,
 }: {
   rank: number;
   item: SectorFlowItem;
@@ -150,9 +182,11 @@ function SectorRow({
   onToggle: () => void;
   kind: SectorKind;
   window: SectorWindow;
+  degraded: boolean;
 }) {
   const chg = item.change_pct;
-  const inflow = item.net_inflow_yi;
+  // 降级模式：用 turnover_yi（永远 >=0，无方向意义），非降级用 net_inflow_yi
+  const flowVal = degraded ? item.turnover_yi : item.net_inflow_yi;
   const mainPct = item.main_inflow_pct;
   return (
     <>
@@ -183,11 +217,21 @@ function SectorRow({
             </span>
           ) : "—"}
         </td>
-        <td className={cn("text-right py-1.5 px-2 tabular-nums border-b border-line-subtle/60", toneByVal(inflow))}>
-          {inflow != null ? `${inflow > 0 ? "+" : ""}${inflow.toFixed(2)}` : "—"}
+        <td
+          className={cn(
+            "text-right py-1.5 px-2 tabular-nums border-b border-line-subtle/60",
+            // 成交额一律非负，不需要红绿色
+            degraded ? "text-ink-secondary" : toneByVal(flowVal),
+          )}
+        >
+          {flowVal != null
+            ? `${!degraded && flowVal > 0 ? "+" : ""}${flowVal.toFixed(2)}`
+            : "—"}
         </td>
         <td className={cn("text-right py-1.5 px-2 tabular-nums border-b border-line-subtle/60", toneByVal(mainPct))}>
-          {mainPct != null ? `${mainPct > 0 ? "+" : ""}${mainPct.toFixed(2)}%` : "—"}
+          {mainPct != null
+            ? `${mainPct > 0 ? "+" : ""}${mainPct.toFixed(2)}%`
+            : <span className="text-ink-muted">—</span>}
         </td>
         <td className="py-1.5 px-2 text-ink-secondary text-[11px] border-b border-line-subtle/60 truncate max-w-[140px]">
           {item.leader_inflow_stock || "—"}
@@ -231,4 +275,10 @@ function toneByVal(v: number | null | undefined): string {
 
 function windowLabel(w: SectorWindow): string {
   return w === "today" ? "今日" : w === "5d" ? "5 日" : "10 日";
+}
+
+function sourceLabel(s: string): string {
+  if (s === "east_money") return "东财";
+  if (s === "sina") return "新浪";
+  return s;
 }

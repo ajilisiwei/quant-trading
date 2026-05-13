@@ -55,18 +55,23 @@ def hot_sectors(
     from data import news_fetcher
     from data.cache import JSONCache
 
+    # 仅缓存非降级数据：东财一恢复立即切回；东财挂的时候每次请求都现拉
+    # Sina（响应快，无需缓存）。
     cache = JSONCache("sector_flow_rank", ttl_seconds=5 * 60)
     cache_key = f"{kind}__{window}__{top}"
+    hit = cache.get(cache_key)
+    if hit is not None and not hit.get("degraded"):
+        return success(hit)
     try:
-        data = cache.get_or_fetch(
-            cache_key,
-            lambda: news_fetcher.fetch_sector_flow_rank(
-                kind=kind, window=window, top=top,
-            ),
+        data = news_fetcher.fetch_sector_flow_rank(
+            kind=kind, window=window, top=top,
         )
     except Exception as exc:  # noqa: BLE001
         logger.exception("hot_sectors failed kind=%s window=%s", kind, window)
         raise APIError(f"AKShare 调用失败: {exc!s}", code=Code.TASK_FAILED) from exc
+    # 只在非降级 + 有数据时写缓存，避免脏数据驻留
+    if not data.get("degraded") and data.get("items"):
+        cache.set(cache_key, data)
     return success(data)
 
 
@@ -98,6 +103,7 @@ def snapshot_sectors(
     store = get_session_store()
     today = datetime.now().strftime("%Y-%m-%d")
     results: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
     total_rows = 0
     for kind in kind_list:
@@ -106,16 +112,27 @@ def snapshot_sectors(
                 payload = news_fetcher.fetch_sector_flow_rank(
                     kind=kind, window=window, top=top,
                 )
+                # 降级数据不入库（Sina 没主力净流入，会污染折线）
+                if payload.get("degraded"):
+                    skipped.append({
+                        "kind": kind, "window": window,
+                        "source": payload.get("source"),
+                        "reason": payload.get("error") or "degraded source",
+                    })
+                    continue
                 items = payload.get("items") or []
                 n = store.save_sector_snapshots(
                     snapshot_date=today, kind=kind, window=window,
                     as_of=str(payload.get("as_of", "")),
                     items=items,
+                    source=str(payload.get("source", "east_money")),
                 )
                 total_rows += n
                 results.append({
                     "kind": kind, "window": window,
-                    "rows": n, "as_of": payload.get("as_of"),
+                    "rows": n,
+                    "source": payload.get("source"),
+                    "as_of": payload.get("as_of"),
                 })
             except Exception as exc:  # noqa: BLE001
                 logger.exception("snapshot %s/%s failed", kind, window)
@@ -124,6 +141,7 @@ def snapshot_sectors(
         "snapshot_date": today,
         "total_rows": total_rows,
         "results": results,
+        "skipped": skipped,
         "errors": errors,
     })
 

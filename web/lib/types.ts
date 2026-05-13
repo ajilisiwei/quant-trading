@@ -1324,8 +1324,12 @@ export type SectorWindow = "today" | "5d" | "10d";
 export interface SectorFlowItem {
   name: string;
   change_pct: number | null;
+  /** 东财: 主力净流入(亿)；Sina 降级时为 null */
   net_inflow_yi: number | null;
+  /** 东财: 主力净流入占比%；Sina 降级时为 null */
   main_inflow_pct: number | null;
+  /** Sina 降级时: 总成交额(亿)；东财此接口无 → null */
+  turnover_yi: number | null;
   leader_inflow_stock: string | null;
 }
 
@@ -1333,9 +1337,12 @@ export interface SectorFlowResponse {
   as_of: string;
   kind: SectorKind;
   window: SectorWindow;
+  /** "east_money" | "sina" */
+  source: string;
+  /** true: 数据有缺失（无主力净流入 + 仅 today 窗口），UI 需提示 */
+  degraded: boolean;
   total_count: number;
   items: SectorFlowItem[];
-  source: string;
   error?: string;
   raw_cols?: string[];
 }
@@ -1346,7 +1353,9 @@ export interface SectorHistoryPoint {
   change_pct: number | null;
   net_inflow_yi: number | null;
   main_inflow_pct: number | null;
+  turnover_yi: number | null;
   leader_inflow_stock: string | null;
+  source: string;
   as_of: string;
 }
 
