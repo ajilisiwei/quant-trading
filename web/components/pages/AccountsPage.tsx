@@ -149,7 +149,7 @@ function AccountList({
 }) {
   return (
     <Frame title="账户列表" meta={`${items.length}`}>
-      <div className="px-2 pb-3">
+      <div className="px-2 pb-3 overflow-y-auto max-h-[calc(100vh-260px)] min-h-[400px]">
         {loading && <SectionSkeleton height={200} />}
         {error ? <ErrorBanner error={error} /> : null}
         {!loading && !error && items.length === 0 && (

@@ -376,6 +376,128 @@ formatPercent(0)      // ±0.00%
 
 ---
 
+## 13.5 列表 / 表格 + 分页 标准布局（强制）
+
+> 这是为了让所有页面**视觉对齐、不漂浮、不跳动**而定的硬性规范。
+> 反例：列表只占内容高度，右侧详情区有大段空白；分页器没贴底，悬浮在列表和页脚之间。
+>
+> 参考良好实例：
+> `AccountsPage.tsx · AccountList`、`AccountPage.tsx · 持仓/流水表`、
+> `MarketPage.tsx · 全部股票`、`SignalsPage.tsx`、`ResearchPage.tsx`、
+> `ChatPage.tsx · AnalysisHistoryList`。
+
+### 1. Frame 布局
+
+所有 "标题 + 列表 / 表格" 都用 `<Frame title meta contentClassName>`：
+
+```tsx
+<Frame title="账户列表" meta={`${items.length}`}>
+  <div className="px-2 pb-3 overflow-y-auto max-h-[calc(100vh-260px)] min-h-[400px]">
+    {/* 列表 */}
+  </div>
+</Frame>
+```
+
+- `title` —— 左上装饰标题 `[ block_name ]`
+- `meta` —— 右上元信息（总数 / 状态）
+- `contentClassName` —— 自定义内容容器（必要时覆盖默认 `pt-6`）
+
+### 2. 列表容器 `max-h` + `min-h` 计算公式
+
+**容器必须**：`overflow-y-auto`（+ 可选 `overflow-x-auto`）+ `border-t border-line-subtle`（紧贴 Frame 标题下方）+ `max-h-[calc(100vh-XXXpx)]` + `min-h-[260~400px]`。
+
+XXX 的取值参考（含 TopBar / PageHeader / 顶部 KPI 等占用）：
+
+| 场景 | offset | 备注 |
+|------|--------|------|
+| 顶部仅 PageHeader（窄 sidebar 列表） | 260 ~ 340 | 例：`AccountList` 用 260；`AnalysisHistoryList` 用 340 |
+| Header + 单层 KPI 条 | 380 ~ 440 | 例：`MarketPage` 用 420；`SignalsPage` 用 420 |
+| Header + KPI + 筛选/选项卡 | 460 ~ 540 | 例：`AccountPage` 持仓表 540；`ResearchPage` 460 |
+| Header + 大图表 + 筛选 | 680 ~ 760 | 例：`AccountsPage` 持仓表 680；`BacktestPage` 720~760 |
+
+`min-h` 取值：**侧栏列表用 300~400**（保证视觉占满左侧）；**主区表格用 260~300**（小屏不至于过窄）。
+
+**禁止**：
+
+- ❌ 固定 `max-h-[480px]` 这种像素值（在 1080p / 1440p / 2k 显示器表现不一致）
+- ❌ 不设 `max-h` 让内容把页面撑高
+- ❌ 不设 `min-h` 让小数据集时列表收缩成两三行
+
+### 3. Pagination 位置（贴底，不悬浮）
+
+`<Pagination>`（`web/components/domain/Pagination.tsx`）**必须放在滚动容器外部**，紧贴列表下边缘：
+
+```tsx
+<Frame title="...">
+  <div className="overflow-y-auto max-h-[calc(100vh-440px)] min-h-[300px]">
+    <table>...</table>
+  </div>
+  <Pagination
+    pageIndex={p} pageSize={ps}
+    total={N} totalPages={Math.ceil(N / ps)}
+    isFetching={q.isFetching}
+    onPageChange={setP}
+    onPageSizeChange={setPs}
+  />
+</Frame>
+```
+
+**侧栏列表（带 sticky 底部分页）模式**：当 Frame 高度被 grid 拉满、分页要永远贴底时：
+
+```tsx
+<Frame title="历史分析" meta={`${total} 条`}>
+  <div className="px-2 pb-2 flex flex-col gap-2">
+    <ul className="flex-1 overflow-y-auto max-h-[calc(100vh-340px)] min-h-[300px]">...</ul>
+  </div>
+  {total > 0 && (
+    <div className="px-2 pb-2 mt-auto">
+      <Pagination ... pageSizeOptions={[20, 50]} />
+    </div>
+  )}
+</Frame>
+```
+
+要点：`flex-col` 让分页位于列表之后；`mt-auto` 把分页推到底部；列表自身 `overflow-y-auto + max-h` 撑满主区。
+
+### 4. 默认 pageSize 选项
+
+`Pagination` 默认 `[20, 50, 100]`。特殊场景：
+
+- **窄侧栏列表**（260~320px 宽）建议传 `pageSizeOptions={[20, 50]}` 避免超长滚动
+- **导出场景**（CSV 全量）按真实需要给 `[50, 100, 200]`
+
+`pageSize` 初值 = **20**（不要 10——太小导致频繁翻页）。
+
+### 5. 空态 / 加载态
+
+每个列表必有空态 + 加载态，组件位于 `web/components/domain/States.tsx`：
+
+```tsx
+{q.isLoading && <SectionSkeleton height={120} />}
+{q.error && <ErrorBanner error={q.error as Error} />}
+{!q.isLoading && items.length === 0 && (
+  <EmptyState
+    title="暂无历史分析"
+    description="先在右侧搜索一只股票，分析结果会自动落库"
+    action={{ label: "去分析", onClick: ... }}  // 可选
+  />
+)}
+```
+
+- `SectionSkeleton` 用于卡片内 placeholder（不要单独大 spinner）
+- `EmptyState` 必含 `title + description`；有可做的操作就加 `action`
+- 列表为空时 **绝不渲染表头** 和分页器（避免显示 "0–0 / 0"）
+
+### 6. 多栏对齐（grid 双栏 / 三栏页面）
+
+页面用 `grid grid-cols-[XXXpx_minmax(0,1fr)]` 布局时：
+
+- 左栏（窄侧栏）`max-h` offset **较小**（260~340），让列表填满整列高度
+- 右栏（详情区）由内容自然撑高；不要给右栏强制 max-h
+- 如需 "左右等高"，给左栏 `Frame` 的内容 `flex-col + flex-1` 列表 + `mt-auto` 分页
+
+---
+
 ## 14. 表单通用规范
 
 ### 必备能力

@@ -68,7 +68,7 @@ export function AnalysisHistoryList({ activeId, onSelect }: Props) {
 
   return (
     <Frame title="历史分析" meta={total ? `${total} 条` : undefined}>
-      <div className="px-2 pb-3 flex flex-col gap-2">
+      <div className="px-2 pb-2 flex flex-col gap-2">
         {q.isLoading && <SectionSkeleton height={120} />}
         {q.error && <ErrorBanner error={q.error as Error} />}
         {!q.isLoading && items.length === 0 && (
@@ -77,7 +77,7 @@ export function AnalysisHistoryList({ activeId, onSelect }: Props) {
             description="先在右侧搜索一只股票，分析结果会自动落库"
           />
         )}
-        <ul className="space-y-px overflow-y-auto max-h-[calc(100vh-360px)] min-h-[260px]">
+        <ul className="flex-1 space-y-px overflow-y-auto max-h-[calc(100vh-340px)] min-h-[300px]">
           {items.map((item) => (
             <li
               key={item.id}
@@ -149,7 +149,7 @@ export function AnalysisHistoryList({ activeId, onSelect }: Props) {
         </ul>
       </div>
       {total > 0 && (
-        <div className="px-2 pb-2">
+        <div className="px-2 pb-2 mt-auto">
           <Pagination
             pageIndex={page}
             pageSize={size}
