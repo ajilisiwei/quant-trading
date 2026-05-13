@@ -136,6 +136,42 @@ CREATE TABLE IF NOT EXISTS nl_strategies (
 CREATE INDEX IF NOT EXISTS ix_nl_strategies_parent ON nl_strategies (parent_id);
 CREATE INDEX IF NOT EXISTS ix_nl_strategies_archived ON nl_strategies (archived, created_at DESC);
 
+-- 板块资金流快照（cron 每日 15:30 / 手动触发写入）
+-- 同 (snapshot_date, kind, window, name) UNIQUE，重复入库覆盖最新一份
+CREATE TABLE IF NOT EXISTS sector_flow_snapshots (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    snapshot_date   TEXT NOT NULL,
+    kind            TEXT NOT NULL,
+    window          TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    rank            INTEGER NOT NULL,
+    change_pct      REAL,
+    net_inflow_yi   REAL,
+    main_inflow_pct REAL,
+    leader_inflow_stock TEXT,
+    as_of           TEXT NOT NULL,
+    created_at      TEXT NOT NULL,
+    UNIQUE (snapshot_date, kind, window, name)
+);
+CREATE INDEX IF NOT EXISTS ix_sector_snap_date_kind_window
+    ON sector_flow_snapshots (snapshot_date DESC, kind, window);
+CREATE INDEX IF NOT EXISTS ix_sector_snap_name
+    ON sector_flow_snapshots (name, kind, window, snapshot_date DESC);
+
+-- AI 板块主线分析历史（POST /api/llm/chat/analyze/sectors 一次落一条）
+CREATE TABLE IF NOT EXISTS sector_analysis_history (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    as_of           TEXT NOT NULL,
+    main_theme      TEXT,
+    payload         TEXT NOT NULL,
+    tokens_in       INTEGER,
+    tokens_out      INTEGER,
+    cost_yuan       REAL,
+    created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_sector_analysis_created
+    ON sector_analysis_history (created_at DESC);
+
 -- AI 个股分析历史（每次成功调 POST /api/llm/chat/analyze 落一条）
 -- payload 存完整 StockAnalysis JSON，code/name/sentiment_score 等字段
 -- 解构出来用于列表快速展示。
@@ -562,6 +598,249 @@ class SessionStore:
         with self._lock, self._connect() as conn:
             cur = conn.execute(
                 "DELETE FROM stock_analysis_history WHERE id = ?",
+                (analysis_id,),
+            )
+            return (cur.rowcount or 0) > 0
+
+    # ------------------------------------------------------------------ #
+    # 板块资金流快照
+    # ------------------------------------------------------------------ #
+    def save_sector_snapshots(
+        self,
+        *,
+        snapshot_date: str,
+        kind: str,
+        window: str,
+        as_of: str,
+        items: list[dict[str, Any]],
+    ) -> int:
+        """批量入库一日一窗口的全部板块；同 (date,kind,window,name) 覆盖.
+
+        :returns: 写入行数
+        """
+        now = self._now()
+        rows: list[tuple[Any, ...]] = []
+        for rank_0based, it in enumerate(items):
+            rows.append((
+                snapshot_date,
+                kind,
+                window,
+                str(it.get("name", "")),
+                rank_0based + 1,
+                it.get("change_pct"),
+                it.get("net_inflow_yi"),
+                it.get("main_inflow_pct"),
+                it.get("leader_inflow_stock"),
+                as_of,
+                now,
+            ))
+        if not rows:
+            return 0
+        with self._lock, self._connect() as conn:
+            conn.executemany(
+                "INSERT INTO sector_flow_snapshots("
+                "snapshot_date, kind, window, name, rank, change_pct, "
+                "net_inflow_yi, main_inflow_pct, leader_inflow_stock, "
+                "as_of, created_at"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(snapshot_date, kind, window, name) DO UPDATE SET "
+                "rank=excluded.rank, change_pct=excluded.change_pct, "
+                "net_inflow_yi=excluded.net_inflow_yi, "
+                "main_inflow_pct=excluded.main_inflow_pct, "
+                "leader_inflow_stock=excluded.leader_inflow_stock, "
+                "as_of=excluded.as_of, created_at=excluded.created_at",
+                rows,
+            )
+        return len(rows)
+
+    def list_sector_history(
+        self,
+        *,
+        name: str,
+        kind: str,
+        window: str = "today",
+        days: int = 20,
+    ) -> list[dict[str, Any]]:
+        """单板块历史快照（按 snapshot_date 升序，适合画折线）."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT snapshot_date, rank, change_pct, net_inflow_yi, "
+                "main_inflow_pct, leader_inflow_stock, as_of "
+                "FROM sector_flow_snapshots "
+                "WHERE name = ? AND kind = ? AND window = ? "
+                "ORDER BY snapshot_date DESC LIMIT ?",
+                (name, kind, window, max(1, days)),
+            ).fetchall()
+        # 反转成升序方便画图
+        return [
+            {
+                "snapshot_date": str(r["snapshot_date"]),
+                "rank": int(r["rank"]) if r["rank"] is not None else None,
+                "change_pct": r["change_pct"],
+                "net_inflow_yi": r["net_inflow_yi"],
+                "main_inflow_pct": r["main_inflow_pct"],
+                "leader_inflow_stock": r["leader_inflow_stock"],
+                "as_of": str(r["as_of"]),
+            }
+            for r in reversed(rows)
+        ]
+
+    def list_sector_rotation(
+        self,
+        *,
+        kind: str = "industry",
+        window: str = "today",
+        baseline_days_ago: int = 5,
+        top: int = 10,
+    ) -> dict[str, Any]:
+        """轮动雷达：今日 rank vs N 天前 rank，找排名变化最大的板块.
+
+        - ``rising``: rank 下降最多（数字变小 = 排名变好）
+        - ``falling``: rank 上升最多（数字变大 = 排名变差）
+        """
+        with self._connect() as conn:
+            latest_date_row = conn.execute(
+                "SELECT MAX(snapshot_date) AS d FROM sector_flow_snapshots "
+                "WHERE kind = ? AND window = ?",
+                (kind, window),
+            ).fetchone()
+            latest = latest_date_row["d"] if latest_date_row else None
+            if not latest:
+                return {
+                    "kind": kind, "window": window,
+                    "latest_date": None, "baseline_date": None,
+                    "rising": [], "falling": [],
+                }
+            # 拿不到精确"5 个交易日前"，用 baseline = 当前日 - N 天 之前的
+            # 最大 snapshot_date 作近似
+            baseline_row = conn.execute(
+                "SELECT MAX(snapshot_date) AS d FROM sector_flow_snapshots "
+                "WHERE kind = ? AND window = ? "
+                "AND snapshot_date <= date(?, ?)",
+                (kind, window, latest, f"-{baseline_days_ago} days"),
+            ).fetchone()
+            baseline = baseline_row["d"] if baseline_row else None
+            if not baseline or baseline == latest:
+                return {
+                    "kind": kind, "window": window,
+                    "latest_date": str(latest), "baseline_date": None,
+                    "rising": [], "falling": [],
+                }
+            # 同时拿两份快照，JOIN 计算 delta
+            rows = conn.execute(
+                "SELECT a.name AS name, a.rank AS rank_now, "
+                "b.rank AS rank_prev, a.change_pct AS change_pct, "
+                "a.net_inflow_yi AS net_inflow_yi "
+                "FROM sector_flow_snapshots a "
+                "JOIN sector_flow_snapshots b "
+                "  ON a.name = b.name AND a.kind = b.kind AND a.window = b.window "
+                "WHERE a.kind = ? AND a.window = ? "
+                "AND a.snapshot_date = ? AND b.snapshot_date = ?",
+                (kind, window, latest, baseline),
+            ).fetchall()
+        deltas = []
+        for r in rows:
+            rn = r["rank_now"]
+            rp = r["rank_prev"]
+            if rn is None or rp is None:
+                continue
+            deltas.append({
+                "name": str(r["name"]),
+                "rank_now": int(rn),
+                "rank_prev": int(rp),
+                "rank_delta": int(rn) - int(rp),  # 负值 = 上升
+                "change_pct": r["change_pct"],
+                "net_inflow_yi": r["net_inflow_yi"],
+            })
+        # 上升：rank_delta 最小（负且大）的 N 个
+        rising = sorted(deltas, key=lambda x: x["rank_delta"])[:top]
+        # 下降：rank_delta 最大（正且大）的 N 个
+        falling = sorted(deltas, key=lambda x: -x["rank_delta"])[:top]
+        return {
+            "kind": kind,
+            "window": window,
+            "latest_date": str(latest),
+            "baseline_date": str(baseline),
+            "rising": rising,
+            "falling": falling,
+        }
+
+    # ------------------------------------------------------------------ #
+    # AI 板块主线分析历史
+    # ------------------------------------------------------------------ #
+    def save_sector_analysis(self, payload: dict[str, Any]) -> int:
+        now = self._now()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO sector_analysis_history("
+                "as_of, main_theme, payload, tokens_in, tokens_out, "
+                "cost_yuan, created_at"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    str(payload.get("as_of", "")),
+                    payload.get("main_theme"),
+                    json.dumps(payload, ensure_ascii=False),
+                    payload.get("tokens_in"),
+                    payload.get("tokens_out"),
+                    payload.get("cost_yuan"),
+                    now,
+                ),
+            )
+            return int(cur.lastrowid or 0)
+
+    def list_sector_analysis(
+        self,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        with self._connect() as conn:
+            total_row = conn.execute(
+                "SELECT COUNT(*) AS n FROM sector_analysis_history"
+            ).fetchone()
+            rows = conn.execute(
+                "SELECT id, as_of, main_theme, tokens_in, tokens_out, "
+                "cost_yuan, created_at FROM sector_analysis_history "
+                "ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        items = [
+            {
+                "id": int(r["id"]),
+                "as_of": str(r["as_of"]),
+                "main_theme": r["main_theme"],
+                "tokens_in": r["tokens_in"],
+                "tokens_out": r["tokens_out"],
+                "cost_yuan": r["cost_yuan"],
+                "created_at": str(r["created_at"]),
+            }
+            for r in rows
+        ]
+        return items, int(total_row["n"])
+
+    def get_sector_analysis(self, analysis_id: int) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, payload, created_at FROM sector_analysis_history "
+                "WHERE id = ?",
+                (analysis_id,),
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            data = json.loads(str(row["payload"]))
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(data, dict):
+            return None
+        data["id"] = int(row["id"])
+        data["created_at"] = str(row["created_at"])
+        return data
+
+    def delete_sector_analysis(self, analysis_id: int) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM sector_analysis_history WHERE id = ?",
                 (analysis_id,),
             )
             return (cur.rowcount or 0) > 0

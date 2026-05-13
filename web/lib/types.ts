@@ -1312,3 +1312,104 @@ export interface StockAnalysisHistoryDetail extends StockAnalysis {
   id: number;
   created_at: string;
 }
+
+
+// ====================================================================== //
+// 板块资金流（GET /api/market/sectors/*）
+// ====================================================================== //
+
+export type SectorKind = "industry" | "concept";
+export type SectorWindow = "today" | "5d" | "10d";
+
+export interface SectorFlowItem {
+  name: string;
+  change_pct: number | null;
+  net_inflow_yi: number | null;
+  main_inflow_pct: number | null;
+  leader_inflow_stock: string | null;
+}
+
+export interface SectorFlowResponse {
+  as_of: string;
+  kind: SectorKind;
+  window: SectorWindow;
+  total_count: number;
+  items: SectorFlowItem[];
+  source: string;
+  error?: string;
+  raw_cols?: string[];
+}
+
+export interface SectorHistoryPoint {
+  snapshot_date: string;
+  rank: number | null;
+  change_pct: number | null;
+  net_inflow_yi: number | null;
+  main_inflow_pct: number | null;
+  leader_inflow_stock: string | null;
+  as_of: string;
+}
+
+export interface SectorHistoryResponse {
+  name: string;
+  kind: SectorKind;
+  window: SectorWindow;
+  items: SectorHistoryPoint[];
+  total: number;
+}
+
+export interface SectorRotationItem {
+  name: string;
+  rank_now: number;
+  rank_prev: number;
+  /** 负值 = 排名上升 */
+  rank_delta: number;
+  change_pct: number | null;
+  net_inflow_yi: number | null;
+}
+
+export interface SectorRotationResponse {
+  kind: SectorKind;
+  window: SectorWindow;
+  latest_date: string | null;
+  baseline_date: string | null;
+  rising: SectorRotationItem[];
+  falling: SectorRotationItem[];
+}
+
+export interface SectorBrief {
+  name: string;
+  reason: string;
+}
+
+export interface SectorLandscapeAnalysis {
+  as_of: string;
+  main_theme: string;
+  narrative_md: string;
+  supporting_sectors: SectorBrief[];
+  weakening_sectors: SectorBrief[];
+  rising_sectors: SectorBrief[];
+  risk_alerts: string[];
+  confidence: number;
+  provider: string;
+  tokens_in: number;
+  tokens_out: number;
+  cost_yuan: number;
+  /** 落历史库后回填 */
+  id?: number;
+}
+
+export interface SectorAnalysisHistoryItem {
+  id: number;
+  as_of: string;
+  main_theme: string | null;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  cost_yuan: number | null;
+  created_at: string;
+}
+
+export interface SectorAnalysisHistoryDetail extends SectorLandscapeAnalysis {
+  id: number;
+  created_at: string;
+}

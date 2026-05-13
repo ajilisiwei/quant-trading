@@ -50,6 +50,7 @@ from api.routers import (
     reports,
     research,
     risk,
+    sectors,
     settings as settings_router,
     signals,
     strategies,
@@ -214,6 +215,7 @@ def create_app() -> FastAPI:
     app.include_router(system_router.router)
     app.include_router(risk.router)
     app.include_router(market.router)
+    app.include_router(sectors.router)
     app.include_router(strategies.router)
     app.include_router(signals.router)
     app.include_router(backtest.router)

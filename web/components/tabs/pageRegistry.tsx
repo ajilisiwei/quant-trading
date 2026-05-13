@@ -13,6 +13,7 @@ import {
   Briefcase,
   MessageSquare,
   Wand2,
+  Waves,
   type LucideIcon,
 } from "lucide-react";
 
@@ -56,6 +57,12 @@ export const PAGE_REGISTRY: Record<string, PageMeta> = {
     title: "行情",
     icon: TrendingUp,
     Component: lazy(() => import("@/components/pages/MarketPage")),
+  },
+  "/sectors": {
+    href: "/sectors",
+    title: "板块资金",
+    icon: Waves,
+    Component: lazy(() => import("@/components/pages/SectorFlowPage")),
   },
   "/research": {
     href: "/research",
