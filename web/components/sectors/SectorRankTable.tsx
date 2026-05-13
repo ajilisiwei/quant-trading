@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -23,6 +23,10 @@ import {
   SectionSkeleton,
 } from "@/components/domain/States";
 import { SortableTh, useSortable } from "@/components/market-brief/sortable";
+import {
+  Pagination,
+  type PageSize,
+} from "@/components/domain/Pagination";
 import { SectorHistoryChart } from "./SectorHistoryChart";
 
 interface Props {
@@ -47,7 +51,10 @@ type SortKey =
  * - 行可点击展开 SectorHistoryChart（取该板块 snapshot 历史）
  * - 顶部：来源标签 / as_of / 刷新；降级时显示 warn 提示条
  */
-export function SectorRankTable({ kind, window, top = 30 }: Props) {
+// 数据小（最多 ~86 行），一次拉全在客户端排序 + 分页，切页无网络开销
+const FETCH_TOP = 100;
+
+export function SectorRankTable({ kind, window, top = FETCH_TOP }: Props) {
   const q = useQuery({
     queryKey: ["sectors", "hot", kind, window, top],
     queryFn: () =>
@@ -58,6 +65,8 @@ export function SectorRankTable({ kind, window, top = 30 }: Props) {
     staleTime: 30_000,
   });
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  const [size, setSize] = useState<PageSize>(20);
 
   const degraded = !!q.data?.degraded;
   const rawItems = useMemo(() => {
@@ -82,6 +91,18 @@ export function SectorRankTable({ kind, window, top = 30 }: Props) {
       leader: (r) => r.leader_inflow_stock,
     },
     null, // 默认无排序状态 → 保持后端原顺序
+  );
+
+  // 数据集/排序/页大小变化时把页码 reset 到第一页，避免越界空白
+  useEffect(() => {
+    setPage(0);
+  }, [kind, window, size, sort]);
+
+  const total = sorted.length;
+  const totalPages = Math.max(1, Math.ceil(total / size));
+  const pagedRows = useMemo(
+    () => sorted.slice(page * size, (page + 1) * size),
+    [sorted, page, size],
   );
 
   return (
@@ -135,94 +156,121 @@ export function SectorRankTable({ kind, window, top = 30 }: Props) {
         </div>
       )}
 
-      <div className="p-2">
-        {q.isLoading && <SectionSkeleton height={160} />}
-        {q.error && <ErrorBanner error={q.error as Error} />}
-        {q.data?.error && !q.data.degraded && (
-          <div className="mono text-[11px] text-down px-2 py-2">
-            数据源错误：{q.data.error}
-          </div>
-        )}
-        {q.data && rawItems.length === 0 && !q.data.error && (
+      {q.isLoading && (
+        <div className="p-2">
+          <SectionSkeleton height={160} />
+        </div>
+      )}
+      {q.error && (
+        <div className="p-2">
+          <ErrorBanner error={q.error as Error} />
+        </div>
+      )}
+      {q.data?.error && !q.data.degraded && (
+        <div className="mono text-[11px] text-down px-3 py-2">
+          数据源错误：{q.data.error}
+        </div>
+      )}
+      {q.data && rawItems.length === 0 && !q.data.error && (
+        <div className="p-2">
           <EmptyState
             title="暂无数据"
             description="可能是 AKShare 端点返回空"
           />
-        )}
-        {rawItems.length > 0 && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-[12px]">
-              <thead>
-                <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
-                  <SortableTh
-                    sortKey="rank_orig"
-                    label="#"
-                    align="right"
-                    state={sort}
-                    onToggle={toggle}
-                    className="w-12"
+        </div>
+      )}
+
+      {/* 滚动容器：表头不固定，整表可滚；max-h 跟随视口（参考 AccountPage 740/540） */}
+      {rawItems.length > 0 && (
+        <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-420px)] min-h-[300px]">
+          <table className="w-full text-[12px]">
+            <thead>
+              <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
+                <SortableTh
+                  sortKey="rank_orig"
+                  label="#"
+                  align="right"
+                  state={sort}
+                  onToggle={toggle}
+                  className="w-12"
+                />
+                <SortableTh
+                  sortKey="name"
+                  label="板块"
+                  align="left"
+                  state={sort}
+                  onToggle={toggle}
+                />
+                <SortableTh
+                  sortKey="change_pct"
+                  label="涨跌"
+                  align="right"
+                  state={sort}
+                  onToggle={toggle}
+                />
+                <SortableTh
+                  sortKey="flow"
+                  label={degraded ? "成交额(亿)" : "净流入(亿)"}
+                  align="right"
+                  state={sort}
+                  onToggle={toggle}
+                />
+                <SortableTh
+                  sortKey="main_inflow_pct"
+                  label="主力%"
+                  align="right"
+                  state={sort}
+                  onToggle={toggle}
+                />
+                <SortableTh
+                  sortKey="leader"
+                  label={degraded ? "领涨股" : "主流入股"}
+                  align="left"
+                  state={sort}
+                  onToggle={toggle}
+                />
+                <th className="w-6 px-2" aria-hidden />
+              </tr>
+            </thead>
+            <tbody>
+              {pagedRows.map((it) => {
+                const isOpen = expanded === it.name;
+                return (
+                  <SectorRow
+                    key={it.name}
+                    rank={it._rank}
+                    item={it}
+                    isOpen={isOpen}
+                    onToggle={() =>
+                      setExpanded(isOpen ? null : it.name)
+                    }
+                    kind={kind}
+                    window={window}
+                    degraded={degraded}
                   />
-                  <SortableTh
-                    sortKey="name"
-                    label="板块"
-                    align="left"
-                    state={sort}
-                    onToggle={toggle}
-                  />
-                  <SortableTh
-                    sortKey="change_pct"
-                    label="涨跌"
-                    align="right"
-                    state={sort}
-                    onToggle={toggle}
-                  />
-                  <SortableTh
-                    sortKey="flow"
-                    label={degraded ? "成交额(亿)" : "净流入(亿)"}
-                    align="right"
-                    state={sort}
-                    onToggle={toggle}
-                  />
-                  <SortableTh
-                    sortKey="main_inflow_pct"
-                    label="主力%"
-                    align="right"
-                    state={sort}
-                    onToggle={toggle}
-                  />
-                  <SortableTh
-                    sortKey="leader"
-                    label={degraded ? "领涨股" : "主流入股"}
-                    align="left"
-                    state={sort}
-                    onToggle={toggle}
-                  />
-                  <th className="w-6 px-2" aria-hidden />
-                </tr>
-              </thead>
-              <tbody>
-                {sorted.map((it) => {
-                  const isOpen = expanded === it.name;
-                  return (
-                    <SectorRow
-                      key={it.name}
-                      rank={it._rank}
-                      item={it}
-                      isOpen={isOpen}
-                      onToggle={() =>
-                        setExpanded(isOpen ? null : it.name)
-                      }
-                      kind={kind}
-                      window={window}
-                      degraded={degraded}
-                    />
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {rawItems.length > 0 && (
+        <div className="px-3 py-2 border-t border-line-subtle">
+          <Pagination
+            pageIndex={page}
+            pageSize={size}
+            total={total}
+            totalPages={totalPages}
+            isFetching={q.isFetching}
+            onPageChange={setPage}
+            onPageSizeChange={(s) => {
+              setSize(s);
+              setPage(0);
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }

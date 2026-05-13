@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDownRight, ArrowUpRight, RefreshCcw } from "lucide-react";
 import { api } from "@/lib/api";
@@ -17,8 +17,13 @@ import {
   SectionSkeleton,
 } from "@/components/domain/States";
 import { SortableTh, useSortable } from "@/components/market-brief/sortable";
+import {
+  Pagination,
+  type PageSize,
+} from "@/components/domain/Pagination";
 
 type RotSortKey = "rank_delta" | "name" | "rank_now" | "change_pct" | "net_inflow_yi";
+const ROT_PAGE_SIZE_OPTIONS = [10, 20, 50] as const;
 
 interface Props {
   kind: SectorKind;
@@ -39,7 +44,7 @@ export function SectorRotationPanel({ kind, window }: Props) {
     queryKey: ["sectors", "rotation", kind, window, baseline],
     queryFn: () =>
       api<SectorRotationResponse>(
-        `/api/market/sectors/rotation?kind=${kind}&window=${window}&baseline_days_ago=${baseline}&top=15`,
+        `/api/market/sectors/rotation?kind=${kind}&window=${window}&baseline_days_ago=${baseline}&top=30`,
       ),
     staleTime: 60_000,
   });
@@ -154,6 +159,21 @@ function RotationTable({
     { key: "rank_delta", dir: defaultDir },
   );
 
+  const [page, setPage] = useState(0);
+  const [size, setSize] = useState<PageSize>(
+    10 as unknown as PageSize, // 10 不在默认 PAGE_SIZE_OPTIONS 里，但传给自定义 pageSizeOptions
+  );
+  useEffect(() => {
+    setPage(0);
+  }, [items, sort, size]);
+
+  const total = sorted.length;
+  const totalPages = Math.max(1, Math.ceil(total / size));
+  const pagedRows = useMemo(
+    () => sorted.slice(page * size, (page + 1) * size),
+    [sorted, page, size],
+  );
+
   return (
     <div className="border border-line-subtle">
       <div
@@ -164,13 +184,15 @@ function RotationTable({
       >
         {icon}
         {title}
+        <span className="text-ink-tertiary ml-auto">{total} 条</span>
       </div>
       {items.length === 0 ? (
         <div className="px-3 py-3 mono text-[11px] text-ink-tertiary">
           无数据
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <>
+        <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-500px)] min-h-[240px]">
           <table className="w-full text-[12px]">
             <thead>
               <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
@@ -213,7 +235,7 @@ function RotationTable({
               </tr>
             </thead>
             <tbody>
-              {sorted.map((it) => {
+              {pagedRows.map((it) => {
                 const delta = it.rank_delta;
                 const inflow = it.net_inflow_yi;
                 const chg = it.change_pct;
@@ -262,6 +284,21 @@ function RotationTable({
             </tbody>
           </table>
         </div>
+        <div className="px-2 py-2 border-t border-line-subtle">
+          <Pagination
+            pageIndex={page}
+            pageSize={size}
+            total={total}
+            totalPages={totalPages}
+            onPageChange={setPage}
+            onPageSizeChange={(s) => {
+              setSize(s);
+              setPage(0);
+            }}
+            pageSizeOptions={ROT_PAGE_SIZE_OPTIONS}
+          />
+        </div>
+        </>
       )}
     </div>
   );
