@@ -11,6 +11,9 @@ import type {
   LLMUsage,
   ListResult,
   QAResponse,
+  StockAnalysis,
+  StockAnalysisHistoryDetail,
+  StockAnalysisHistoryItem,
   ToolInvocation,
 } from "@/lib/types";
 import { PageHeader } from "@/components/domain/PageHeader";
@@ -24,6 +27,7 @@ import { useConfirm } from "@/components/ui/ConfirmProvider";
 import { StockAnalysisCard } from "@/components/market/StockAnalysisCard";
 import { StockNewsList } from "@/components/market/StockNewsList";
 import { StockFinancialsTable } from "@/components/market/StockFinancialsTable";
+import { AnalysisHistoryList } from "@/components/market/AnalysisHistoryList";
 import { StockCodeInput } from "@/components/domain/StockCodeInput";
 
 type TabId = "chat" | "analysis";
@@ -481,73 +485,124 @@ function EmptyHint({ onPick }: { onPick: (q: string) => void }) {
 export type { ToolInvocation };
 
 // ─────────────────────────────────────────────────────────── //
-// 结构化分析 section —— 输入 A 股代码 / 名称 → 自动产出
-// 情绪/操作/趋势/狙击点位/风险/利好/技术筹码 + 资讯公告 + 财报
+// 结构化分析 section —— 双栏：左历史列表 / 右搜索 + 结果
 // ─────────────────────────────────────────────────────────── //
 function AnalyzeStockSection() {
+  const qc = useQueryClient();
   const [query, setQuery] = useState("");
   const [activeCode, setActiveCode] = useState<string | null>(null);
   const [activeName, setActiveName] = useState<string | null>(null);
+  // 历史快照模式：传入 snapshot 后卡片直接展示该记录，不发请求
+  const [historyId, setHistoryId] = useState<number | null>(null);
+  const [historySnapshot, setHistorySnapshot] = useState<StockAnalysis | null>(
+    null,
+  );
+  const [historyCreatedAt, setHistoryCreatedAt] = useState<string | null>(null);
 
-  const open = (code: string, name?: string) => {
+  // 用户主动发起一只标的分析（搜索选中 / 回车）：清空历史快照，进入实时模式
+  const openLive = (code: string, name?: string) => {
     setActiveCode(code);
     setActiveName(name ?? null);
+    setHistoryId(null);
+    setHistorySnapshot(null);
+    setHistoryCreatedAt(null);
+    setQuery(code);
   };
 
-  // 用户手输 6 位代码不点建议项时，按 Enter 直接挂载（StockCodeInput
-  // 在 dropdown 无建议时 Enter 是 no-op，所以这里包一层）
-  const onKeyDownFallback = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key !== "Enter") return;
-    const c = query.trim();
-    if (/^\d{6}$/.test(c) && c !== activeCode) {
-      e.preventDefault();
-      open(c);
+  // 点击历史条目：先用列表里的轻量信息占位，再异步拉完整 payload
+  const openHistory = async (item: StockAnalysisHistoryItem) => {
+    setActiveCode(item.code);
+    setActiveName(item.name);
+    setHistoryId(item.id);
+    setQuery(item.code);
+    setHistorySnapshot(null);
+    setHistoryCreatedAt(item.created_at);
+    try {
+      const detail = await qc.fetchQuery({
+        queryKey: ["llm", "analyze-history", "detail", item.id],
+        queryFn: () =>
+          api<StockAnalysisHistoryDetail>(
+            `/api/llm/chat/analyze/history/${item.id}`,
+          ),
+        staleTime: 5 * 60_000,
+      });
+      // 用户可能在拉详情的间隙又切走了，做一次防抖：仅当当前还停在这条 id 上才赋值
+      setHistoryId((curr) => {
+        if (curr === item.id) {
+          setHistorySnapshot(detail);
+          setHistoryCreatedAt(detail.created_at);
+        }
+        return curr;
+      });
+    } catch (e) {
+      // 拉详情失败：降级为实时模式（用 code 重新跑分析）
+      setHistoryId(null);
     }
   };
 
-  return (
-    <Frame
-      title="AI 个股分析"
-      meta={
-        activeCode
-          ? activeName
-            ? `${activeCode} · ${activeName}`
-            : activeCode
-          : "输入代码或名称自动生成报告"
-      }
-    >
-      <div
-        className="px-3 pt-3 pb-3 flex flex-wrap items-center gap-2 border-b border-line-subtle"
-        onKeyDown={onKeyDownFallback}
-      >
-        <StockCodeInput
-          value={query}
-          onChange={setQuery}
-          onSelect={(s) => open(s.code, s.name)}
-          placeholder="代码或名称 · 例 600506 / 茅台"
-          className="w-56 relative"
-          inputClassName="w-full h-7 px-2 mono text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-tertiary"
-        />
-        <span className="mono text-[10.5px] text-ink-tertiary ml-2">
-          ↑/↓ 选中 · 回车确认 · 选中后自动生成
-        </span>
-      </div>
+  // 用户手输 6 位代码不点建议项时，按 Enter 直接进入实时模式
+  const onKeyDownFallback = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "Enter") return;
+    const c = query.trim();
+    if (/^\d{6}$/.test(c) && (c !== activeCode || historyId !== null)) {
+      e.preventDefault();
+      openLive(c);
+    }
+  };
 
-      <div className="p-2 space-y-3">
-        {activeCode ? (
-          <>
-            <StockAnalysisCard code={activeCode} autoRun />
-            <StockNewsList code={activeCode} />
-            <StockFinancialsTable code={activeCode} />
-          </>
-        ) : (
-          <div className="px-3 py-6 mono text-[11.5px] text-ink-tertiary">
-            输入股票代码或名称（如 600519 / 茅台），自动基于 K 线 + 多因子评分
-            + 7 日新闻生成『情绪指数 / 操作建议 / 趋势预测 / 4 个狙击点位
-            / 风险提示 / 利好催化』，并附最新资讯公告与近 4 期财报核心指标。
-          </div>
-        )}
-      </div>
-    </Frame>
+  const titleMeta = activeCode
+    ? activeName
+      ? `${activeCode} · ${activeName}${historyId ? " · 历史" : ""}`
+      : `${activeCode}${historyId ? " · 历史" : ""}`
+    : "输入代码或名称自动生成报告";
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] gap-4 min-h-[500px]">
+      {/* 左：历史分析列表 */}
+      <AnalysisHistoryList activeId={historyId} onSelect={openHistory} />
+
+      {/* 右：搜索 + 结果 */}
+      <Frame title="AI 个股分析" meta={titleMeta}>
+        <div
+          className="px-3 pt-3 pb-3 flex flex-wrap items-center gap-2 border-b border-line-subtle"
+          onKeyDown={onKeyDownFallback}
+        >
+          <StockCodeInput
+            value={query}
+            onChange={setQuery}
+            onSelect={(s) => openLive(s.code, s.name)}
+            placeholder="代码或名称 · 例 600506 / 茅台"
+            className="w-56 relative"
+            inputClassName="w-full h-7 px-2 mono text-[12px] bg-base border border-line-subtle text-ink-primary focus:outline-none focus:border-accent placeholder:text-ink-tertiary"
+          />
+          <span className="mono text-[10.5px] text-ink-tertiary ml-2">
+            ↑/↓ 选中 · 回车确认 · 选中后自动生成 · 左侧可回看历史
+          </span>
+        </div>
+
+        <div className="p-2 space-y-3">
+          {activeCode ? (
+            <>
+              <StockAnalysisCard
+                key={historyId ? `h${historyId}` : `live-${activeCode}`}
+                code={activeCode}
+                autoRun={!historyId}
+                snapshot={historySnapshot}
+                snapshotCreatedAt={historyCreatedAt}
+              />
+              <StockNewsList code={activeCode} />
+              <StockFinancialsTable code={activeCode} />
+            </>
+          ) : (
+            <div className="px-3 py-6 mono text-[11.5px] text-ink-tertiary">
+              输入股票代码或名称（如 600519 / 茅台），自动基于 K 线 + 多因子评分
+              + 7 日新闻生成『情绪指数 / 操作建议 / 趋势预测 / 4 个狙击点位
+              / 风险提示 / 利好催化』，并附最新资讯公告与近 4 期财报核心指标。
+              已分析过的标的会出现在左侧历史列表，可快速回看。
+            </div>
+          )}
+        </div>
+      </Frame>
+    </div>
   );
 }

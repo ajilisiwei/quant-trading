@@ -1284,3 +1284,31 @@ export interface StockFinancials {
   items: StockFinancialPeriod[];
   source: string;
 }
+
+
+// ====================================================================== //
+// AI 个股分析历史（GET /api/llm/chat/analyze/history）
+// ====================================================================== //
+
+/** 列表项（不含完整 payload，只保留首屏需要的字段） */
+export interface StockAnalysisHistoryItem {
+  id: number;
+  code: string;
+  name: string | null;
+  as_of: string;
+  sentiment_score: number | null;
+  sentiment_label: StockSentimentLabel | null;
+  operation: StockOperation | null;
+  trend: StockTrend | null;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  cost_yuan: number | null;
+  /** ISO datetime (UTC) */
+  created_at: string;
+}
+
+/** 详情：完整 StockAnalysis + 历史元数据 */
+export interface StockAnalysisHistoryDetail extends StockAnalysis {
+  id: number;
+  created_at: string;
+}

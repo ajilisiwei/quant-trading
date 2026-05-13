@@ -112,7 +112,63 @@ def analyze(
         raise APIError(f"LLM provider 错误: {exc}", code=Code.TASK_FAILED) from exc
     except ValueError as exc:
         raise APIError(str(exc), code=Code.BAD_REQUEST) from exc
-    return success(analysis.model_dump())
+
+    payload = analysis.model_dump()
+    # 落历史库（失败不阻断响应：仅写日志）。后续可通过
+    # GET /chat/analyze/history 列表回看。
+    try:
+        store = get_session_store()
+        record_id = store.save_analysis(payload)
+        payload["id"] = record_id
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("save_analysis(%s) 失败: %s", code, exc)
+    return success(payload)
+
+
+# ---------------------------------------------------------------------- #
+# /chat/analyze/history —— 历史记录列表 / 详情 / 删除
+# ---------------------------------------------------------------------- #
+@router.get(
+    "/chat/analyze/history",
+    response_model=Envelope,
+    summary="个股分析历史（分页）",
+)
+def list_analysis_history(
+    code: str | None = Query(None, min_length=6, max_length=6),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> Envelope:
+    """按 ``created_at DESC`` 列表；可按 ``code`` 过滤."""
+    if code is not None and not (code.isdigit() and len(code) == 6):
+        raise APIError("code 需为 6 位数字", code=Code.INVALID_INPUT)
+    store = get_session_store()
+    items, total = store.list_analysis_history(code=code, limit=limit, offset=offset)
+    return success({"items": items, "total": total, "limit": limit, "offset": offset})
+
+
+@router.get(
+    "/chat/analyze/history/{analysis_id}",
+    response_model=Envelope,
+    summary="个股分析历史详情（完整 StockAnalysis payload）",
+)
+def get_analysis_history(analysis_id: int) -> Envelope:
+    store = get_session_store()
+    data = store.get_analysis(analysis_id)
+    if data is None:
+        raise APIError(f"未找到分析记录 id={analysis_id}", code=Code.NOT_FOUND)
+    return success(data)
+
+
+@router.delete(
+    "/chat/analyze/history/{analysis_id}",
+    response_model=Envelope,
+    summary="删除个股分析历史",
+)
+def delete_analysis_history(analysis_id: int) -> Envelope:
+    store = get_session_store()
+    if not store.delete_analysis(analysis_id):
+        raise APIError(f"未找到分析记录 id={analysis_id}", code=Code.NOT_FOUND)
+    return success({"id": analysis_id, "deleted": True})
 
 
 # ---------------------------------------------------------------------- #
