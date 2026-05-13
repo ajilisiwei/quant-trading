@@ -163,6 +163,8 @@ export interface WatchlistItem {
   code: string;
   name: string;
   market: string;
+  /** 所属板块/行业；后端会 lazy 从 AKShare 回填，可能为空 */
+  sector?: string;
 }
 
 export interface TickerItem {
@@ -186,6 +188,8 @@ export interface CachedStock {
   code: string;
   /** 名称（来自 AKShare 名册或 watchlist 配置；都没有时为空字符串） */
   name: string;
+  /** 所属板块/行业；后端按需从 AKShare 拉取，可能为空 */
+  sector?: string;
   rows: number;
   last_close: number;
   last_date: string;

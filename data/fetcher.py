@@ -360,3 +360,61 @@ def fetch_kline(
         end_datetime=end_dt,
         adjust=adjust,
     )
+
+
+# ---------------------------------------------------------------------- #
+# 个股『所属行业』(stock_individual_info_em) — 进程级 TTL 缓存
+# ---------------------------------------------------------------------- #
+# AKShare stock_individual_info_em(symbol=code) 返回的 DataFrame
+# 含 [item, value] 双列，item 含『行业』『所属行业』等字段。
+# 该接口在 macOS 多线程下不安全（mini_racer 死锁），调用方须同步调用。
+_INDUSTRY_CACHE: dict[str, tuple[str, float]] = {}
+_INDUSTRY_TTL_SEC: float = 24 * 3600  # 24h
+
+
+def fetch_stock_industry(code: str) -> str:
+    """从 akshare stock_individual_info_em 取『所属行业』.
+
+    Args:
+        code: 6 位 A 股代码（如 "600519"）；不合法则返回空串。
+
+    Returns:
+        行业名（如 "酿酒行业"）；任何失败 / 解析不到都返回 ""。
+
+    Note:
+        - 进程级 TTL=24h 内存缓存，避免对同一 code 反复请求。
+        - 永不抛异常 — 调用方可放心在循环中调用。
+    """
+    if not isinstance(code, str) or not code.isdigit() or len(code) != 6:
+        return ""
+    now = time.time()
+    hit = _INDUSTRY_CACHE.get(code)
+    if hit is not None and (now - hit[1]) < _INDUSTRY_TTL_SEC:
+        return hit[0]
+    industry = ""
+    try:
+        df = ak.stock_individual_info_em(symbol=code)
+        if df is not None and not df.empty:
+            cols = list(df.columns)
+            if "item" in cols and "value" in cols:
+                kv = df[["item", "value"]]
+            else:
+                kv = df.iloc[:, :2]
+                kv.columns = ["item", "value"]
+            kv_map = {str(r["item"]): r["value"] for _, r in kv.iterrows()}
+            raw = kv_map.get("行业") or kv_map.get("所属行业") or ""
+            if raw is not None and not (
+                isinstance(raw, float) and pd.isna(raw)
+            ):
+                industry = str(raw).strip()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("fetch_stock_industry(%s) 失败: %s", code, exc)
+        industry = ""
+    # 哪怕拉到空串也缓存，避免坏码反复打 AKShare
+    _INDUSTRY_CACHE[code] = (industry, now)
+    return industry
+
+
+def reset_industry_cache() -> None:
+    """测试 fixture 用 — 清空 industry 缓存."""
+    _INDUSTRY_CACHE.clear()

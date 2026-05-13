@@ -396,6 +396,9 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
                           <th className="label-caps text-left py-2 font-medium">
                             名称
                           </th>
+                          <th className="label-caps text-left py-2 font-medium w-[120px]">
+                            板块
+                          </th>
                           <th className="label-caps text-left py-2 font-medium w-[110px]">
                             市场
                           </th>
@@ -521,6 +524,9 @@ function SortableWatchRow({
         ) : (
           "—"
         )}
+      </td>
+      <td className="text-ink-secondary truncate pr-2 w-[120px]">
+        {item.sector || <span className="text-ink-tertiary">—</span>}
       </td>
       <td className="mono text-[10.5px] text-ink-tertiary">{item.market}</td>
       <td className="pr-3">
@@ -1226,6 +1232,19 @@ function cachedCols(
       cell: (c) =>
         c.name ? (
           <StockLink code={c.code} name={c.name} show="name" />
+        ) : (
+          <span className="text-ink-tertiary">—</span>
+        ),
+    },
+    {
+      key: "sector",
+      header: "板块",
+      width: 120,
+      cell: (c) =>
+        c.sector ? (
+          <span className="text-ink-secondary truncate inline-block max-w-[110px]">
+            {c.sector}
+          </span>
         ) : (
           <span className="text-ink-tertiary">—</span>
         ),

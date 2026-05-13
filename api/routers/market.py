@@ -706,14 +706,22 @@ def list_cached_stocks(
     from data.stock_names import get_name_map
 
     name_map = get_name_map()
+    # _read_watchlist() 已 lazy 回填 sector；这里直接拿 (code → name, sector) 双映射
+    wl_items = _read_watchlist()
     watchlist_names = {
-        it["code"]: it.get("name") or ""
-        for it in _read_watchlist()
+        it["code"]: it.get("name") or "" for it in wl_items
+    }
+    watchlist_sectors = {
+        it["code"]: it.get("sector") or "" for it in wl_items
     }
 
     all_files = sorted(DAILY_DIR.glob("*.parquet"))
     total = len(all_files)
     page_files = all_files[offset : offset + limit]
+
+    # 仅对**当前页面 + 不在 watchlist sector**的代码同步拉一次行业，
+    # 利用 fetch_stock_industry 内置 24h TTL；空串也被缓存，不会反复请求。
+    from data.fetcher import fetch_stock_industry
 
     items: list[dict[str, Any]] = []
     for f in page_files:
@@ -732,10 +740,13 @@ def list_cached_stocks(
             last_close, last_date, row_count = 0.0, "", 0
         # 名称优先级：AKShare 全市场 > watchlist 配置 > 空
         name = name_map.get(code) or watchlist_names.get(code, "") or ""
+        # 板块优先级：watchlist 已知 > AKShare 拉取（24h 缓存） > 空
+        sector = watchlist_sectors.get(code, "") or fetch_stock_industry(code)
         items.append(
             {
                 "code": code,
                 "name": name,
+                "sector": sector,
                 "rows": row_count,
                 "last_close": last_close,
                 "last_date": last_date,
@@ -855,15 +866,48 @@ def _write_yaml(data: Any) -> None:
 
 
 def _read_watchlist() -> list[dict[str, Any]]:
-    """统一从 SQLite 读 watchlist；首次启动会自动从 ``config.yaml`` seed."""
+    """统一从 SQLite 读 watchlist；首次启动会自动从 ``config.yaml`` seed.
+
+    Side effect: 对 sector 为空且 market=ASHARE 的条目，**惰性**从 AKShare
+    拉行业并 update DB（只回填一次；下次直接读，不再请求）。失败/拿不到 → 留空。
+    """
     from data.watchlist_store import get_default_store
 
-    return [
-        {
-            "code": it["code"],
-            "name": it["name"],
-            "market": it["market"],
-            "sector": it["sector"],
-        }
-        for it in get_default_store().list_all()
-    ]
+    store = get_default_store()
+    raw = store.list_all()
+    items: list[dict[str, Any]] = []
+    for it in raw:
+        sector = it["sector"] or ""
+        if not sector and (it["market"] or "ASHARE").upper() == "ASHARE":
+            sector = _resolve_and_persist_sector(store, it["code"])
+        items.append(
+            {
+                "code": it["code"],
+                "name": it["name"],
+                "market": it["market"],
+                "sector": sector,
+            }
+        )
+    return items
+
+
+def _resolve_and_persist_sector(store: Any, code: str) -> str:
+    """为 ``code`` 从 AKShare 拉行业并写回 DB；失败容忍返回空串.
+
+    用进程级 TTL 缓存 (data.fetcher._INDUSTRY_CACHE) 避免重复请求；DB 持久化
+    保证 lazy 回填只发生一次。
+    """
+    try:
+        from data.fetcher import fetch_stock_industry
+
+        industry = fetch_stock_industry(code)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("fetch_stock_industry(%s) 异常: %s", code, exc)
+        return ""
+    if not industry:
+        return ""
+    try:
+        store.update(code, sector=industry)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("回填 sector 到 watchlist 失败 (%s): %s", code, exc)
+    return industry

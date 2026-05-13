@@ -79,6 +79,89 @@ def test_cached_stocks_list(
     assert "items" in data
 
 
+def test_watchlist_lazy_backfills_sector(
+    client: TestClient, auth_headers: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """空 sector 的条目首次 GET /watchlist 会从 AKShare 拉行业并写回 DB；
+    二次 GET DB 已有值，不再触发 AKShare 调用."""
+    from data import fetcher
+    from api.routers import market as market_router
+
+    fetcher.reset_industry_cache()
+
+    # 1) 添加一条 — sector 默认空串
+    resp = client.post(
+        "/api/market/watchlist",
+        json={"code": "600519", "name": "贵州茅台", "market": "ASHARE"},
+        headers=auth_headers,
+    )
+    assert resp.status_code == 200
+
+    # 2) 替换 _resolve_and_persist_sector：模拟『拉到行业 → 写回 DB』
+    calls: list[str] = []
+
+    def _fake_resolve(store, code: str) -> str:
+        calls.append(code)
+        store.update(code, sector="酿酒行业")
+        return "酿酒行业"
+
+    monkeypatch.setattr(
+        market_router, "_resolve_and_persist_sector", _fake_resolve
+    )
+
+    # 3) 首次 GET — 触发回填
+    resp = client.get("/api/market/watchlist", headers=auth_headers)
+    assert resp.status_code == 200
+    items = resp.json()["data"]["items"]
+    target = next(it for it in items if it["code"] == "600519")
+    assert target["sector"] == "酿酒行业"
+    assert calls == ["600519"]
+
+    # 4) 二次 GET — DB 已回填，不应再调用 _resolve
+    calls.clear()
+    resp = client.get("/api/market/watchlist", headers=auth_headers)
+    items = resp.json()["data"]["items"]
+    target = next(it for it in items if it["code"] == "600519")
+    assert target["sector"] == "酿酒行业"
+    assert calls == [], "DB 已回填后不应再次调用 _resolve_and_persist_sector"
+
+
+def test_cached_endpoint_returns_sector(
+    client: TestClient, auth_headers: dict, monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    """``/api/market/stocks/cached`` 返回项必须含 sector 字段."""
+    import pandas as pd
+    from api.routers import market as market_router
+    from data import fetcher
+
+    fetcher.reset_industry_cache()
+
+    # 写一个 fake parquet 到隔离 tmp_path/daily
+    daily_dir = tmp_path / "fake_daily"
+    daily_dir.mkdir()
+    pd.DataFrame(
+        {"date": ["2026-05-08"], "close": [1800.0]}
+    ).to_parquet(daily_dir / "600519.parquet")
+    monkeypatch.setattr(market_router, "DAILY_DIR", daily_dir)
+
+    # mock industry → "酿酒行业"（cached 端点内部会 fallback 到 fetch_stock_industry）
+    monkeypatch.setattr(
+        fetcher, "fetch_stock_industry", lambda code: "酿酒行业"
+    )
+    # 同时 patch 已 import 到 market_router 模块作用域以内的引用 — 端点内是
+    # `from data.fetcher import fetch_stock_industry`，新 import 会读取
+    # patch 后的属性
+    resp = client.get(
+        "/api/market/stocks/cached", headers=auth_headers
+    )
+    assert resp.status_code == 200
+    items = resp.json()["data"]["items"]
+    assert len(items) == 1
+    assert items[0]["code"] == "600519"
+    assert items[0]["sector"] == "酿酒行业"
+
+
 def test_stock_daily_not_found(
     client: TestClient, auth_headers: dict
 ) -> None:

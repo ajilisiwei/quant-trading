@@ -233,3 +233,87 @@ def test_fetch_code_name_rejects_unexpected_columns(
     with patch.object(fetcher.ak, "stock_info_a_code_name", return_value=bogus):
         with pytest.raises(RuntimeError, match="不符合预期"):
             fetcher._fetch_code_name()
+
+
+# ---------------------------------------------------------------------- #
+# fetch_stock_industry — 个股『所属行业』+ TTL 缓存
+# ---------------------------------------------------------------------- #
+class TestFetchStockIndustry:
+    @pytest.fixture(autouse=True)
+    def _clear_cache(self) -> None:
+        fetcher.reset_industry_cache()
+        yield
+        fetcher.reset_industry_cache()
+
+    @staticmethod
+    def _info_df(industry: str = "酿酒行业") -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "item": ["股票简称", "行业", "总市值"],
+                "value": ["贵州茅台", industry, 1.2e13],
+            }
+        )
+
+    def test_extracts_industry_from_item_value(self) -> None:
+        with patch.object(
+            fetcher.ak,
+            "stock_individual_info_em",
+            return_value=self._info_df("酿酒行业"),
+        ):
+            assert fetcher.fetch_stock_industry("600519") == "酿酒行业"
+
+    def test_uses_alt_key_suo_shu(self) -> None:
+        df = pd.DataFrame(
+            {"item": ["所属行业"], "value": ["银行"]}
+        )
+        with patch.object(
+            fetcher.ak, "stock_individual_info_em", return_value=df
+        ):
+            assert fetcher.fetch_stock_industry("000001") == "银行"
+
+    def test_invalid_code_returns_empty_no_call(self) -> None:
+        with patch.object(
+            fetcher.ak,
+            "stock_individual_info_em",
+            side_effect=AssertionError("不应被调用"),
+        ):
+            assert fetcher.fetch_stock_industry("abc") == ""
+            assert fetcher.fetch_stock_industry("12345") == ""
+            assert fetcher.fetch_stock_industry("") == ""
+
+    def test_akshare_failure_returns_empty(self) -> None:
+        with patch.object(
+            fetcher.ak,
+            "stock_individual_info_em",
+            side_effect=RuntimeError("blocked"),
+        ):
+            assert fetcher.fetch_stock_industry("600519") == ""
+
+    def test_ttl_cache_hits_on_second_call(self) -> None:
+        calls: list[str] = []
+
+        def _spy(symbol: str) -> pd.DataFrame:
+            calls.append(symbol)
+            return self._info_df("酿酒行业")
+
+        with patch.object(
+            fetcher.ak, "stock_individual_info_em", side_effect=_spy
+        ):
+            assert fetcher.fetch_stock_industry("600519") == "酿酒行业"
+            assert fetcher.fetch_stock_industry("600519") == "酿酒行业"
+        assert calls == ["600519"]  # 第二次走缓存，不再调 AKShare
+
+    def test_empty_dataframe_caches_empty(self) -> None:
+        calls: list[str] = []
+
+        def _spy(symbol: str) -> pd.DataFrame:
+            calls.append(symbol)
+            return pd.DataFrame()
+
+        with patch.object(
+            fetcher.ak, "stock_individual_info_em", side_effect=_spy
+        ):
+            assert fetcher.fetch_stock_industry("600519") == ""
+            assert fetcher.fetch_stock_industry("600519") == ""
+        # 空结果也要缓存，避免对坏码反复请求
+        assert calls == ["600519"]
