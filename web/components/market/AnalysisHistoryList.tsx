@@ -162,7 +162,6 @@ export function AnalysisHistoryList({ activeId, onSelect }: Props) {
               setPage(0);
             }}
             pageSizeOptions={PAGE_SIZE_OPTIONS}
-            compact
           />
         </div>
       )}

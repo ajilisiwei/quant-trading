@@ -18,13 +18,6 @@ interface Props {
   /** 自定义页面大小选项（默认 20/50/100） */
   pageSizeOptions?: readonly number[];
   className?: string;
-  /**
-   * 紧凑模式（窄侧栏专用）：
-   * - 隐藏『每页』选择器
-   * - 计数 + 翻页按钮单行紧凑布局
-   * 默认 false。
-   */
-  compact?: boolean;
 }
 
 /**
@@ -51,10 +44,7 @@ export function Pagination({
   onPageSizeChange,
   pageSizeOptions = PAGE_SIZE_OPTIONS,
   className,
-  compact = false,
 }: Props) {
-  // compact 模式下避免 onPageSizeChange 未使用的 lint 警告
-  void onPageSizeChange;
   const from = total === 0 ? 0 : pageIndex * pageSize + 1;
   const to = Math.min(total, (pageIndex + 1) * pageSize);
   const canPrev = pageIndex > 0;
@@ -63,8 +53,7 @@ export function Pagination({
   return (
     <div
       className={cn(
-        "mt-3 pt-3 border-t border-line-subtle flex items-center mono text-[11px] gap-2",
-        compact ? "justify-between" : "justify-between flex-wrap",
+        "mt-3 pt-3 border-t border-line-subtle flex items-center justify-between mono text-[11px] flex-wrap gap-2",
         className,
       )}
     >
@@ -77,7 +66,6 @@ export function Pagination({
         )}
       </div>
       <div className="flex items-center gap-2">
-        {!compact && (
         <label className="flex items-center gap-1.5 text-ink-tertiary">
           每页
           <Select
@@ -93,7 +81,6 @@ export function Pagination({
             ))}
           </Select>
         </label>
-        )}
         <div className="flex border border-line-subtle">
           <NavBtn
             disabled={!canPrev}
