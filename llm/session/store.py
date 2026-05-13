@@ -136,6 +136,29 @@ CREATE TABLE IF NOT EXISTS nl_strategies (
 CREATE INDEX IF NOT EXISTS ix_nl_strategies_parent ON nl_strategies (parent_id);
 CREATE INDEX IF NOT EXISTS ix_nl_strategies_archived ON nl_strategies (archived, created_at DESC);
 
+-- AI 个股分析历史（每次成功调 POST /api/llm/chat/analyze 落一条）
+-- payload 存完整 StockAnalysis JSON，code/name/sentiment_score 等字段
+-- 解构出来用于列表快速展示。
+CREATE TABLE IF NOT EXISTS stock_analysis_history (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    code            TEXT NOT NULL,
+    name            TEXT,
+    as_of           TEXT NOT NULL,
+    sentiment_score INTEGER,
+    sentiment_label TEXT,
+    operation       TEXT,
+    trend           TEXT,
+    payload         TEXT NOT NULL,
+    tokens_in       INTEGER,
+    tokens_out      INTEGER,
+    cost_yuan       REAL,
+    created_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_analysis_history_created
+    ON stock_analysis_history (created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_analysis_history_code
+    ON stock_analysis_history (code, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS nl_strategy_replays (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     strategy_id     INTEGER NOT NULL,
@@ -378,6 +401,109 @@ class SessionStore:
             "cost_yuan": float(row["cost"] or 0.0),
             "calls": int(row["calls"] or 0),
         }
+
+    # ------------------------------------------------------------------ #
+    # AI 个股分析历史
+    # ------------------------------------------------------------------ #
+    def save_analysis(self, payload: dict[str, Any]) -> int:
+        """保存一条分析记录，``payload`` 是 ``StockAnalysis.model_dump()``."""
+        now = self._now()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO stock_analysis_history("
+                "code, name, as_of, sentiment_score, sentiment_label, "
+                "operation, trend, payload, tokens_in, tokens_out, "
+                "cost_yuan, created_at"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    str(payload.get("code", "")),
+                    payload.get("name"),
+                    str(payload.get("as_of", "")),
+                    payload.get("sentiment_score"),
+                    payload.get("sentiment_label"),
+                    payload.get("operation"),
+                    payload.get("trend"),
+                    json.dumps(payload, ensure_ascii=False),
+                    payload.get("tokens_in"),
+                    payload.get("tokens_out"),
+                    payload.get("cost_yuan"),
+                    now,
+                ),
+            )
+            return int(cur.lastrowid or 0)
+
+    def list_analysis_history(
+        self,
+        *,
+        code: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """分页列表，按 ``created_at DESC``. 只取摘要字段，不含 payload."""
+        where: list[str] = []
+        params: list[Any] = []
+        if code:
+            where.append("code = ?")
+            params.append(code)
+        where_clause = (" WHERE " + " AND ".join(where)) if where else ""
+        with self._connect() as conn:
+            total_row = conn.execute(
+                f"SELECT COUNT(*) AS n FROM stock_analysis_history{where_clause}",
+                params,
+            ).fetchone()
+            rows = conn.execute(
+                f"SELECT id, code, name, as_of, sentiment_score, sentiment_label, "
+                f"operation, trend, tokens_in, tokens_out, cost_yuan, created_at "
+                f"FROM stock_analysis_history{where_clause} "
+                f"ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                [*params, limit, offset],
+            ).fetchall()
+        items = [
+            {
+                "id": int(r["id"]),
+                "code": str(r["code"]),
+                "name": r["name"],
+                "as_of": str(r["as_of"]),
+                "sentiment_score": r["sentiment_score"],
+                "sentiment_label": r["sentiment_label"],
+                "operation": r["operation"],
+                "trend": r["trend"],
+                "tokens_in": r["tokens_in"],
+                "tokens_out": r["tokens_out"],
+                "cost_yuan": r["cost_yuan"],
+                "created_at": str(r["created_at"]),
+            }
+            for r in rows
+        ]
+        return items, int(total_row["n"])
+
+    def get_analysis(self, analysis_id: int) -> dict[str, Any] | None:
+        """返回完整 ``StockAnalysis`` payload + ``id`` / ``created_at``."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, payload, created_at FROM stock_analysis_history WHERE id = ?",
+                (analysis_id,),
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            data = json.loads(str(row["payload"]))
+        except json.JSONDecodeError:
+            logger.warning("解析 analysis payload 失败 id=%s", analysis_id)
+            return None
+        if not isinstance(data, dict):
+            return None
+        data["id"] = int(row["id"])
+        data["created_at"] = str(row["created_at"])
+        return data
+
+    def delete_analysis(self, analysis_id: int) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM stock_analysis_history WHERE id = ?",
+                (analysis_id,),
+            )
+            return (cur.rowcount or 0) > 0
 
 
 # ---------------------------------------------------------------------- #

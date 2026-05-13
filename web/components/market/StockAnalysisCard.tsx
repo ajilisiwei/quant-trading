@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   Loader2,
@@ -27,6 +27,10 @@ interface Props {
   code: string;
   /** 挂载或 code 变化时自动触发一次分析（默认 false：保持点击触发） */
   autoRun?: boolean;
+  /** 历史快照：传入时直接展示，不发请求；点击"重新分析"才会现跑 */
+  snapshot?: StockAnalysis | null;
+  /** 快照创建时间（仅 ``snapshot`` 模式下显示） */
+  snapshotCreatedAt?: string | null;
 }
 
 function sentimentRing(score: number): { color: string; bg: string; label: string } {
@@ -120,32 +124,56 @@ function SniperBlock({
   );
 }
 
-export function StockAnalysisCard({ code, autoRun = false }: Props) {
+export function StockAnalysisCard({
+  code,
+  autoRun = false,
+  snapshot = null,
+  snapshotCreatedAt = null,
+}: Props) {
+  const qc = useQueryClient();
   const m = useMutation({
     mutationFn: (c: string) =>
       api<StockAnalysis>(`/api/llm/chat/analyze?code=${c}`, { method: "POST" }),
+    onSuccess: () => {
+      // 新落库的记录会出现在左侧历史列表，立刻让列表刷一次
+      qc.invalidateQueries({ queryKey: ["llm", "analyze-history"] });
+    },
   });
 
   const { mutate } = m;
   useEffect(() => {
+    // 快照模式不自动触发请求
+    if (snapshot) return;
     if (!autoRun) return;
     if (!/^\d{6}$/.test(code)) return;
     mutate(code);
-    // 仅在 code 或 autoRun 变化时重跑；mutate 是 react-query 稳定引用，
-    // 不放进依赖也安全。
+    // 仅在 code / autoRun / snapshot 切换时重跑；mutate 是 react-query 稳定引用。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [code, autoRun]);
+  }, [code, autoRun, snapshot]);
 
-  const data = m.data;
+  // 实时请求结果优先于快照（点了"重新分析"后展示最新）
+  const data = m.data ?? snapshot ?? null;
+  const isSnapshotView = !m.data && !!snapshot;
 
   return (
     <div className="border border-line-subtle bg-base">
       {/* 顶部：触发按钮 + 状态 */}
       <div className="px-3 pt-2 pb-3 border-b border-line-subtle flex items-center justify-between">
         <div className="text-[11px] text-ink-tertiary">
-          {data
-            ? `基于 ${data.as_of} 数据 · ${data.provider} · ${data.tokens_in + data.tokens_out} tokens · ¥${data.cost_yuan.toFixed(4)}`
-            : "点击右侧按钮生成结构化分析（情绪指数 / 操作建议 / 狙击点位 / 风险提示）"}
+          {data ? (
+            <span>
+              {isSnapshotView && snapshotCreatedAt && (
+                <span className="text-accent mr-1">
+                  历史 · {formatHistoryTime(snapshotCreatedAt)} ·
+                </span>
+              )}
+              基于 {data.as_of} 数据 · {data.provider} ·{" "}
+              {data.tokens_in + data.tokens_out} tokens · ¥
+              {data.cost_yuan.toFixed(4)}
+            </span>
+          ) : (
+            "点击右侧按钮生成结构化分析（情绪指数 / 操作建议 / 狙击点位 / 风险提示）"
+          )}
         </div>
         <button
           type="button"
@@ -320,4 +348,16 @@ export function StockAnalysisCard({ code, autoRun = false }: Props) {
       )}
     </div>
   );
+}
+
+function formatHistoryTime(iso: string): string {
+  // 后端 ISO with timezone → 本地 YYYY-MM-DD HH:mm
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    const pad = (n: number) => n.toString().padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  } catch {
+    return iso;
+  }
 }
