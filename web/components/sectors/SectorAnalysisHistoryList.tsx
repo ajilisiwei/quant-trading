@@ -129,6 +129,7 @@ export function SectorAnalysisHistoryList({ activeId, onSelect }: Props) {
               setPage(0);
             }}
             pageSizeOptions={PAGE_SIZE_OPTIONS}
+            compact
           />
         </div>
       )}
