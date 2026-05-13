@@ -26,6 +26,7 @@ from llm.cost import BudgetExceeded, usage_today
 from llm.provider.base import ProviderError
 from llm.qa import QAContext, ask
 from llm.qa.analyze import analyze_stock
+from llm.qa.sector_analyze import analyze_sector_landscape
 from llm.session import get_session_store
 from llm.tools.registry import ALL_TOOLS
 
@@ -168,6 +169,75 @@ def delete_analysis_history(analysis_id: int) -> Envelope:
     store = get_session_store()
     if not store.delete_analysis(analysis_id):
         raise APIError(f"未找到分析记录 id={analysis_id}", code=Code.NOT_FOUND)
+    return success({"id": analysis_id, "deleted": True})
+
+
+# ---------------------------------------------------------------------- #
+# /chat/analyze/sectors · 板块主线 AI 分析（Tier 2）
+# ---------------------------------------------------------------------- #
+@router.post(
+    "/chat/analyze/sectors",
+    response_model=Envelope,
+    summary="板块资金主线 AI 分析",
+)
+def analyze_sectors() -> Envelope:
+    """同步生成板块主线报告 + 落历史库."""
+    try:
+        analysis = analyze_sector_landscape()
+    except BudgetExceeded as exc:
+        raise APIError(
+            f"今日 LLM 预算已耗尽 ({exc.used:.3f} / {exc.limit:.3f} 元)",
+            code=Code.UNPROCESSABLE,
+        ) from exc
+    except ProviderError as exc:
+        raise APIError(f"LLM provider 错误: {exc}", code=Code.TASK_FAILED) from exc
+    except ValueError as exc:
+        raise APIError(str(exc), code=Code.BAD_REQUEST) from exc
+
+    payload = analysis.model_dump()
+    try:
+        store = get_session_store()
+        rid = store.save_sector_analysis(payload)
+        payload["id"] = rid
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("save_sector_analysis 失败: %s", exc)
+    return success(payload)
+
+
+@router.get(
+    "/chat/analyze/sectors/history",
+    response_model=Envelope,
+    summary="板块主线分析历史（分页）",
+)
+def list_sector_analysis_history(
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> Envelope:
+    store = get_session_store()
+    items, total = store.list_sector_analysis(limit=limit, offset=offset)
+    return success({"items": items, "total": total, "limit": limit, "offset": offset})
+
+
+@router.get(
+    "/chat/analyze/sectors/history/{analysis_id}",
+    response_model=Envelope,
+    summary="板块主线分析历史详情",
+)
+def get_sector_analysis_history(analysis_id: int) -> Envelope:
+    data = get_session_store().get_sector_analysis(analysis_id)
+    if data is None:
+        raise APIError(f"未找到记录 id={analysis_id}", code=Code.NOT_FOUND)
+    return success(data)
+
+
+@router.delete(
+    "/chat/analyze/sectors/history/{analysis_id}",
+    response_model=Envelope,
+    summary="删除板块主线分析历史",
+)
+def delete_sector_analysis_history(analysis_id: int) -> Envelope:
+    if not get_session_store().delete_sector_analysis(analysis_id):
+        raise APIError(f"未找到记录 id={analysis_id}", code=Code.NOT_FOUND)
     return success({"id": analysis_id, "deleted": True})
 
 

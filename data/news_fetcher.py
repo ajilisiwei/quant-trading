@@ -1025,6 +1025,154 @@ def fetch_stock_announcements(
     }
 
 
+# ---------------------------------------------------------------------- #
+# 板块多窗口资金流（行业 / 概念 × 今日 / 5日 / 10日）
+# ---------------------------------------------------------------------- #
+SECTOR_FLOW_MAX_ITEMS = 50
+
+# UI 上 window 文案 → AKShare indicator 入参
+_WINDOW_MAP: dict[str, str] = {
+    "today": "今日",
+    "5d": "5日",
+    "10d": "10日",
+}
+# UI kind → AKShare sector_type 入参
+_KIND_MAP: dict[str, str] = {
+    "industry": "行业资金流",
+    "concept": "概念资金流",
+}
+
+
+def fetch_sector_flow_rank(
+    kind: str = "industry",
+    window: str = "today",
+    top: int = SECTOR_FLOW_MAX_ITEMS,
+) -> dict[str, Any]:
+    """板块多窗口资金流排名（行业 / 概念，今日 / 5日 / 10日）.
+
+    数据源：``ak.stock_sector_fund_flow_rank``.
+
+    返回结构（``items`` 按 ``net_inflow_yi`` 倒序）：
+
+    .. code-block:: python
+
+       {
+         "as_of": "2026-05-13 11:00",
+         "kind": "industry",  # "industry" | "concept"
+         "window": "today",   # "today" | "5d" | "10d"
+         "total_count": 86,
+         "items": [
+           {
+             "name": "白酒",
+             "change_pct": 2.3,         # 同窗口涨跌幅 %
+             "net_inflow_yi": 15.6,     # 主力净流入额（亿）
+             "main_inflow_pct": 1.2,    # 主力净流入占比 %
+             "leader_inflow_stock": "贵州茅台",  # 主力净流入最大股
+           },
+           ...
+         ],
+         "source": "akshare/stock_sector_fund_flow_rank"
+       }
+
+    AKShare 不同窗口的列名包含 ``今日`` / ``5日`` / ``10日`` 前缀，这里做
+    柔性匹配，避免接口微调后立刻坏。
+    """
+    if kind not in _KIND_MAP:
+        raise ValueError(f"非法 kind: {kind!r}（仅 industry / concept）")
+    if window not in _WINDOW_MAP:
+        raise ValueError(f"非法 window: {window!r}（仅 today / 5d / 10d）")
+
+    import akshare as ak
+
+    top = max(5, min(int(top or SECTOR_FLOW_MAX_ITEMS), 100))
+    indicator = _WINDOW_MAP[window]
+    sector_type = _KIND_MAP[kind]
+
+    df = ak.stock_sector_fund_flow_rank(indicator=indicator, sector_type=sector_type)
+    if df is None or df.empty:
+        return {
+            "as_of": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "kind": kind,
+            "window": window,
+            "total_count": 0,
+            "items": [],
+            "source": "akshare/stock_sector_fund_flow_rank",
+        }
+
+    cols = list(df.columns)
+    win_label = indicator  # "今日" / "5日" / "10日"
+
+    def _col(*candidates: str) -> str | None:
+        for c in candidates:
+            if c in cols:
+                return c
+        return None
+
+    # 名称 / 涨跌幅 / 主力净流入额 / 主力净流入占比 / 主力净流入最大股
+    c_name = _col("名称", "板块名称")
+    c_chg = _col(f"{win_label}涨跌幅", "涨跌幅")
+    c_in = _col(
+        f"{win_label}主力净流入-净额",
+        "主力净流入-净额",
+        f"{win_label}主力净流入净额",
+    )
+    c_in_pct = _col(
+        f"{win_label}主力净流入-净占比",
+        "主力净流入-净占比",
+        f"{win_label}主力净流入净占比",
+    )
+    c_leader = _col(
+        f"{win_label}主力净流入最大股",
+        "主力净流入最大股",
+        f"{win_label}领涨股票",
+        "领涨股票",
+    )
+
+    if not c_name or not c_in:
+        # 列结构变了，返回原始前几行 + 列名给前端 debug，不抛
+        return {
+            "as_of": datetime.now().strftime("%Y-%m-%d %H:%M"),
+            "kind": kind,
+            "window": window,
+            "total_count": int(len(df)),
+            "items": [],
+            "source": "akshare/stock_sector_fund_flow_rank",
+            "raw_cols": cols[:12],
+            "error": "未识别 AKShare 列结构（名称 / 主力净流入-净额）",
+        }
+
+    df = df.copy()
+    df["_in"] = df[c_in].apply(_safe_float)
+    df = df.dropna(subset=["_in"]).sort_values("_in", ascending=False)
+    df = df.head(top)
+
+    items: list[dict[str, Any]] = []
+    for _, r in df.iterrows():
+        in_yuan = _safe_float(r.get(c_in))
+        # AKShare 资金流单位是「元」，转「亿」更友好
+        in_yi = round(in_yuan / 1e8, 2) if in_yuan is not None else None
+        items.append(
+            {
+                "name": str(r.get(c_name)),
+                "change_pct": _safe_float(r.get(c_chg)) if c_chg else None,
+                "net_inflow_yi": in_yi,
+                "main_inflow_pct": _safe_float(r.get(c_in_pct)) if c_in_pct else None,
+                "leader_inflow_stock": (
+                    str(r.get(c_leader) or "") if c_leader else None
+                ),
+            }
+        )
+
+    return {
+        "as_of": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "kind": kind,
+        "window": window,
+        "total_count": int(len(df)),
+        "items": items,
+        "source": "akshare/stock_sector_fund_flow_rank",
+    }
+
+
 __all__ = [
     "fetch_company_financials",
     "fetch_company_info",
@@ -1032,10 +1180,12 @@ __all__ = [
     "fetch_macro_news",
     "fetch_stock_news",
     "fetch_hot_sectors",
+    "fetch_sector_flow_rank",
     "fetch_earnings_forecast",
     "fetch_stock_announcements",
     "SUMMARY_MAX_CHARS",
     "NEWS_MAX_ITEMS",
     "FINANCIAL_MAX_PERIODS",
     "ANNOUNCEMENT_MAX_ITEMS",
+    "SECTOR_FLOW_MAX_ITEMS",
 ]
