@@ -1485,6 +1485,9 @@ export interface SectorBriefing {
   tokens_out: number;
   cost_yuan: number;
 
+  /** 数据源降级：底层 fetch_sector_flow_rank 走了 Sina fallback */
+  degraded?: boolean;
+
   /** POST 时附带的标记 */
   pushed?: boolean;
   created_at?: string;

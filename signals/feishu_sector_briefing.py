@@ -56,8 +56,10 @@ _THEME_EVOLUTION_BADGE = {
 }
 
 
-def _confidence_template(confidence: int) -> str:
-    """根据置信度选飞书卡片主题色."""
+def _confidence_template(confidence: int, degraded: bool = False) -> str:
+    """根据置信度选飞书卡片主题色；降级一律 grey 让用户一眼识别."""
+    if degraded:
+        return "grey"
     if confidence >= 70:
         return "green"
     if confidence >= 40:
@@ -97,8 +99,17 @@ def _build_body_md(briefing: dict[str, Any]) -> str:
     main_theme = briefing.get("main_theme") or "—"
     evolution = briefing.get("theme_evolution") or "持续"
     badge = _THEME_EVOLUTION_BADGE.get(evolution, evolution)
+    degraded = bool(briefing.get("degraded"))
 
     lines: list[str] = []
+
+    # 降级提示置顶（一眼识别）
+    if degraded:
+        lines.append(
+            "⚠️ **数据降级**：push2.eastmoney.com 不可用，已切换 Sina 兜底源；"
+            "5日 / 10日 历史缺失，净流入用『成交额』近似 — **仅供参考**"
+        )
+        lines.append("")
 
     # Hero
     lines.append(
@@ -165,8 +176,14 @@ def _build_card_payload(
     briefing_date = briefing.get("briefing_date") or briefing.get("as_of", "")[:10]
     slot = briefing.get("slot") or "manual"
     confidence = briefing.get("confidence") or 0
+    degraded = bool(briefing.get("degraded"))
 
-    title = f"🌅 板块资金主线日报 · {briefing_date} {_slot_label(slot)}"
+    title_prefix = "⚠️ " if degraded else "🌅 "
+    title = (
+        f"{title_prefix}板块资金主线日报 · {briefing_date} "
+        f"{_slot_label(slot)}"
+        + ("（降级源）" if degraded else "")
+    )
     body_md = _build_body_md(briefing)
 
     elements: list[dict[str, Any]] = [
@@ -209,7 +226,7 @@ def _build_card_payload(
         "card": {
             "header": {
                 "title": {"tag": "plain_text", "content": title},
-                "template": _confidence_template(confidence),
+                "template": _confidence_template(confidence, degraded),
             },
             "elements": elements,
         },

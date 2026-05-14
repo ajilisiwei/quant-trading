@@ -97,6 +97,13 @@ class SectorBriefing(BaseModel):
     tokens_out: int = 0
     cost_yuan: float = 0.0
 
+    # 降级标志：底层 fetch_sector_flow_rank 走了 Sina fallback 时 = True
+    # 由 backend prefetch 强制覆盖（不让 LLM 自己设）；UI / 飞书据此显眼提示。
+    degraded: bool = Field(
+        default=False,
+        description="True = 数据源降级（Sina）；5d/10d 缺失 + 净流入近似",
+    )
+
 
 # ---------------------------------------------------------------------- #
 # Prompt
@@ -172,6 +179,7 @@ class _BriefingCtx:
     concept_5d: dict[str, Any]
     rotation: dict[str, Any]
     macro: dict[str, Any]
+    degraded: bool = False
 
 
 _FLOW_TOP_FOR_LLM = 15
@@ -262,6 +270,14 @@ def _prefetch() -> _BriefingCtx:
         logger.warning("prefetch macro 失败: %s", exc)
         macro = {"items": []}
 
+    # 聚合降级标志：4 个 flow 源任何一个 degraded 即整体降级
+    # （push2 挂时全部走 Sina fallback，此时 degraded=True；
+    # 即便部分子调用未触发 fallback，UI 也应该提醒用户数据不完整）
+    degraded = any(
+        bool(d.get("degraded"))
+        for d in (industry_today, industry_5d, concept_today, concept_5d)
+    )
+
     return _BriefingCtx(
         as_of=datetime.now().strftime("%Y-%m-%d %H:%M"),
         industry_today=industry_today,
@@ -270,6 +286,7 @@ def _prefetch() -> _BriefingCtx:
         concept_5d=concept_5d,
         rotation=rotation,
         macro=macro,
+        degraded=degraded,
     )
 
 
@@ -324,6 +341,21 @@ def analyze_sector_briefing(
         macro_block=_format_macro_block(ctx.macro),
     )
 
+    # 降级模式：注入显式警告，迫使 LLM 调低 confidence + 收敛 emerging 判断
+    if ctx.degraded:
+        user_prompt += (
+            "\n\n⚠️ **数据降级提示**：本次资金流数据来自 Sina 兜底源"
+            "（push2.eastmoney.com 不可用）。已知限制：\n"
+            "- 5日 / 10日 历史窗口为空（Sina 不提供）→ 趋势对比能力大幅下降\n"
+            "- 主力净流入字段缺失（用『成交额』近似替代）→ 数字方向性可能反转\n"
+            "- 轮动雷达若也为空，emerging_sectors 几乎无据可依\n\n"
+            "请按以下规则输出：\n"
+            "1. confidence 严格 ≤ 40（无论主线多强）\n"
+            "2. emerging_sectors / fading_sectors 宁缺勿滥；找不到证据就给空数组\n"
+            "3. narrative_md 开头第一句说明数据降级\n"
+            "4. theme_evolution 倾向 '震荡'（无 5d 比对依据时禁判 '新主线 / 切换'）"
+        )
+
     messages: list[Message] = [
         Message(role="system", content=_SYSTEM_PROMPT),
         Message(role="user", content=user_prompt),
@@ -372,6 +404,11 @@ def analyze_sector_briefing(
         briefing.tokens_in = resp.tokens_in
         briefing.tokens_out = resp.tokens_out
         briefing.cost_yuan = resp.cost_yuan
+        # 强制 backend 真相 — LLM 自己设的 degraded 不可信
+        briefing.degraded = ctx.degraded
+        # 二次保险：降级模式 LLM 可能仍输出高 confidence，硬卡到 ≤ 40
+        if ctx.degraded and briefing.confidence > 40:
+            briefing.confidence = 40
         return briefing
 
     raise ValueError(

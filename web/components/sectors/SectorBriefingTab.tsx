@@ -177,6 +177,7 @@ function BriefingBody({ briefing }: { briefing: SectorBriefing }) {
   const [showReasoning, setShowReasoning] = useState(false);
   return (
     <div className="space-y-4">
+      {briefing.degraded && <DegradedBanner />}
       <BriefingHero briefing={briefing} />
 
       {briefing.emerging_sectors.length > 0 && (
@@ -251,6 +252,27 @@ function BriefingBody({ briefing }: { briefing: SectorBriefing }) {
         {briefing.tokens_in + briefing.tokens_out} tokens · ¥
         {briefing.cost_yuan.toFixed(4)}
         {briefing.pushed_at ? ` · 已推飞书 ${briefing.pushed_at}` : ""}
+      </div>
+    </div>
+  );
+}
+
+/** 降级提示横条；底层走了 Sina fallback 时显示 */
+function DegradedBanner() {
+  return (
+    <div className="border border-warn/40 bg-warn/[0.06] px-3 py-2 flex items-start gap-2">
+      <AlertTriangle
+        className="w-4 h-4 text-warn mt-0.5 flex-shrink-0"
+        strokeWidth={1.8}
+      />
+      <div className="mono text-[11.5px] text-warn leading-relaxed">
+        <div className="font-medium mb-0.5">数据降级 · 仅供参考</div>
+        <div className="text-[11px] text-ink-secondary">
+          push2.eastmoney.com 不可用，已切换 Sina 兜底源。已知限制：
+          <span className="text-warn">5日 / 10日 历史缺失</span>，
+          <span className="text-warn">净流入用『成交额』近似</span>。
+          AI 已自动降低 confidence 至 ≤ 40，emerging_sectors 趋保守。
+        </div>
       </div>
     </div>
   );
