@@ -11,8 +11,10 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from pathlib import Path
+from typing import Any, Iterable
 
+import pandas as pd
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
@@ -28,6 +30,50 @@ from broker.accounts import (
 )
 
 logger = logging.getLogger(__name__)
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+DAILY_DIR = PROJECT_ROOT / "data" / "daily"
+INTRADAY_5MIN_DIR = PROJECT_ROOT / "data" / "intraday" / "5min"
+
+
+def _latest_prices(codes: Iterable[str]) -> dict[str, float]:
+    """对持仓代码逐一返回『最新可用价』.
+
+    优先级：
+    1. ``data/intraday/5min/<code>.parquet`` 今日最后一根 5min close（盘中最新）
+    2. ``data/daily/<code>.parquet`` 最近一根 close（盘后或无 intraday 时）
+    缺失代码不进入返回字典 → 上游 broker.get_positions 会回退到 ``avg_cost``
+    （表现为盈亏 0；至少不会崩）。
+    """
+    from utils.clock import today as clock_today
+
+    out: dict[str, float] = {}
+    today = clock_today()
+    for code in codes:
+        # 1) intraday 今日最新
+        intra_path = INTRADAY_5MIN_DIR / f"{code}.parquet"
+        if intra_path.exists():
+            try:
+                df = pd.read_parquet(intra_path, columns=["date", "close"])
+                if not df.empty:
+                    df["_d"] = pd.to_datetime(df["date"], errors="coerce")
+                    today_df = df[df["_d"].dt.date == today]
+                    if not today_df.empty:
+                        out[code] = float(today_df["close"].iloc[-1])
+                        continue
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("latest_prices intraday %s 跳过: %s", code, exc)
+        # 2) daily 最近一根
+        daily_path = DAILY_DIR / f"{code}.parquet"
+        if daily_path.exists():
+            try:
+                df = pd.read_parquet(daily_path, columns=["date", "close"])
+                if not df.empty:
+                    df = df.sort_values("date")
+                    out[code] = float(df["close"].iloc[-1])
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("latest_prices daily %s 跳过: %s", code, exc)
+    return out
 
 
 router = APIRouter(
@@ -150,9 +196,12 @@ def get_account_detail(account_id: int) -> Envelope:
         raise APIError(str(exc), code=Code.NOT_FOUND) from exc
 
     cash = broker.get_cash()
-    portfolio_value = broker.get_portfolio_value({})
-    daily_pnl_pct = broker.get_daily_pnl_pct({})
-    positions_map = broker.get_positions({})
+    # 先快照空价持仓拿到代码列表，再拉真实最新价重算市值/盈亏
+    holding_codes = [p.code for p in broker.get_positions({}).values()]
+    prices = _latest_prices(holding_codes)
+    portfolio_value = broker.get_portfolio_value(prices)
+    daily_pnl_pct = broker.get_daily_pnl_pct(prices)
+    positions_map = broker.get_positions(prices)
 
     positions = [
         {
@@ -162,6 +211,12 @@ def get_account_detail(account_id: int) -> Envelope:
             "available_qty": getattr(p, "available_qty", p.qty),
             "cost": p.cost,
             "market_value": p.market_value,
+            "last_price": prices.get(p.code, p.cost),
+            "pnl": p.market_value - p.cost * p.qty,
+            "pnl_pct": (
+                (prices.get(p.code, p.cost) - p.cost) / p.cost * 100.0
+                if p.cost else 0.0
+            ),
             "market": p.market,
             "currency": p.currency,
         }
@@ -256,7 +311,10 @@ def get_account_positions(
     from data.stock_names import get_name_map
 
     name_map = get_name_map()
-    positions = broker.get_positions({})
+    # 拉每只持仓的最新价（intraday 优先 → daily 兜底），用真实价重算 market_value
+    holding_codes = [p.code for p in broker.get_positions({}).values()]
+    prices = _latest_prices(holding_codes)
+    positions = broker.get_positions(prices)
     all_items = [
         {
             "code": p.code,
@@ -265,6 +323,12 @@ def get_account_positions(
             "available_qty": getattr(p, "available_qty", p.qty),
             "cost": p.cost,
             "market_value": p.market_value,
+            "last_price": prices.get(p.code, p.cost),
+            "pnl": p.market_value - p.cost * p.qty,
+            "pnl_pct": (
+                (prices.get(p.code, p.cost) - p.cost) / p.cost * 100.0
+                if p.cost else 0.0
+            ),
             "market": p.market,
             "currency": p.currency,
         }
