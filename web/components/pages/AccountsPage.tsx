@@ -25,12 +25,14 @@ import type {
   AccountDetail,
   ListResult,
   PositionItem,
+  SnapshotItem,
   Strategy,
 } from "@/lib/types";
 import { PageHeader } from "@/components/domain/PageHeader";
 import { Frame } from "@/components/domain/Frame";
 import { Select } from "@/components/domain/Select";
 import { StockLink } from "@/components/domain/StockLink";
+import { EquityChart } from "@/components/domain/EquityChart";
 import {
   ErrorBanner,
   SectionSkeleton,
@@ -254,6 +256,16 @@ function AccountDetailPanel({ id }: { id: number }) {
     queryFn: () => api<AccountDetail>(`/api/accounts/${id}`),
   });
 
+  // 净值曲线：每账户独立读历史快照，按 date 升序
+  const snapshotsQ = useQuery({
+    queryKey: ["accounts", "snapshots", id],
+    queryFn: () =>
+      api<{ items: SnapshotItem[]; total: number }>(
+        `/api/accounts/${id}/snapshots?limit=365`,
+      ),
+    staleTime: 30_000,
+  });
+
   if (detail.isLoading) {
     return (
       <Frame title="账户详情" meta="加载中">
@@ -319,11 +331,35 @@ function AccountDetailPanel({ id }: { id: number }) {
         </div>
       </Frame>
 
-      <Frame title="净值曲线" meta="vs HS300">
+      <Frame
+        title="净值曲线"
+        meta={
+          snapshotsQ.data && snapshotsQ.data.items.length > 0
+            ? `${snapshotsQ.data.items.length} 日`
+            : "暂无数据"
+        }
+      >
         <div className="px-4 pb-4">
-          <div className="h-[220px] flex items-center justify-center bg-elevated/20 border border-dashed border-line-subtle text-[11.5px] text-ink-tertiary">
-            尚无快照数据 · EOD pipeline 跑完后将在此叠加 4 条净值曲线
-          </div>
+          {snapshotsQ.isLoading ? (
+            <SectionSkeleton height={220} />
+          ) : snapshotsQ.data && snapshotsQ.data.items.length > 0 ? (
+            <EquityChart
+              data={snapshotsQ.data.items.map((s) => ({
+                date: s.date,
+                portfolio_value: s.portfolio_value,
+                cash: s.cash,
+                positions_value: s.positions_value,
+              }))}
+              currency="RMB"
+              baseline={spec.initial_cash}
+              height={220}
+              defaultRange="1M"
+            />
+          ) : (
+            <div className="h-[220px] flex items-center justify-center bg-elevated/20 border border-dashed border-line-subtle text-[11.5px] text-ink-tertiary">
+              尚无快照数据 · 等 EOD pipeline (17:00) 跑完产生第一条
+            </div>
+          )}
         </div>
       </Frame>
 
@@ -389,6 +425,7 @@ function PositionsTable({
             <Th>名称</Th>
             <Th right>数量</Th>
             <Th right>成本</Th>
+            <Th right>现价</Th>
             <Th right>市值</Th>
             <Th right>盈亏</Th>
             <Th>占比</Th>
@@ -416,6 +453,16 @@ function PositionsTable({
                 <td className="mono text-right">{p.qty}</td>
                 <td className="mono text-right text-ink-secondary">
                   {p.cost.toFixed(2)}
+                </td>
+                <td
+                  className={cn(
+                    "mono text-right",
+                    p.last_price != null && p.last_price > p.cost && "text-up",
+                    p.last_price != null && p.last_price < p.cost && "text-down",
+                    (p.last_price == null || p.last_price === p.cost) && "text-ink-secondary",
+                  )}
+                >
+                  {p.last_price != null ? p.last_price.toFixed(2) : "—"}
                 </td>
                 <td className="mono text-right">
                   {formatAmount(p.market_value, p.currency)}
