@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "@tanstack/react-query";
 import { Camera, Loader2 } from "lucide-react";
@@ -14,6 +15,7 @@ import { SectorRankTable } from "@/components/sectors/SectorRankTable";
 import { SectorRotationPanel } from "@/components/sectors/SectorRotationPanel";
 import { SectorLandscapeCard } from "@/components/sectors/SectorLandscapeCard";
 import { SectorAnalysisHistoryList } from "@/components/sectors/SectorAnalysisHistoryList";
+import { SectorBriefingTab } from "@/components/sectors/SectorBriefingTab";
 import type {
   SectorAnalysisHistoryDetail,
   SectorAnalysisHistoryItem,
@@ -22,7 +24,7 @@ import type {
   SectorWindow,
 } from "@/lib/types";
 
-type TabId = "rank" | "rotation" | "ai";
+type TabId = "rank" | "rotation" | "ai" | "briefing";
 
 /**
  * 板块资金流页面 —— 看「钱在去哪 / 撤哪」并推主线判断.
@@ -34,9 +36,25 @@ type TabId = "rank" | "rotation" | "ai";
  */
 export default function SectorFlowPage() {
   const qc = useQueryClient();
+  const searchParams = useSearchParams();
   const [tab, setTab] = useState<TabId>("rank");
   const [kind, setKind] = useState<SectorKind>("industry");
   const [window, setWindow] = useState<SectorWindow>("today");
+
+  // 深链：/sectors?tab=briefing&id=N（飞书卡片按钮点回来时携带）
+  const initialBriefingId = useMemo(() => {
+    const v = searchParams?.get("id");
+    if (!v) return null;
+    const n = parseInt(v, 10);
+    return Number.isFinite(n) ? n : null;
+  }, [searchParams]);
+
+  useEffect(() => {
+    const t = searchParams?.get("tab");
+    if (t === "briefing" || t === "rank" || t === "rotation" || t === "ai") {
+      setTab(t as TabId);
+    }
+  }, [searchParams]);
 
   // AI 主线状态（历史快照 vs 实时）
   const [aiHistoryId, setAiHistoryId] = useState<number | null>(null);
@@ -174,6 +192,7 @@ export default function SectorFlowPage() {
         tabs={[
           { id: "rank", label: "排行" },
           { id: "rotation", label: "轮动" },
+          { id: "briefing", label: "📰 日报" },
           { id: "ai", label: "AI 主线" },
         ]}
       />
@@ -224,6 +243,10 @@ export default function SectorFlowPage() {
             </div>
           </Frame>
         </div>
+      </TabPanel>
+
+      <TabPanel active={tab === "briefing"}>
+        <SectorBriefingTab initialBriefingId={initialBriefingId} />
       </TabPanel>
     </div>
   );

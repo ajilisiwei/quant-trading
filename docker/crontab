@@ -61,6 +61,14 @@
 40 15  * * 1-5    cd /app && python -m scripts.sector_flow_snapshot
 50 17  * * 1-5    cd /app && python -m scripts.sector_flow_snapshot
 
+# --- 板块每日简报（AI 综合 emerging/持续/撤离 + 明日关注 → 飞书） ------ #
+# 依赖 sector_flow_snapshot 已入库（15:40 主拉之后跑 evening）：
+#   15:55 工作日盘后 — 当日资金流总结
+#   08:00 工作日早盘前 — 反映隔夜消息面 + 持续主线（周六不跑）
+# 失败不阻断后续 cron；分析结果落 sector_briefings 表 + 推飞书。
+55 15  * * 1-5    cd /app && python -m scripts.sector_briefing_daily --slot evening
+0  8   * * 1-5    cd /app && python -m scripts.sector_briefing_daily --slot morning
+
 # --- 信号事后表现追踪（T+1/T+3/T+5 命中率统计） ------------------------ #
 0 18   * * 1-5    cd /app && python -m scripts.signal_followup
 

@@ -27,6 +27,7 @@ from llm.provider.base import ProviderError
 from llm.qa import QAContext, ask
 from llm.qa.analyze import analyze_stock
 from llm.qa.sector_analyze import analyze_sector_landscape
+from llm.qa.sector_briefing import analyze_sector_briefing
 from llm.session import get_session_store
 from llm.tools.registry import ALL_TOOLS
 
@@ -239,6 +240,121 @@ def delete_sector_analysis_history(analysis_id: int) -> Envelope:
     if not get_session_store().delete_sector_analysis(analysis_id):
         raise APIError(f"未找到记录 id={analysis_id}", code=Code.NOT_FOUND)
     return success({"id": analysis_id, "deleted": True})
+
+
+# ---------------------------------------------------------------------- #
+# /briefings/sector · 板块每日简报（cron-driven，含 emerging/明日关注，飞书推送）
+# ---------------------------------------------------------------------- #
+@router.post(
+    "/briefings/sector",
+    response_model=Envelope,
+    summary="生成板块每日简报（含趋势对比 + 明日关注），可选推送飞书",
+)
+def create_sector_briefing(
+    slot: str = Query("manual", description="manual / morning / evening"),
+    push: bool = Query(True, description="生成后是否推送飞书"),
+) -> Envelope:
+    """同步生成 SectorBriefing + 落库 + 可选飞书推送."""
+    if slot not in {"manual", "morning", "evening"}:
+        raise APIError("非法 slot", code=Code.INVALID_INPUT)
+
+    try:
+        briefing = analyze_sector_briefing(slot=slot)
+    except BudgetExceeded as exc:
+        raise APIError(
+            f"今日 LLM 预算已耗尽 ({exc.used:.3f} / {exc.limit:.3f} 元)",
+            code=Code.UNPROCESSABLE,
+        ) from exc
+    except ProviderError as exc:
+        raise APIError(f"LLM provider 错误: {exc}", code=Code.TASK_FAILED) from exc
+    except ValueError as exc:
+        raise APIError(str(exc), code=Code.BAD_REQUEST) from exc
+
+    payload = briefing.model_dump()
+    briefing_date = (payload.get("as_of") or "")[:10] or _today()
+    payload["briefing_date"] = briefing_date
+    payload["slot"] = slot
+
+    store = get_session_store()
+    try:
+        rid = store.save_sector_briefing(
+            payload, briefing_date=briefing_date, slot=slot,
+        )
+        payload["id"] = rid
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("save_sector_briefing 失败: %s", exc)
+        rid = None
+
+    pushed = False
+    if push and rid:
+        try:
+            from signals.feishu_sector_briefing import push_sector_briefing
+
+            pushed = push_sector_briefing(payload, briefing_id=rid)
+            if pushed:
+                store.mark_briefing_pushed(rid)
+                payload["pushed_at"] = payload.get("as_of")
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("push_sector_briefing 失败: %s", exc)
+            pushed = False
+
+    payload["pushed"] = pushed
+    return success(payload)
+
+
+@router.get(
+    "/briefings/sector/latest",
+    response_model=Envelope,
+    summary="最新一条板块简报（首屏快速渲染用）",
+)
+def get_latest_sector_briefing() -> Envelope:
+    data = get_session_store().get_latest_sector_briefing()
+    if data is None:
+        return success(None)
+    return success(data)
+
+
+@router.get(
+    "/briefings/sector/history",
+    response_model=Envelope,
+    summary="板块简报历史（分页）",
+)
+def list_sector_briefing_history(
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> Envelope:
+    items, total = get_session_store().list_sector_briefings(
+        limit=limit, offset=offset
+    )
+    return success({"items": items, "total": total, "limit": limit, "offset": offset})
+
+
+@router.get(
+    "/briefings/sector/{briefing_id}",
+    response_model=Envelope,
+    summary="板块简报详情",
+)
+def get_sector_briefing(briefing_id: int) -> Envelope:
+    data = get_session_store().get_sector_briefing(briefing_id)
+    if data is None:
+        raise APIError(f"未找到简报 id={briefing_id}", code=Code.NOT_FOUND)
+    return success(data)
+
+
+@router.delete(
+    "/briefings/sector/{briefing_id}",
+    response_model=Envelope,
+    summary="删除板块简报",
+)
+def delete_sector_briefing(briefing_id: int) -> Envelope:
+    if not get_session_store().delete_sector_briefing(briefing_id):
+        raise APIError(f"未找到简报 id={briefing_id}", code=Code.NOT_FOUND)
+    return success({"id": briefing_id, "deleted": True})
+
+
+def _today() -> str:
+    from datetime import datetime as _dt
+    return _dt.now().strftime("%Y-%m-%d")
 
 
 # ---------------------------------------------------------------------- #

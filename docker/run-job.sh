@@ -14,6 +14,7 @@ if [ $# -lt 1 ]; then
   echo "  eod_pipeline / eod_match / daily_report / account_report"
   echo "  signal_followup / period_report / ic_monthly"
   echo "  sector_flow_snapshot      （板块资金流快照入库）"
+  echo "  sector_briefing_daily     （AI 板块每日简报 → 飞书）"
   echo "  market_brief_pipeline / market_brief_post_pipeline"
   exit 1
 fi

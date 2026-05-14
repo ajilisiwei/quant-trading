@@ -176,6 +176,30 @@ CREATE TABLE IF NOT EXISTS sector_analysis_history (
 CREATE INDEX IF NOT EXISTS ix_sector_analysis_created
     ON sector_analysis_history (created_at DESC);
 
+-- 板块每日简报（cron 每日 2 次：15:55 盘后 + 08:00 早盘前）
+-- 与 sector_analysis_history 区分：
+--   - landscape 是 ad-hoc 主题分析，用户主动点
+--   - briefing 是日报形态，schedule-driven + 飞书推送 + 含趋势对比字段
+CREATE TABLE IF NOT EXISTS sector_briefings (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    as_of           TEXT NOT NULL,
+    briefing_date   TEXT NOT NULL,            -- YYYY-MM-DD（去重用）
+    slot            TEXT NOT NULL,            -- 'morning' | 'evening' | 'manual'
+    main_theme      TEXT,
+    confidence      INTEGER,
+    payload         TEXT NOT NULL,            -- 完整 SectorBriefing JSON
+    pushed_at       TEXT,                     -- 飞书推送时间戳；NULL = 未推
+    tokens_in       INTEGER,
+    tokens_out      INTEGER,
+    cost_yuan       REAL,
+    created_at      TEXT NOT NULL,
+    UNIQUE (briefing_date, slot)              -- 同日同 slot 二次跑覆盖
+);
+CREATE INDEX IF NOT EXISTS ix_sector_briefings_date
+    ON sector_briefings (briefing_date DESC, slot);
+CREATE INDEX IF NOT EXISTS ix_sector_briefings_created
+    ON sector_briefings (created_at DESC);
+
 -- AI 个股分析历史（每次成功调 POST /api/llm/chat/analyze 落一条）
 -- payload 存完整 StockAnalysis JSON，code/name/sentiment_score 等字段
 -- 解构出来用于列表快速展示。
@@ -876,6 +900,150 @@ class SessionStore:
             cur = conn.execute(
                 "DELETE FROM sector_analysis_history WHERE id = ?",
                 (analysis_id,),
+            )
+            return (cur.rowcount or 0) > 0
+
+    # ------------------------------------------------------------------ #
+    # 板块每日简报 (sector_briefings)
+    # ------------------------------------------------------------------ #
+    def save_sector_briefing(
+        self,
+        payload: dict[str, Any],
+        *,
+        briefing_date: str,
+        slot: str,
+    ) -> int:
+        """落一条简报；同 (briefing_date, slot) 已存在则覆盖（INSERT OR REPLACE）.
+
+        :param payload: 完整 SectorBriefing JSON（含 main_theme/confidence/
+            emerging_sectors/... 等字段）
+        :param briefing_date: YYYY-MM-DD
+        :param slot: 'morning' | 'evening' | 'manual'
+        """
+        now = self._now()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO sector_briefings("
+                "as_of, briefing_date, slot, main_theme, confidence, "
+                "payload, pushed_at, tokens_in, tokens_out, cost_yuan, created_at"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(briefing_date, slot) DO UPDATE SET "
+                "as_of=excluded.as_of, main_theme=excluded.main_theme, "
+                "confidence=excluded.confidence, payload=excluded.payload, "
+                "pushed_at=excluded.pushed_at, tokens_in=excluded.tokens_in, "
+                "tokens_out=excluded.tokens_out, cost_yuan=excluded.cost_yuan, "
+                "created_at=excluded.created_at",
+                (
+                    str(payload.get("as_of", "")),
+                    briefing_date,
+                    slot,
+                    payload.get("main_theme"),
+                    payload.get("confidence"),
+                    json.dumps(payload, ensure_ascii=False),
+                    None,  # pushed_at 由 push 流程单独 update
+                    payload.get("tokens_in"),
+                    payload.get("tokens_out"),
+                    payload.get("cost_yuan"),
+                    now,
+                ),
+            )
+            rid = int(cur.lastrowid or 0)
+        # ON CONFLICT 时 lastrowid 可能为 0 / 已存在行 id；重查一次拿稳定 id
+        if rid == 0:
+            with self._connect() as conn:
+                row = conn.execute(
+                    "SELECT id FROM sector_briefings WHERE briefing_date=? AND slot=?",
+                    (briefing_date, slot),
+                ).fetchone()
+                if row:
+                    rid = int(row["id"])
+        return rid
+
+    def list_sector_briefings(
+        self,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, Any]], int]:
+        with self._connect() as conn:
+            total_row = conn.execute(
+                "SELECT COUNT(*) AS n FROM sector_briefings"
+            ).fetchone()
+            rows = conn.execute(
+                "SELECT id, as_of, briefing_date, slot, main_theme, confidence, "
+                "pushed_at, tokens_in, tokens_out, cost_yuan, created_at "
+                "FROM sector_briefings ORDER BY briefing_date DESC, "
+                "CASE slot WHEN 'evening' THEN 0 WHEN 'morning' THEN 1 ELSE 2 END "
+                "LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        items = [
+            {
+                "id": int(r["id"]),
+                "as_of": str(r["as_of"]),
+                "briefing_date": str(r["briefing_date"]),
+                "slot": str(r["slot"]),
+                "main_theme": r["main_theme"],
+                "confidence": r["confidence"],
+                "pushed_at": r["pushed_at"],
+                "tokens_in": r["tokens_in"],
+                "tokens_out": r["tokens_out"],
+                "cost_yuan": r["cost_yuan"],
+                "created_at": str(r["created_at"]),
+            }
+            for r in rows
+        ]
+        return items, int(total_row["n"])
+
+    def get_sector_briefing(self, briefing_id: int) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, briefing_date, slot, payload, pushed_at, created_at "
+                "FROM sector_briefings WHERE id = ?",
+                (briefing_id,),
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            data = json.loads(str(row["payload"]))
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(data, dict):
+            return None
+        data["id"] = int(row["id"])
+        data["briefing_date"] = str(row["briefing_date"])
+        data["slot"] = str(row["slot"])
+        data["pushed_at"] = row["pushed_at"]
+        data["created_at"] = str(row["created_at"])
+        return data
+
+    def get_latest_sector_briefing(self) -> dict[str, Any] | None:
+        """获取最近一条简报（按 briefing_date + slot 排序）."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id FROM sector_briefings "
+                "ORDER BY briefing_date DESC, "
+                "CASE slot WHEN 'evening' THEN 0 WHEN 'morning' THEN 1 ELSE 2 END "
+                "LIMIT 1"
+            ).fetchone()
+        if not row:
+            return None
+        return self.get_sector_briefing(int(row["id"]))
+
+    def mark_briefing_pushed(self, briefing_id: int) -> bool:
+        """飞书推送成功后调用，写入 pushed_at 时间戳."""
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE sector_briefings SET pushed_at = ? WHERE id = ?",
+                (self._now(), briefing_id),
+            )
+            return (cur.rowcount or 0) > 0
+
+    def delete_sector_briefing(self, briefing_id: int) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM sector_briefings WHERE id = ?",
+                (briefing_id,),
             )
             return (cur.rowcount or 0) > 0
 

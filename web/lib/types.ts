@@ -1435,3 +1435,72 @@ export interface SectorAnalysisHistoryDetail extends SectorLandscapeAnalysis {
   id: number;
   created_at: string;
 }
+
+
+// ====================================================================== //
+// 板块每日简报（cron 早晚各跑一次 → 飞书 + UI）
+// ====================================================================== //
+
+/** 简报里的板块项：比 SectorBrief 多 rank_delta + net_inflow_yi（趋势数字） */
+export interface BriefingSectorItem {
+  name: string;
+  reason: string;
+  /** 今日 rank - 5d 前 rank；负值=排名上升；可能为 null */
+  rank_delta: number | null;
+  net_inflow_yi: number | null;
+}
+
+export interface BriefingTomorrowWatch {
+  code: string;
+  name: string;
+  reason: string;
+}
+
+export type BriefingSlot = "morning" | "evening" | "manual";
+export type BriefingThemeEvolution = "新主线" | "持续" | "切换" | "震荡";
+
+/** 完整简报 payload（POST /briefings/sector 或 GET /briefings/sector/{id} 返回） */
+export interface SectorBriefing {
+  id?: number;
+  as_of: string;
+  briefing_date?: string;
+  slot?: BriefingSlot;
+  /** ISO; null = 未推 */
+  pushed_at?: string | null;
+
+  main_theme: string;
+  theme_evolution: BriefingThemeEvolution | string;
+  narrative_md: string;
+
+  emerging_sectors: BriefingSectorItem[];
+  continuation_sectors: BriefingSectorItem[];
+  fading_sectors: BriefingSectorItem[];
+
+  risk_alerts: string[];
+  tomorrow_watch: BriefingTomorrowWatch[];
+
+  confidence: number;
+  provider: string;
+  tokens_in: number;
+  tokens_out: number;
+  cost_yuan: number;
+
+  /** POST 时附带的标记 */
+  pushed?: boolean;
+  created_at?: string;
+}
+
+/** 历史列表项（轻量；不含 narrative_md / 数组字段） */
+export interface SectorBriefingHistoryItem {
+  id: number;
+  as_of: string;
+  briefing_date: string;
+  slot: BriefingSlot;
+  main_theme: string | null;
+  confidence: number | null;
+  pushed_at: string | null;
+  tokens_in: number | null;
+  tokens_out: number | null;
+  cost_yuan: number | null;
+  created_at: string;
+}
