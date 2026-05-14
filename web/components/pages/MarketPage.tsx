@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Eye, GripVertical, Search } from "lucide-react";
@@ -386,41 +386,25 @@ function WatchlistTab({ onView }: { onView: (code: string) => void }) {
                   strategy={verticalListSortingStrategy}
                 >
                   <div className="overflow-y-auto border-t border-line-subtle max-h-[calc(100vh-440px)] min-h-[300px]">
-                    <table className="w-full text-[12px] min-w-[560px]">
-                      <thead className="sticky top-0 z-[1] bg-surface">
-                        <tr className="border-b border-line-subtle">
-                          <th className="w-7" aria-label="拖动" />
-                          <th className="label-caps text-left py-2 font-medium w-[100px]">
-                            代码
-                          </th>
-                          <th className="label-caps text-left py-2 font-medium">
-                            名称
-                          </th>
-                          <th className="label-caps text-left py-2 font-medium w-[120px]">
-                            板块
-                          </th>
-                          <th className="label-caps text-left py-2 font-medium w-[110px]">
-                            市场
-                          </th>
-                          <th className="label-caps text-right py-2 pr-3 font-medium w-[80px]">
-                            操作
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {pageItems.map((w) => (
-                          <SortableWatchRow
-                            key={keyOf(w)}
-                            id={keyOf(w)}
-                            item={w}
-                            onView={onView}
-                            onRemove={() => remove.mutate(w.code)}
-                            removing={remove.isPending}
-                            dragEnabled={dragEnabled}
-                          />
-                        ))}
-                      </tbody>
-                    </table>
+                    <ResizableTable
+                      storageKey="market.watchlist"
+                      columns={watchlistCols(
+                        onView,
+                        (code) => remove.mutate(code),
+                        remove.isPending,
+                      )}
+                      rows={pageItems}
+                      rowKey={(w) => keyOf(w)}
+                      renderRow={({ rowKey: rk, cells, defaultRowProps }) => (
+                        <SortableWatchRow
+                          key={rk}
+                          id={String(rk)}
+                          cells={cells}
+                          defaultRowProps={defaultRowProps}
+                          dragEnabled={dragEnabled}
+                        />
+                      )}
+                    />
                   </div>
                 </SortableContext>
               </DndContext>
@@ -459,19 +443,24 @@ function keyOf(w: WatchlistItem): string {
   return `${w.market}:${w.code}`;
 }
 
+/**
+ * 配合 ``ResizableTable.renderRow`` 使用的可拖动重排行.
+ *
+ * - 列宽 + 单元格内容已由父 ``ResizableTable`` 通过 ``cells`` 注入；
+ *   这里只负责挂 ``useSortable`` ref 与 drag listeners (放在第一列的拖动手柄上).
+ * - dnd-kit 的拖动手柄通过 ``WatchlistDragHandle`` 单元格读取上下文方式
+ *   会过度复杂；改为：cells[0] 已渲染为 ``GripVertical``，这里把 listeners
+ *   直接挂到 ``<tr>`` 上 + ``cursor-grab``，避免穿透行列重组.
+ */
 function SortableWatchRow({
   id,
-  item,
-  onView,
-  onRemove,
-  removing,
+  cells,
+  defaultRowProps,
   dragEnabled = true,
 }: {
   id: string;
-  item: WatchlistItem;
-  onView: (code: string) => void;
-  onRemove: () => void;
-  removing: boolean;
+  cells: ReactNode[];
+  defaultRowProps: { className: string; style: React.CSSProperties };
   dragEnabled?: boolean;
 }) {
   const {
@@ -483,7 +472,8 @@ function SortableWatchRow({
     isDragging,
   } = useSortable({ id, disabled: !dragEnabled });
 
-  const style = {
+  const style: React.CSSProperties = {
+    ...defaultRowProps.style,
     transform: CSS.Transform.toString(transform),
     transition,
   };
@@ -493,65 +483,146 @@ function SortableWatchRow({
       ref={setNodeRef}
       style={style}
       className={cn(
-        "h-9 border-b border-line-subtle last:border-b-0 hover:bg-elevated/30",
+        defaultRowProps.className,
         isDragging && "bg-elevated/60 opacity-90 relative z-10",
       )}
     >
-      <td className="w-7 align-middle">
-        <button
-          type="button"
-          aria-label={dragEnabled ? "拖动重排" : "筛选时不支持拖动"}
-          {...(dragEnabled ? attributes : {})}
-          {...(dragEnabled ? listeners : {})}
-          disabled={!dragEnabled}
-          title={dragEnabled ? undefined : "搜索/筛选生效中 — 清除后可拖动重排"}
-          className={cn(
-            "w-7 h-9 flex items-center justify-center text-ink-muted",
-            dragEnabled
-              ? "hover:text-ink-primary cursor-grab active:cursor-grabbing"
-              : "opacity-30 cursor-not-allowed",
-          )}
-        >
-          <GripVertical className="w-3.5 h-3.5" strokeWidth={1.5} />
-        </button>
-      </td>
-      <td className="mono text-ink-primary">
-        <StockLink code={item.code} />
-      </td>
-      <td className="text-ink-primary truncate max-w-[1px] pr-2">
-        {item.name ? (
-          <StockLink code={item.code} name={item.name} show="name" />
+      {/* 第 1 个 cell 是拖动手柄列，给它挂上 sortable listeners.
+          剩余 cells 原样透传 */}
+      {cells.map((cell, i) => {
+        if (i !== 0) return cell;
+        // 把第一列 td 复制一份，注入 listeners + drag style
+        // （cell 已经是 <td>，clone 后追加 props）
+        return (
+          <DragHandleCell
+            key={i}
+            cellNode={cell}
+            attributes={attributes}
+            listeners={listeners}
+            dragEnabled={dragEnabled}
+          />
+        );
+      })}
+    </tr>
+  );
+}
+
+/** 把 ResizableTable 渲染好的第一个 <td>（grip 图标）注入 dnd 监听 */
+function DragHandleCell({
+  cellNode,
+  attributes,
+  listeners,
+  dragEnabled,
+}: {
+  cellNode: ReactNode;
+  attributes: ReturnType<typeof useSortable>["attributes"];
+  listeners: ReturnType<typeof useSortable>["listeners"];
+  dragEnabled: boolean;
+}) {
+  return (
+    <td
+      {...(dragEnabled ? attributes : {})}
+      {...(dragEnabled ? listeners : {})}
+      title={dragEnabled ? "拖动重排" : "搜索/筛选生效中 — 清除后可拖动重排"}
+      aria-label={dragEnabled ? "拖动重排" : "筛选时不支持拖动"}
+      className={cn(
+        "pl-3 text-ink-muted",
+        dragEnabled
+          ? "hover:text-ink-primary cursor-grab active:cursor-grabbing"
+          : "opacity-30 cursor-not-allowed",
+      )}
+    >
+      {/* 取出原 <td> 的内容（grip icon）放进来 */}
+      {(cellNode as React.ReactElement<{ children?: ReactNode }>)?.props?.children ?? cellNode}
+    </td>
+  );
+}
+
+/**
+ * 自选列表的 ResizableColumn 定义（与"已缓存"列表样式对齐）.
+ */
+function watchlistCols(
+  onView: (code: string) => void,
+  onRemove: (code: string) => void,
+  removing: boolean,
+): ResizableColumn<WatchlistItem>[] {
+  return [
+    {
+      key: "drag",
+      header: "",
+      width: 32,
+      minWidth: 28,
+      headerClassName: "p-0",
+      cell: () => (
+        <GripVertical className="w-3.5 h-3.5" strokeWidth={1.5} />
+      ),
+    },
+    {
+      key: "code",
+      header: "代码",
+      width: 100,
+      cell: (w) => <StockLink code={w.code} />,
+    },
+    {
+      key: "name",
+      header: "名称",
+      width: 160,
+      cell: (w) =>
+        w.name ? (
+          <StockLink code={w.code} name={w.name} show="name" />
         ) : (
-          "—"
-        )}
-      </td>
-      <td className="text-ink-secondary truncate pr-2 w-[120px]">
-        {item.sector || <span className="text-ink-tertiary">—</span>}
-      </td>
-      <td className="mono text-[10.5px] text-ink-tertiary">{item.market}</td>
-      <td className="pr-3">
-        <div className="inline-flex items-center gap-2 justify-end w-full">
+          <span className="text-ink-tertiary">—</span>
+        ),
+    },
+    {
+      key: "sector",
+      header: "板块",
+      width: 140,
+      cell: (w) =>
+        w.sector ? (
+          <span className="text-ink-secondary truncate inline-block max-w-full">
+            {w.sector}
+          </span>
+        ) : (
+          <span className="text-ink-tertiary">—</span>
+        ),
+    },
+    {
+      key: "market",
+      header: "市场",
+      width: 100,
+      cell: (w) => (
+        <span className="mono text-[10.5px] text-ink-tertiary">{w.market}</span>
+      ),
+    },
+    {
+      key: "actions",
+      header: "操作",
+      width: 90,
+      align: "right",
+      cell: (w) => (
+        <div className="inline-flex items-center gap-2 justify-end">
           <button
             type="button"
-            onClick={() => onView(item.code)}
+            onClick={() => onView(w.code)}
             className="text-ink-tertiary hover:text-accent"
-            aria-label={`查看 ${item.code} K 线`}
+            aria-label={`查看 ${w.code} K 线`}
           >
             <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
           </button>
           <button
             type="button"
-            onClick={onRemove}
+            onClick={() => onRemove(w.code)}
             disabled={removing}
             className="text-ink-tertiary hover:text-down disabled:opacity-50"
-            aria-label={`移除 ${item.code}`}
+            aria-label={`移除 ${w.code}`}
           >
             <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
           </button>
         </div>
-      </td>
-    </tr>
-  );
+      ),
+    },
+  ];
 }
 
 // ─────────────────────────────────────────────────────────── //

@@ -29,6 +29,20 @@ export interface ResizableColumn<T> {
   align?: "left" | "right" | "center";
 }
 
+/** 行渲染回调入参；cells 已含 spacer，调用方按顺序放进自己的 ``<tr>`` 即可 */
+export interface RenderRowArgs<T> {
+  row: T;
+  index: number;
+  rowKey: string | number;
+  /** 标准 ``<td>`` 数组（含末尾 spacer），按 columns 顺序对齐 colgroup */
+  cells: ReactNode[];
+  /** 默认 ``<tr>`` 属性（className / style），方便自定义行复用默认样式 */
+  defaultRowProps: {
+    className: string;
+    style: React.CSSProperties;
+  };
+}
+
 interface Props<T> {
   /** 列宽持久化 key —— 同表多处复用同一个 key 共享列宽 */
   storageKey: string;
@@ -48,6 +62,14 @@ interface Props<T> {
   stickyHeader?: boolean;
   /** 空数据态显示 */
   emptyState?: ReactNode;
+  /**
+   * 自定义行渲染（默认按 columns 渲染 ``<tr>``；可选）.
+   *
+   * 用于需要在 ``<tr>`` 挂额外 ref / handler 的场景（如 dnd-kit ``useSortable``）.
+   * ``cells`` 已经按列定义渲染好（含末尾 spacer），调用方组装 ``<tr>`` 即可，
+   * 列宽由 ``colgroup`` + ``tableLayout: fixed`` 自动保持一致.
+   */
+  renderRow?: (args: RenderRowArgs<T>) => ReactNode;
 }
 
 /**
@@ -86,6 +108,7 @@ export function ResizableTable<T>({
   rowHeightPx = 36,
   stickyHeader = true,
   emptyState,
+  renderRow,
 }: Props<T>) {
   // 列宽 state（id -> px）
   const [widthMap, setWidthMap] = useState<Record<string, number>>({});
@@ -258,18 +281,16 @@ export function ResizableTable<T>({
               </td>
             </tr>
           )}
-          {rows.map((row, i) => (
-            <tr
-              key={rowKey ? rowKey(row, i) : i}
-              onClick={onRowClick ? () => onRowClick(row, i) : undefined}
-              style={{ height: rowHeightPx }}
-              className={cn(
-                "border-b border-line-subtle last:border-b-0 hover:bg-elevated/30",
-                onRowClick && "cursor-pointer",
-                rowClassName?.(row, i),
-              )}
-            >
-              {columns.map((c, idx) => (
+          {rows.map((row, i) => {
+            const rk = rowKey ? rowKey(row, i) : i;
+            const defaultClassName = cn(
+              "border-b border-line-subtle last:border-b-0 hover:bg-elevated/30",
+              onRowClick && "cursor-pointer",
+              rowClassName?.(row, i),
+            );
+            const defaultStyle: React.CSSProperties = { height: rowHeightPx };
+            const cells: ReactNode[] = [
+              ...columns.map((c, idx) => (
                 <td
                   key={c.key}
                   className={cn(
@@ -282,13 +303,36 @@ export function ResizableTable<T>({
                 >
                   {c.cell(row, i)}
                 </td>
-              ))}
-              {/* spacer 列 body —— 仅占位 */}
-              {Array.from({ length: spacerCount }).map((_, k) => (
+              )),
+              ...Array.from({ length: spacerCount }).map((_, k) => (
                 <td key={`spacer-td-${k}`} aria-hidden="true" className="p-0" />
-              ))}
-            </tr>
-          ))}
+              )),
+            ];
+
+            if (renderRow) {
+              return renderRow({
+                row,
+                index: i,
+                rowKey: rk,
+                cells,
+                defaultRowProps: {
+                  className: defaultClassName,
+                  style: defaultStyle,
+                },
+              });
+            }
+
+            return (
+              <tr
+                key={rk}
+                onClick={onRowClick ? () => onRowClick(row, i) : undefined}
+                style={defaultStyle}
+                className={defaultClassName}
+              >
+                {cells}
+              </tr>
+            );
+          })}
         </tbody>
       </table>
     </div>
