@@ -90,23 +90,75 @@ def resolve_scan_targets(
     return plan
 
 
+def _get_strategy_applicable_codes(strategy_id: str) -> list[str] | None:
+    """查 strategy 的 applicable_codes; None = 无限制（静态策略 / DSL 没限定）.
+
+    - 静态策略（``sma_cross`` 等）→ ``None``（应用到全 watchlist）
+    - DSL 策略（``dsl_xx``）→ 从 ``nl_strategies.dsl`` 读 ``applicable_codes``
+    """
+    if not strategy_id.startswith("dsl_"):
+        return None
+    try:
+        from llm.strategy.store import get_strategy_store
+        from strategies.dsl.spec import validate_dsl_payload
+
+        store = get_strategy_store()
+        for s in store.list(latest_per_name=True):
+            if s.runtime_id() != strategy_id:
+                continue
+            try:
+                dsl = validate_dsl_payload(s.dsl)
+                codes = list(dsl.applicable_codes or [])
+                return codes if codes else None
+            except Exception:  # noqa: BLE001
+                return None
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("查 applicable_codes(%s) 失败: %s", strategy_id, exc)
+        return None
+
+
 def _resolve_fallback(
     fallback_strategy_ids: list[str] | tuple[str, ...],
 ) -> list[ScanTarget]:
+    """fallback 模式：按 strategy.applicable_codes 过滤 watchlist × strategies.
+
+    - applicable_codes=None（静态策略）→ 该策略应用到全 watchlist
+    - applicable_codes=[…]（DSL 限定）→ 仅 watchlist 内交集的 code 评估
+
+    避免「dsl_58 限定 601866」却被加到 002245 上误命中，再因 strategy_id
+    路由把 002245 买进 601866 账户的脏数据问题。
+    """
     from data.watchlist_store import get_default_store as get_wl_store
 
     items = get_wl_store().list_all()
     sids = tuple(fallback_strategy_ids)
-    if not sids:
+    if not sids or not items:
         return []
-    return [
-        ScanTarget(
-            code=str(it["code"]),
-            name=str(it.get("name") or ""),
-            strategy_ids=sids,
+
+    # 先一次性查每个 strategy 的 applicable_codes（None = 不限）
+    applicable_by_sid: dict[str, set[str] | None] = {}
+    for sid in sids:
+        codes = _get_strategy_applicable_codes(sid)
+        applicable_by_sid[sid] = set(codes) if codes else None
+
+    targets: list[ScanTarget] = []
+    for it in items:
+        code = str(it["code"])
+        matched_sids = tuple(
+            sid for sid in sids
+            if applicable_by_sid[sid] is None or code in applicable_by_sid[sid]
         )
-        for it in items
-    ]
+        if not matched_sids:
+            continue
+        targets.append(
+            ScanTarget(
+                code=code,
+                name=str(it.get("name") or ""),
+                strategy_ids=matched_sids,
+            )
+        )
+    return targets
 
 
 def _resolve_subscription(*, kind: ScanKind) -> list[ScanTarget]:
