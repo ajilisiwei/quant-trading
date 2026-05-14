@@ -161,6 +161,22 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     _setup_logging()
     _load_dotenv()
+    # 绕开 Clash TUN fake-ip：对 *.eastmoney.com 用公共 DNS 解析真实 IP，
+    # 避免 push2 系列接口（板块资金流 / 行业概念 / 指数）拿到 198.18.x
+    # 后被路由到不可达节点 → RemoteDisconnected。
+    try:
+        from utils.dns_bypass import install_bypass
+        install_bypass()
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning("DNS bypass 安装失败: %s", exc)
+    # 东财反爬 patch（QT_EASTMONEY_PATCH=1 时生效）：注入 NID cookie +
+    # 随机 UA + 短延迟，绕过 push2.eastmoney.com 服务器对默认 requests
+    # UA 的 RemoteDisconnected 拒绝。移植自 ZhuLinsen/daily_stock_analysis#453
+    try:
+        from utils.eastmoney_patch import install_patch as _install_em
+        _install_em()
+    except Exception as exc:  # noqa: BLE001
+        logging.getLogger(__name__).warning("eastmoney_patch 安装失败: %s", exc)
 
     app = FastAPI(
         title="Quant Trading API",
