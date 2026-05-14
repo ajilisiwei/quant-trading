@@ -22,8 +22,10 @@ export interface PositionItem {
   qty: number;
   cost: number;
   market_value: number;
-  /** 当前最新价（intraday 5min 优先 / daily 兜底）；缺数据时回退到 cost */
+  /** 当前最新价（realtime 新浪 / intraday 5min / daily 三档优先级）；缺数据时回退到 cost */
   last_price?: number;
+  /** 价格来源：realtime / intraday / daily / cost */
+  price_source?: "realtime" | "intraday" | "daily" | "cost";
   /** 盈亏 = market_value - qty*cost（后端冗余字段，前端可自算）*/
   pnl?: number;
   pnl_pct?: number;

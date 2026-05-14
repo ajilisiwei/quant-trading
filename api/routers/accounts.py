@@ -36,21 +36,38 @@ DAILY_DIR = PROJECT_ROOT / "data" / "daily"
 INTRADAY_5MIN_DIR = PROJECT_ROOT / "data" / "intraday" / "5min"
 
 
-def _latest_prices(codes: Iterable[str]) -> dict[str, float]:
-    """对持仓代码逐一返回『最新可用价』.
+def _latest_prices(
+    codes: Iterable[str],
+) -> tuple[dict[str, float], dict[str, str]]:
+    """对持仓代码逐一返回『最新可用价』+ 数据来源.
 
-    优先级：
-    1. ``data/intraday/5min/<code>.parquet`` 今日最后一根 5min close（盘中最新）
-    2. ``data/daily/<code>.parquet`` 最近一根 close（盘后或无 intraday 时）
-    缺失代码不进入返回字典 → 上游 broker.get_positions 会回退到 ``avg_cost``
-    （表现为盈亏 0；至少不会崩）。
+    优先级（高 → 低）：
+    1. ``realtime``  —— 新浪 1min 接口（含 15:00 集合竞价，30s 缓存）
+    2. ``intraday``  —— 本地 5min parquet 当日最后一根（盘中 / akshare 不通）
+    3. ``daily``     —— 本地 daily parquet 最近一根（盘后或更早）
+
+    返回 ``(prices, sources)``：
+    - ``prices``: ``{code: float}``，缺失的代码不入字典 → broker 用 ``avg_cost`` 兜底
+    - ``sources``: ``{code: "realtime"|"intraday"|"daily"}``，便于前端提示
     """
     from utils.clock import today as clock_today
+    from data.fetcher import fetch_realtime_close
 
     out: dict[str, float] = {}
+    src: dict[str, str] = {}
     today = clock_today()
     for code in codes:
-        # 1) intraday 今日最新
+        # 1) realtime（新浪 1min 末根，30s 缓存）
+        try:
+            rt = fetch_realtime_close(code)
+            if rt is not None and rt > 0:
+                out[code] = rt
+                src[code] = "realtime"
+                continue
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("latest_prices realtime %s 跳过: %s", code, exc)
+
+        # 2) intraday 今日最新
         intra_path = INTRADAY_5MIN_DIR / f"{code}.parquet"
         if intra_path.exists():
             try:
@@ -60,10 +77,12 @@ def _latest_prices(codes: Iterable[str]) -> dict[str, float]:
                     today_df = df[df["_d"].dt.date == today]
                     if not today_df.empty:
                         out[code] = float(today_df["close"].iloc[-1])
+                        src[code] = "intraday"
                         continue
             except Exception as exc:  # noqa: BLE001
                 logger.debug("latest_prices intraday %s 跳过: %s", code, exc)
-        # 2) daily 最近一根
+
+        # 3) daily 最近一根
         daily_path = DAILY_DIR / f"{code}.parquet"
         if daily_path.exists():
             try:
@@ -71,9 +90,10 @@ def _latest_prices(codes: Iterable[str]) -> dict[str, float]:
                 if not df.empty:
                     df = df.sort_values("date")
                     out[code] = float(df["close"].iloc[-1])
+                    src[code] = "daily"
             except Exception as exc:  # noqa: BLE001
                 logger.debug("latest_prices daily %s 跳过: %s", code, exc)
-    return out
+    return out, src
 
 
 router = APIRouter(
@@ -198,7 +218,7 @@ def get_account_detail(account_id: int) -> Envelope:
     cash = broker.get_cash()
     # 先快照空价持仓拿到代码列表，再拉真实最新价重算市值/盈亏
     holding_codes = [p.code for p in broker.get_positions({}).values()]
-    prices = _latest_prices(holding_codes)
+    prices, price_src = _latest_prices(holding_codes)
     portfolio_value = broker.get_portfolio_value(prices)
     daily_pnl_pct = broker.get_daily_pnl_pct(prices)
     positions_map = broker.get_positions(prices)
@@ -212,6 +232,7 @@ def get_account_detail(account_id: int) -> Envelope:
             "cost": p.cost,
             "market_value": p.market_value,
             "last_price": prices.get(p.code, p.cost),
+            "price_source": price_src.get(p.code, "cost"),
             "pnl": p.market_value - p.cost * p.qty,
             "pnl_pct": (
                 (prices.get(p.code, p.cost) - p.cost) / p.cost * 100.0
@@ -311,9 +332,10 @@ def get_account_positions(
     from data.stock_names import get_name_map
 
     name_map = get_name_map()
-    # 拉每只持仓的最新价（intraday 优先 → daily 兜底），用真实价重算 market_value
+    # 拉每只持仓的最新价（realtime 新浪 → intraday → daily 三档兜底），
+    # 用真实价重算 market_value
     holding_codes = [p.code for p in broker.get_positions({}).values()]
-    prices = _latest_prices(holding_codes)
+    prices, price_src = _latest_prices(holding_codes)
     positions = broker.get_positions(prices)
     all_items = [
         {
@@ -324,6 +346,7 @@ def get_account_positions(
             "cost": p.cost,
             "market_value": p.market_value,
             "last_price": prices.get(p.code, p.cost),
+            "price_source": price_src.get(p.code, "cost"),
             "pnl": p.market_value - p.cost * p.qty,
             "pnl_pct": (
                 (prices.get(p.code, p.cost) - p.cost) / p.cost * 100.0

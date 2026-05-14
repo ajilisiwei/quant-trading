@@ -418,3 +418,53 @@ def fetch_stock_industry(code: str) -> str:
 def reset_industry_cache() -> None:
     """测试 fixture 用 — 清空 industry 缓存."""
     _INDUSTRY_CACHE.clear()
+
+
+# ---------------------------------------------------------------------- #
+# 实时最新价（盘中近实时 / 盘后定格收盘价）
+# ---------------------------------------------------------------------- #
+# 数据源：``ak.stock_zh_a_minute(symbol="sh600506", period="1")`` —— 新浪 1min
+# 接口，**包含 15:00 集合竞价收盘价**（intraday 5min parquet 只到 14:55，
+# 拿不到最终收盘）。普通日内任意时刻调用都返回到当前分钟。
+#
+# 30s 内存缓存：刷新页面 / 多账户拉同股不会反复打 sina。
+_REALTIME_CACHE: dict[str, tuple[float | None, float]] = {}
+_REALTIME_TTL_SEC: float = 30.0
+
+
+def fetch_realtime_close(code: str) -> float | None:
+    """返回 ``code`` 当前最新成交价（盘中实时 / 盘后定格收盘）；失败返回 ``None``.
+
+    Args:
+        code: 6 位 A 股代码（不合法返回 None）。
+
+    Note:
+        - 30s 内存缓存
+        - **新浪源**（``stock_zh_a_minute period=1``），可绕过东财 push2
+          代理失败问题
+        - 永不抛异常
+    """
+    if not isinstance(code, str) or not code.isdigit() or len(code) != 6:
+        return None
+    now = time.time()
+    hit = _REALTIME_CACHE.get(code)
+    if hit is not None and (now - hit[1]) < _REALTIME_TTL_SEC:
+        return hit[0]
+
+    price: float | None = None
+    try:
+        symbol = _sina_symbol(code)  # e.g. "sh600506"
+        df = ak.stock_zh_a_minute(symbol=symbol, period="1", adjust="qfq")
+        if df is not None and not df.empty and "close" in df.columns:
+            price = float(df["close"].iloc[-1])
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("fetch_realtime_close(%s) 失败: %s", code, exc)
+        price = None
+
+    _REALTIME_CACHE[code] = (price, now)
+    return price
+
+
+def reset_realtime_cache() -> None:
+    """测试 fixture 用 — 清空 realtime 缓存."""
+    _REALTIME_CACHE.clear()
