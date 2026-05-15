@@ -611,9 +611,13 @@ def main(lookback_days: int = LOOKBACK_DAYS) -> None:
     # 当日快照：把今天的净值写入 daily_snapshots，作为明日盈亏对比基线
     broker.take_snapshot(prices)
 
-    # 推送：信号 + 风控拦截 + 真实账户摘要
-    stats = _account_stats(broker, prices)
-    _push_signals(executed, blocked=blocked, account_stats=stats)
+    # 推送：信号 + 风控拦截。
+    # **不再传 account_stats**：旧 default broker（paper_account.db）的
+    # 持仓与多账户体系（data/accounts/account_*.db）解耦，曾导致飞书
+    # 推送恒瑞 / 中国平安等历史持仓，与真实多账户严重不一致。账户
+    # 每日简报由 scripts/account_report.py 17:30 单独走多账户 manager
+    # 推送（含每账户净值 / 持仓 / 当日盈亏）。
+    _push_signals(executed, blocked=blocked, account_stats=None)
 
 
 if __name__ == "__main__":

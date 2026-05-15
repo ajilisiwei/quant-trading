@@ -380,11 +380,13 @@ class TestMain:
         assert "600519" in positions
         assert positions["600519"].qty == dss.DEFAULT_ORDER_QTY
         # _push_signals 收到 executed + blocked 空 + account_stats
+        # account_stats=None：旧 default broker 持仓与多账户体系解耦，
+        # 不再在 daily_signal_scan 推送；多账户简报走 account_report 17:30
         mocked_push.assert_called_once()
         args, kwargs = mocked_push.call_args
         assert args[0] == fake_signals
         assert kwargs["blocked"] == []
-        assert kwargs["account_stats"]["positions"] == 1
+        assert kwargs["account_stats"] is None
 
     def test_blocked_signals_are_passed_to_push(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
