@@ -450,7 +450,13 @@ def _build_fund_flow_section(
         flow = _load_individual_flow_cached(target_iso) if not force_refresh else None
         if flow is None:
             flow = fetch_individual_flow(target_iso)
-            status["individual_flow"] = "ok" if flow.error is None else f"error: {flow.error}"
+            if flow.error is None:
+                status["individual_flow"] = "ok"
+            elif "no_sina_equiv" in (flow.source or ""):
+                # 东财断，但 sina 没等价；不当 error，标 degraded 让上游不报警
+                status["individual_flow"] = "degraded (east unreachable, no sina equiv)"
+            else:
+                status["individual_flow"] = f"error: {flow.error}"
             # 落盘以便 _build_observation_for_codes（M5 自选 join）下游复用
             if flow.error is None and flow.items:
                 try:
@@ -509,16 +515,72 @@ def _board_row_to_model(row: dict[str, Any]) -> BoardItem:
     )
 
 
+_BOARD_SINA_INDICATOR: dict[str, str] = {
+    "stock_board_industry_name_em": "新浪行业",
+    "stock_board_concept_name_em": "概念",
+}
+
+
+def _board_section_sina_fallback(
+    fetch_name: str,
+) -> pd.DataFrame | None:
+    """新浪兜底：``ak.stock_sector_spot`` 返回行业/概念实时快照.
+
+    Sina schema 与东财差异：
+        - 板块名列名：``板块``（东财为 ``板块名称``）
+        - 没有"上涨家数 / 下跌家数 / 领涨股票"等富字段
+        - 多了"股票名称 / 个股-涨跌幅"作为"领涨股"近似
+
+    为了让上游 ``_board_row_to_model`` 复用同一段代码，这里把 sina 字段
+    映射成东财风格。
+    """
+    indicator = _BOARD_SINA_INDICATOR.get(fetch_name)
+    if indicator is None:
+        return None
+    import akshare as ak
+
+    df = ak.stock_sector_spot(indicator=indicator)
+    if df is None or df.empty:
+        return None
+    df = df.copy()
+    rename_map = {
+        "板块": "板块名称",
+        "股票名称": "领涨股票",
+        "个股-涨跌幅": "领涨股票-涨跌幅",
+    }
+    df = df.rename(columns={k: v for k, v in rename_map.items() if k in df.columns})
+    # 把 sina 不存在的字段补 None，避免 KeyError
+    for col in ("上涨家数", "下跌家数"):
+        if col not in df.columns:
+            df[col] = None
+    return df
+
+
 def _build_board_section(
     fetch_name: str, status_key: str, status: dict[str, str], top_n: int = 10,
 ) -> tuple[list[BoardItem], list[BoardItem], list[dict[str, Any]]]:
-    """通用：调 ``ak.<fetch_name>``，返回 (top_gain, top_loss, raw_rows)."""
+    """通用：调 ``ak.<fetch_name>``，返回 (top_gain, top_loss, raw_rows)。
+
+    主源：东财 (``stock_board_industry_name_em`` / ``stock_board_concept_name_em``)。
+    兜底：新浪 ``stock_sector_spot``（行业 / 概念实时快照，字段精简）。
+    """
+    from data.fallback import with_sina_fallback
+
     raw_rows: list[dict[str, Any]] = []
-    try:
-        import akshare as ak  # 延迟 import
+
+    def _east() -> tuple[pd.DataFrame | None, str]:
+        import akshare as ak
 
         fn = getattr(ak, fetch_name)
-        df = fn()
+        return fn(), "east_money"
+
+    def _sina() -> tuple[pd.DataFrame | None, str]:
+        return _board_section_sina_fallback(fetch_name), "sina"
+
+    try:
+        df, source = with_sina_fallback(
+            primary=_east, fallback=_sina, label=fetch_name,
+        )
         if df is None or df.empty:
             status[status_key] = "empty"
             return [], [], []
@@ -531,7 +593,7 @@ def _build_board_section(
         loss = df.sort_values("涨跌幅_num", ascending=True).head(top_n)
         gains = [_board_row_to_model(r) for r in gain.to_dict(orient="records")]
         losses = [_board_row_to_model(r) for r in loss.to_dict(orient="records")]
-        status[status_key] = "ok"
+        status[status_key] = "ok" if source == "east_money" else "ok(sina)"
         return gains, losses, raw_rows
     except Exception as exc:  # noqa: BLE001
         status[status_key] = f"error: {exc}"
@@ -551,23 +613,44 @@ _INDEX_TARGETS: tuple[tuple[str, str], ...] = (
 
 
 def _build_indices_section(status: dict[str, str]) -> list[IndexSpot]:
+    """大盘指数实时（东财 spot_em → 新浪 spot_sina 兜底）."""
+    from data.fallback import with_sina_fallback
+
     out: list[IndexSpot] = []
-    try:
+
+    def _east() -> tuple[pd.DataFrame | None, str]:
         import akshare as ak
 
         df = ak.stock_zh_index_spot_em(symbol="指数成份")
-        # akshare 不同版本签名差异：fallback
         if df is None or df.empty:
             try:
                 df = ak.stock_zh_index_spot_em()
             except Exception:  # noqa: BLE001
                 df = None
+        return df, "east_money"
+
+    def _sina() -> tuple[pd.DataFrame | None, str]:
+        import akshare as ak
+
+        df = ak.stock_zh_index_spot_sina()
+        return df, "sina"
+
+    try:
+        df, source = with_sina_fallback(
+            primary=_east, fallback=_sina, label="indices",
+        )
         if df is None or df.empty:
             status["indices"] = "empty"
             return out
         # 字段名兼容
         code_col = next((c for c in df.columns if c in ("代码", "code")), "代码")
         name_col = next((c for c in df.columns if c in ("名称", "name")), "名称")
+        # Sina code 形如 "sh000001"，要剥前缀后再 match
+        if source == "sina":
+            df = df.copy()
+            df[code_col] = df[code_col].astype(str).str.replace(
+                r"^(sh|sz|bj)", "", regex=True,
+            ).str.zfill(6)
         df_indexed = df.set_index(code_col, drop=False)
         for code, name in _INDEX_TARGETS:
             if code not in df_indexed.index:
@@ -583,7 +666,7 @@ def _build_indices_section(status: dict[str, str]) -> list[IndexSpot]:
                 volume_yi=_yi(row.get("成交额")),
                 amount_change_pct=_to_float(row.get("量比")),
             ))
-        status["indices"] = "ok"
+        status["indices"] = "ok" if source == "east_money" else "ok(sina)"
     except Exception as exc:  # noqa: BLE001
         status["indices"] = f"error: {exc}"
         logger.warning("indices 失败: %s", exc)

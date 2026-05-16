@@ -5,7 +5,13 @@ EOD pipeline 在生成信号前会调用本模块，跳过当日停牌的标的�
 
 设计原则：
 
-- 数据源：AKShare ``stock_zh_a_stop_em``（东财停牌一览）。
+- 数据源：AKShare ``stock_tfp_em(date=YYYYMMDD)``（东财每日停复牌一览）。
+
+  历史上曾用 ``stock_zh_a_stop_em``，但该接口在 akshare>=1.18 的签名变成
+  ``stock_zh_a_stop_em()``（无 date 参数）且语义改成了"涨停统计"，并非
+  停牌列表。``stock_tfp_em`` 才是正确替代：返回字段含
+  ``[代码, 名称, 停牌时间, 停牌截止时间, 停牌期限, 停牌原因, 所属市场, 预计复牌时间]``。
+
 - 缓存路径：``data/halts/{YYYY-MM-DD}.parquet``，按交易日切片。
 - 列规范：``[code, name, halt_reason, since_date, expected_resume]``。
   AKShare 字段缺失时填 ``None`` / ``NaT``。
@@ -51,6 +57,9 @@ _CN_EN_MAP: dict[str, str] = {
     "停牌时间": "since_date",
     "停牌起始时间": "since_date",
     "停牌开始日期": "since_date",
+    "停牌截止时间": "halt_until",
+    "停牌期限": "halt_duration",
+    "所属市场": "market",
     "复牌时间": "expected_resume",
     "预计复牌": "expected_resume",
     "预计复牌时间": "expected_resume",
@@ -99,6 +108,10 @@ def _normalize(raw: pd.DataFrame) -> pd.DataFrame:
 def fetch_halts(target_date: date) -> pd.DataFrame:
     """从 AKShare 拉取 ``target_date`` 的停牌列表.
 
+    数据源：``ak.stock_tfp_em(date='YYYYMMDD')``（东财每日停复牌一览）。
+    旧实现用的 ``stock_zh_a_stop_em(date=...)`` 在新版 akshare 已变签名（无 date
+    参数）且语义不再是停牌列表，故已替换。
+
     :param target_date: 目标交易日。
     :returns: ``[code, name, halt_reason, since_date, expected_resume]``；
         AKShare 失败 / 当日无停牌时返回空 DataFrame，不抛异常。
@@ -107,7 +120,7 @@ def fetch_halts(target_date: date) -> pd.DataFrame:
         import akshare as ak
 
         # AKShare 接口对日期要求 YYYYMMDD 字符串
-        raw = ak.stock_zh_a_stop_em(date=target_date.strftime("%Y%m%d"))
+        raw = _call_akshare_halts(ak, target_date.strftime("%Y%m%d"))
     except Exception as exc:  # noqa: BLE001
         logger.warning("AKShare 停牌列表拉取失败 (%s): %s", target_date, exc)
         return _empty_frame()
@@ -120,6 +133,39 @@ def fetch_halts(target_date: date) -> pd.DataFrame:
     except Exception as exc:  # noqa: BLE001
         logger.warning("停牌列表字段规整失败 (%s): %s", target_date, exc)
         return _empty_frame()
+
+
+def _call_akshare_halts(ak, yyyymmdd: str):  # noqa: ANN001
+    """优雅适配 akshare 多版本：优先 ``stock_tfp_em``，回退 ``stock_zh_a_stop_em``.
+
+    akshare 历史上有两个相关接口：
+
+    - ``stock_tfp_em(date=YYYYMMDD)``：当前可用，**正确的停复牌列表**。
+    - ``stock_zh_a_stop_em``：旧名；某些老版本仍可用且需要 ``date`` 参数，
+      新版变成了"涨停统计"无 ``date`` 参数。
+
+    顺序：tfp_em → 老 stop_em (有 date 参数) → 不再尝试新 stop_em（语义错位）。
+    """
+    fn_tfp = getattr(ak, "stock_tfp_em", None)
+    if fn_tfp is not None:
+        try:
+            return fn_tfp(date=yyyymmdd)
+        except TypeError:  # 极老版本签名不同
+            return fn_tfp(yyyymmdd)
+
+    fn_legacy = getattr(ak, "stock_zh_a_stop_em", None)
+    if fn_legacy is not None:
+        try:
+            return fn_legacy(date=yyyymmdd)
+        except TypeError:
+            # 新版无 date 参数 → 语义已变（"涨停统计"），不要误用，返回 None
+            logger.info(
+                "akshare stock_zh_a_stop_em 已无 date 参数（语义变涨停统计），"
+                "且未找到 stock_tfp_em，跳过停牌拉取。",
+            )
+            return None
+
+    return None
 
 
 def _save_cache(target_date: date, df: pd.DataFrame) -> None:

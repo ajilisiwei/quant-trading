@@ -152,3 +152,46 @@ class TestBuildIndexBaseline:
             )
         assert equity == []
         assert ret_pct is None
+
+
+# ---------------------------------------------------------------------- #
+# East Money → Sina fallback (网络层失败)
+# ---------------------------------------------------------------------- #
+class TestEastSinaFallback:
+    def test_east_connection_error_falls_back_to_sina(
+        self, isolated_cache: Path,
+    ) -> None:
+        from http.client import RemoteDisconnected
+
+        sina_df = pd.DataFrame({
+            "date": pd.date_range("2026-04-25", periods=5, freq="B"),
+            "open": [3500.0, 3510, 3520, 3530, 3540],
+            "high": [3510.0, 3520, 3530, 3540, 3550],
+            "low": [3490.0, 3500, 3510, 3520, 3530],
+            "close": [3505.0, 3515, 3525, 3535, 3545],
+        })
+
+        def _raise_east(*a, **kw):  # noqa: ANN002, ANN003, ARG001
+            raise RemoteDisconnected("push2 closed")
+
+        with patch("akshare.index_zh_a_hist", side_effect=_raise_east):
+            with patch("akshare.stock_zh_index_daily", return_value=sina_df) as sina_mock:
+                df = ix.fetch_index_daily(
+                    symbol="000300",
+                    start_date="20260425",
+                    end_date="20260501",
+                    use_cache=False,
+                )
+
+        sina_mock.assert_called_once_with(symbol="sh000300")
+        assert not df.empty
+        assert len(df) == 5
+
+    def test_to_sina_symbol_prefix_mapping(self) -> None:
+        assert ix._to_sina_symbol("000300") == "sh000300"
+        assert ix._to_sina_symbol("399001") == "sz399001"
+        assert ix._to_sina_symbol("000688") == "sh000688"
+        # 非法 → None
+        assert ix._to_sina_symbol("abc") is None
+        assert ix._to_sina_symbol("12345") is None  # 长度不够
+        assert ix._to_sina_symbol("") is None

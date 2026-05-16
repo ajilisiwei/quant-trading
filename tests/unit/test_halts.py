@@ -1,6 +1,6 @@
 """data.halts 单元测试 (无网络).
 
-通过 mock ``ak.stock_zh_a_stop_em`` 验证：拉取 / 缓存 / 判定 / 清理 / 优雅降级。
+通过 mock ``ak.stock_tfp_em`` 验证：拉取 / 缓存 / 判定 / 清理 / 优雅降级。
 """
 
 from __future__ import annotations
@@ -43,13 +43,13 @@ def fake_akshare(monkeypatch: pytest.MonkeyPatch):
     fake_mod = types.ModuleType("akshare")
     state: dict[str, object] = {"response": None, "raise": None, "calls": []}
 
-    def _stop_em(date: str):  # noqa: A002
+    def _tfp_em(date: str):  # noqa: A002
         state["calls"].append(date)
         if state["raise"] is not None:
             raise state["raise"]
         return state["response"]
 
-    fake_mod.stock_zh_a_stop_em = _stop_em
+    fake_mod.stock_tfp_em = _tfp_em
     monkeypatch.setitem(sys.modules, "akshare", fake_mod)
 
     def set_response(
@@ -63,7 +63,7 @@ def fake_akshare(monkeypatch: pytest.MonkeyPatch):
 
 
 def _sample_raw_df() -> pd.DataFrame:
-    """模拟 AKShare ``stock_zh_a_stop_em`` 返回的中文列 DataFrame."""
+    """模拟 AKShare ``stock_tfp_em`` 返回的中文列 DataFrame."""
     return pd.DataFrame(
         {
             "代码": ["600519", "000001", "300750"],
@@ -164,6 +164,113 @@ class TestFetchHalts:
         fake_akshare(df=pd.DataFrame())
         out = halts.fetch_halts(date(2026, 5, 2))
         assert out.empty
+
+
+# ---------- _call_akshare_halts: H7 API 升级兼容 ----------
+
+
+class TestCallAkshareHalts:
+    """覆盖 akshare 多版本签名兼容逻辑（H7）."""
+
+    def test_prefers_tfp_em_with_date_kwarg(
+        self, isolated_halts_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """正常路径：tfp_em(date=...) 被调用，返回值原样转发。"""
+        fake_mod = types.ModuleType("akshare")
+        calls: list[str] = []
+
+        def tfp_em(date: str) -> pd.DataFrame:  # noqa: A002
+            calls.append(date)
+            return _sample_raw_df()
+
+        fake_mod.stock_tfp_em = tfp_em
+        monkeypatch.setitem(sys.modules, "akshare", fake_mod)
+
+        out = halts.fetch_halts(date(2026, 5, 7))
+        assert calls == ["20260507"]
+        assert len(out) == 3
+
+    def test_falls_back_to_legacy_stop_em_with_date(
+        self, isolated_halts_dir: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """没有 tfp_em → 试老 stop_em(date=...)（极老 akshare 版本兼容）."""
+        fake_mod = types.ModuleType("akshare")
+        calls: list[str] = []
+
+        def stop_em(date: str) -> pd.DataFrame:  # noqa: A002
+            calls.append(date)
+            return _sample_raw_df()
+
+        fake_mod.stock_zh_a_stop_em = stop_em
+        # 不挂 stock_tfp_em，让代码走 fallback 分支
+        monkeypatch.setitem(sys.modules, "akshare", fake_mod)
+
+        out = halts.fetch_halts(date(2026, 5, 7))
+        assert calls == ["20260507"]
+        assert len(out) == 3
+
+    def test_returns_empty_when_legacy_stop_em_lost_date_param(
+        self,
+        isolated_halts_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """关键回归场景：新版 stock_zh_a_stop_em() 无 date 参数 → 不再误用，返回空。
+
+        重现原 bug：``unexpected keyword argument 'date'``，导致上游 KeyError。
+        """
+        fake_mod = types.ModuleType("akshare")
+
+        # 模拟新版签名 stock_zh_a_stop_em()，传 date= 会抛 TypeError
+        def stop_em() -> pd.DataFrame:
+            return _sample_raw_df()
+
+        fake_mod.stock_zh_a_stop_em = stop_em
+        # 同样不挂 stock_tfp_em
+        monkeypatch.setitem(sys.modules, "akshare", fake_mod)
+
+        with caplog.at_level("INFO"):
+            out = halts.fetch_halts(date(2026, 5, 7))
+
+        # 不抛异常 + 返回空 DataFrame + 有 schema
+        assert out.empty
+        assert list(out.columns) == [
+            "code", "name", "halt_reason", "since_date", "expected_resume",
+        ]
+
+    def test_returns_empty_when_no_akshare_endpoint_available(
+        self,
+        isolated_halts_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """两个 endpoint 都缺：依然不崩，返回空 frame。"""
+        fake_mod = types.ModuleType("akshare")
+        monkeypatch.setitem(sys.modules, "akshare", fake_mod)
+
+        out = halts.fetch_halts(date(2026, 5, 7))
+        assert out.empty
+
+    def test_network_error_in_tfp_em_returns_empty(
+        self,
+        isolated_halts_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """tfp_em 触发 RemoteDisconnected → 上游照常拿空 set, 不阻断业务."""
+        from http.client import RemoteDisconnected
+
+        fake_mod = types.ModuleType("akshare")
+
+        def tfp_em(date: str):  # noqa: A002, ARG001
+            raise RemoteDisconnected("server closed")
+
+        fake_mod.stock_tfp_em = tfp_em
+        monkeypatch.setitem(sys.modules, "akshare", fake_mod)
+
+        out = halts.fetch_halts(date(2026, 5, 7))
+        assert out.empty
+        # 列表化代码也应该是空 set，不抛 KeyError
+        halts._save_cache(date(2026, 5, 7), out)
+        assert halts.list_halted_codes(date(2026, 5, 7)) == set()
 
 
 # ---------- load_halts ----------

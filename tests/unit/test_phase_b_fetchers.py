@@ -464,6 +464,74 @@ class TestFundFlowFetcher:
 
 
 # ---------------------------------------------------------------------- #
+# East Money → Sina 业务层 fallback (sector_flow / individual_flow)
+# ---------------------------------------------------------------------- #
+class TestFundFlowSinaFallback:
+    """覆盖 east 网络异常时 sina 兜底路径."""
+
+    def test_sector_flow_connection_error_falls_back_to_sina(self) -> None:
+        from http.client import RemoteDisconnected
+
+        sina_df = pd.DataFrame([
+            {"label": "x", "板块": "白酒", "涨跌幅": 1.5, "总成交额": 3.21e10,
+             "股票名称": "贵州茅台"},
+            {"label": "y", "板块": "煤炭", "涨跌幅": -0.8, "总成交额": 1.2e10,
+             "股票名称": "中国神华"},
+        ])
+
+        def _raise_east(*a, **kw):  # noqa: ANN002, ANN003, ARG001
+            raise RemoteDisconnected("push2 down")
+
+        with patch("akshare.stock_sector_fund_flow_rank", side_effect=_raise_east):
+            with patch("akshare.stock_sector_spot", return_value=sina_df) as sina_mock:
+                r = fetch_sector_flow("2026-05-07", sector_type="行业资金流")
+
+        sina_mock.assert_called_once()
+        assert "sina/stock_sector_spot" in r.source
+        # 两行都被 Sina 转换并保留
+        assert len(r.items) == 2
+        names = {it["名称"] for it in r.items}
+        assert names == {"白酒", "煤炭"}
+        # Sina 没主力净流入额 → None
+        assert all(it["今日主力净流入-净额"] is None for it in r.items)
+        # 但有成交额(亿) 兜底
+        assert any(it.get("成交额(亿)") is not None for it in r.items)
+
+    def test_sector_flow_sina_skipped_for_non_today_window(self) -> None:
+        """Sina 没有 5日/10日 窗口 → fallback 直接降级空，不假装拿到了数据."""
+        from http.client import RemoteDisconnected
+
+        def _raise_east(*a, **kw):  # noqa: ANN002, ANN003, ARG001
+            raise RemoteDisconnected("push2 down")
+
+        with patch("akshare.stock_sector_fund_flow_rank", side_effect=_raise_east):
+            r = fetch_sector_flow(
+                "2026-05-07", indicator="5日", sector_type="行业资金流",
+            )
+
+        assert r.items == []
+        assert "sina/no_window" in r.source
+
+    def test_individual_flow_connection_error_marks_degraded(
+        self, caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """个股 fund flow 无 sina 等价品 → 标 degraded source + error，不抛."""
+        from http.client import RemoteDisconnected
+
+        def _raise(*a, **kw):  # noqa: ANN002, ANN003, ARG001
+            raise RemoteDisconnected("push2 down")
+
+        with patch("akshare.stock_individual_fund_flow_rank", side_effect=_raise):
+            with caplog.at_level("INFO"):
+                r = fetch_individual_flow("2026-05-07")
+
+        assert r.items == []
+        assert r.error is not None
+        assert "RemoteDisconnected" in r.error
+        assert "no_sina_equiv" in r.source
+
+
+# ---------------------------------------------------------------------- #
 # 真实 yaml 文件加载（验证打入仓库的 ~28 条 lhb_seats.yaml 可解析）
 # ---------------------------------------------------------------------- #
 class TestRealSeatsYAML:

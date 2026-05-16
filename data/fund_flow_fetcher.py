@@ -25,6 +25,7 @@ from typing import Any
 
 import pandas as pd
 
+from data.fallback import is_connection_error, with_sina_fallback
 from data.zt_pool_fetcher import _df_to_records, _iso_date, _normalize_date
 
 logger = logging.getLogger(__name__)
@@ -198,6 +199,10 @@ def fetch_individual_flow(
     """个股资金流入排行（全市场，约 5000 行）.
 
     :param indicator: ``今日`` / ``3日`` / ``5日`` / ``10日``
+
+    Note:
+        新浪源没有等价的全市场主力净流入排行；东财失败时仅打降级 log，
+        返回 ``items=[]`` + ``error`` + ``source`` 标记，上游按"暂无数据"显示。
     """
     iso = _iso_date(d)
     out = IndividualFlowDay(date=iso)
@@ -208,7 +213,14 @@ def fetch_individual_flow(
         out.items = _df_to_records(df)
     except Exception as exc:  # noqa: BLE001
         out.error = f"{type(exc).__name__}: {str(exc)[:200]}"
-        logger.warning("fetch_individual_flow(%s) 失败: %s", indicator, exc)
+        if is_connection_error(exc):
+            logger.info(
+                "east_money[individual_flow] connection failed, no sina equivalent → "
+                "degraded empty: %s", exc,
+            )
+            out.source = "east_money(unreachable)/no_sina_equiv"
+        else:
+            logger.warning("fetch_individual_flow(%s) 失败: %s", indicator, exc)
     return out
 
 
@@ -250,19 +262,75 @@ def fetch_sector_flow(
     indicator: str = "今日",
     sector_type: str = "行业资金流",
 ) -> SectorFlowDay:
-    """板块资金流排名.
+    """板块资金流排名（东财主源 → 新浪 stock_sector_spot 兜底）.
 
     :param sector_type: ``行业资金流`` / ``概念资金流``
+
+    Sina 兜底说明：
+        - ``stock_sector_spot`` 只有实时快照（无 5日 / 10日 indicator）。
+          当 ``indicator != "今日"`` 时 sina fallback 直接返回空 + degraded
+          标记，避免假装拿到了历史窗口数据。
+        - Sina 没有"主力净流入"概念；items 行的资金相关字段（净流入额、占比）
+          填 None，仅保留板块名 + 涨跌幅 + 总成交额。下游 ``sector_money_flow_top``
+          排序基准退化为成交额，UI 自行决定是否展示降级提示。
     """
     iso = _iso_date(d)
     out = SectorFlowDay(date=iso, source=f"akshare/stock_sector_fund_flow_rank({sector_type})")
-    try:
+
+    def _east() -> tuple[list[dict[str, Any]], str]:
         import akshare as ak
 
         df = ak.stock_sector_fund_flow_rank(
             indicator=indicator, sector_type=sector_type,
         )
-        out.items = _df_to_records(df)
+        return _df_to_records(df), f"akshare/stock_sector_fund_flow_rank({sector_type})"
+
+    def _sina() -> tuple[list[dict[str, Any]], str]:
+        if indicator != "今日":
+            logger.info(
+                "sector_flow sina fallback skipped: indicator=%s 不支持非今日窗口",
+                indicator,
+            )
+            return [], f"sina/no_window({indicator})"
+
+        import akshare as ak
+
+        sina_indicator = "新浪行业" if "行业" in sector_type else "概念"
+        df = ak.stock_sector_spot(indicator=sina_indicator)
+        if df is None or df.empty:
+            return [], f"sina/stock_sector_spot({sina_indicator})/empty"
+        # 行字段适配为下游可用 schema：保留中文 key 让 _sector_flow_item_to_model
+        # 和 sector_money_flow_top 的 cand 列表能识别（"净流入"-等候选）。
+        # Sina 无净流入额；填 None。把 总成交额 折成"亿"挂到 "今日主力净流入-净额"
+        # 一列让排序仍有可比性 —— 但加 `_degraded_sina=True` 标志。
+        records: list[dict[str, Any]] = []
+        for _, row in df.iterrows():
+            turnover = row.get("总成交额")
+            try:
+                turnover_yi = (
+                    float(turnover) / 1e8 if turnover not in (None, "", "-")
+                    else None
+                )
+            except (TypeError, ValueError):
+                turnover_yi = None
+            records.append({
+                "名称": str(row.get("板块") or ""),
+                "今日涨跌幅": row.get("涨跌幅"),
+                "今日主力净流入-净额": None,  # Sina 没有
+                "今日主力净流入-净占比": None,
+                "成交额(亿)": turnover_yi,
+                "_degraded_sina": True,
+            })
+        return records, f"sina/stock_sector_spot({sina_indicator})"
+
+    try:
+        items, src = with_sina_fallback(
+            primary=_east,
+            fallback=_sina,
+            label=f"sector_flow:{sector_type}/{indicator}",
+        )
+        out.items = items
+        out.source = src
     except Exception as exc:  # noqa: BLE001
         out.error = f"{type(exc).__name__}: {str(exc)[:200]}"
         logger.warning("fetch_sector_flow 失败 %s/%s: %s", indicator, sector_type, exc)

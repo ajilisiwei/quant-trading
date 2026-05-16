@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from data.fallback import is_connection_error
+
 logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -58,6 +60,7 @@ def _save_cache(symbol: str, df: pd.DataFrame) -> None:
 
 
 def _fetch_via_akshare(symbol: str, start: str, end: str) -> pd.DataFrame | None:
+    """主源：东财 ``index_zh_a_hist``；网络异常 → 新浪 ``stock_zh_index_daily`` 兜底."""
     try:
         import akshare as ak
 
@@ -68,10 +71,18 @@ def _fetch_via_akshare(symbol: str, start: str, end: str) -> pd.DataFrame | None
             end_date=end,
         )
     except Exception as exc:  # noqa: BLE001
-        logger.warning("AKShare 指数 %s 拉取失败: %s", symbol, exc)
-        return None
+        if is_connection_error(exc):
+            logger.info(
+                "east_money[index_zh_a_hist:%s] connection failed → sina fallback: %s",
+                symbol, exc,
+            )
+        else:
+            logger.warning("AKShare 指数 %s 拉取失败 → sina fallback: %s", symbol, exc)
+        return _fetch_via_sina(symbol, start, end)
+
     if raw is None or raw.empty:
-        return None
+        return _fetch_via_sina(symbol, start, end)
+
     df = raw.copy()
     cn_to_en = {
         "日期": "date",
@@ -86,6 +97,61 @@ def _fetch_via_akshare(symbol: str, start: str, end: str) -> pd.DataFrame | None
     df["date"] = pd.to_datetime(df["date"])
     keep = [c for c in _OUTPUT_COLS if c in df.columns]
     return df[keep].sort_values("date").reset_index(drop=True)
+
+
+def _to_sina_symbol(symbol: str) -> str | None:
+    """``000300`` → ``sh000300``；``399001`` → ``sz399001``.
+
+    新浪指数代码必须带交易所前缀，否则返回 None（仅支持 6 位数字）。
+    """
+    if not symbol or not symbol.isdigit() or len(symbol) != 6:
+        return None
+    if symbol.startswith(("000", "880")):
+        return f"sh{symbol}"
+    if symbol.startswith(("399", "390")):
+        return f"sz{symbol}"
+    # 兜底：上证为主
+    return f"sh{symbol}"
+
+
+def _fetch_via_sina(
+    symbol: str, start: str, end: str,
+) -> pd.DataFrame | None:
+    """新浪 ``stock_zh_index_daily`` 兜底，全量拉取后按 ``start/end`` 截断."""
+    sina_symbol = _to_sina_symbol(symbol)
+    if sina_symbol is None:
+        logger.warning("sina fallback: 无法识别 symbol=%s 的交易所前缀", symbol)
+        return None
+    try:
+        import akshare as ak
+
+        raw = ak.stock_zh_index_daily(symbol=sina_symbol)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Sina 指数 %s 也失败: %s", sina_symbol, exc)
+        return None
+    if raw is None or raw.empty:
+        return None
+    df = raw.copy()
+    # sina schema: date / open / high / low / close / volume
+    if "date" not in df.columns:
+        # 极少数版本是中文
+        df = df.rename(columns={"日期": "date", "开盘": "open",
+                                "最高": "high", "最低": "low",
+                                "收盘": "close"})
+    if "date" not in df.columns:
+        return None
+    df["date"] = pd.to_datetime(df["date"])
+    keep = [c for c in _OUTPUT_COLS if c in df.columns]
+    df = df[keep].sort_values("date").reset_index(drop=True)
+    # 截断到目标区间（sina 是全量）
+    try:
+        if start:
+            df = df[df["date"] >= pd.to_datetime(start, format="%Y%m%d")]
+        if end:
+            df = df[df["date"] <= pd.to_datetime(end, format="%Y%m%d")]
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("sina 区间截断失败: %s", exc)
+    return df.reset_index(drop=True) if not df.empty else None
 
 
 def fetch_index_daily(
