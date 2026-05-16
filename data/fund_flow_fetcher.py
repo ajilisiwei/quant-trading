@@ -25,7 +25,7 @@ from typing import Any
 
 import pandas as pd
 
-from data.fallback import is_connection_error, with_sina_fallback
+from data.fallback import is_connection_error, with_fallback_chain, with_sina_fallback
 from data.zt_pool_fetcher import _df_to_records, _iso_date, _normalize_date
 
 logger = logging.getLogger(__name__)
@@ -191,8 +191,132 @@ def fetch_north_flow_today(d: date | str | None = None) -> NorthFlowDay:
 
 
 # ---------------------------------------------------------------------- #
+# 同花顺数字串解析（'23.26亿' / '-6043.55万' / '12.3' → 亿元 float）
+# ---------------------------------------------------------------------- #
+def _parse_money_to_yi(s: Any) -> float:
+    """同花顺资金字段统一转 float（单位：亿元）.
+
+    同花顺个股表的字符串规则：
+    - 带 '亿' 后缀：``'23.26亿' → 23.26``
+    - 带 '万' 后缀：``'-6043.55万' → -0.604355``
+    - 无后缀（小额场景）：原始 **元**，需 /1e8 转亿：``'3877.00' → 3.877e-5``
+    - 同花顺行业/概念净额是 float（单位已是亿，直接 passthrough）
+
+    其它输入：
+    - int/float：直接转 float（视为已是亿元）
+    - None / 空串 / '--' / 'nan'：返回 0.0
+    """
+    if s is None:
+        return 0.0
+    if isinstance(s, (int, float)):
+        try:
+            f = float(s)
+        except (TypeError, ValueError):
+            return 0.0
+        if pd.isna(f):
+            return 0.0
+        return f
+    txt = str(s).strip()
+    if not txt or txt in ("--", "nan", "None"):
+        return 0.0
+    sign = -1.0 if txt.startswith("-") else 1.0
+    body = txt.lstrip("+-")
+    try:
+        if body.endswith("亿"):
+            return sign * float(body[:-1])
+        if body.endswith("万"):
+            return sign * float(body[:-1]) / 10000.0
+        # 无后缀：同花顺字符串路径下原始单位是元，转亿
+        return sign * float(body) / 1e8
+    except ValueError:
+        return 0.0
+
+
+def _ths_pct_to_float(s: Any) -> float | None:
+    """同花顺 '297.20%' → 297.20；数字直接转；空/异常 → None."""
+    if s is None:
+        return None
+    if isinstance(s, (int, float)):
+        try:
+            f = float(s)
+        except (TypeError, ValueError):
+            return None
+        return None if pd.isna(f) else f
+    txt = str(s).strip().rstrip("%")
+    if not txt or txt in ("--", "nan"):
+        return None
+    try:
+        return float(txt)
+    except ValueError:
+        return None
+
+
+def _ths_code_pad(code: Any) -> str:
+    """同花顺股票代码可能是 int；统一 6 位 zfill 字符串."""
+    if code is None:
+        return ""
+    txt = str(code).strip()
+    if not txt:
+        return ""
+    return txt.zfill(6) if txt.isdigit() else txt
+
+
+# ---------------------------------------------------------------------- #
 # 个股资金流向
 # ---------------------------------------------------------------------- #
+def _fetch_individual_flow_east(indicator: str) -> tuple[list[dict[str, Any]], str]:
+    """东财个股资金流入排行（主源）."""
+    import akshare as ak
+
+    df = ak.stock_individual_fund_flow_rank(indicator=indicator)
+    return _df_to_records(df), "akshare/stock_individual_fund_flow_rank"
+
+
+def _fetch_individual_flow_ths() -> tuple[list[dict[str, Any]], str]:
+    """同花顺个股资金流（即时；5000+ 行）.
+
+    字段映射 → 东财 schema（让上游 _flow_item_to_model / main_money_flow_top 通用）:
+        股票代码 → 代码
+        股票简称 → 名称
+        最新价   → 最新价
+        涨跌幅   → 今日涨跌幅（去掉 %）
+        净额     → 今日主力净流入-净额（**单位：元**，与东财对齐）
+        流入资金 → _ths_inflow_yi（辅助，亿元）
+        流出资金 → _ths_outflow_yi（辅助，亿元）
+
+    单位说明：
+        东财原始数据 ``今日主力净流入-净额`` 单位是 **元**（上游 ``_flow_item_to_model``
+        会调 ``_yi()`` 除 1e8 转亿）。为了让上游 schema 映射零修改，
+        THS 这里把『净额』也存为元（``_parse_money_to_yi`` 结果 × 1e8）。
+
+    Note:
+        同花顺『净额』≠ 东财『主力净流入-净额』（同花顺无主力/散户拆分，
+        是『流入资金 - 流出资金』，已含散户）。但作为东财不可用时的兜底，
+        排序仍然能拉出"今日资金流最强 / 最弱"，UI 含义近似。
+    """
+    import akshare as ak
+
+    df = ak.stock_fund_flow_individual(symbol="即时")
+    if df is None or df.empty:
+        return [], "ths/stock_fund_flow_individual/empty"
+    records: list[dict[str, Any]] = []
+    for _, row in df.iterrows():
+        net_yi = _parse_money_to_yi(row.get("净额"))
+        records.append({
+            "代码": _ths_code_pad(row.get("股票代码")),
+            "名称": str(row.get("股票简称") or ""),
+            "最新价": row.get("最新价"),
+            "今日涨跌幅": _ths_pct_to_float(row.get("涨跌幅")),
+            # 关键：上游 _yi() 会再除 1e8 → 这里乘 1e8 把亿还原成元
+            "今日主力净流入-净额": net_yi * 1e8,
+            "今日主力净流入-净占比": None,  # 同花顺无此字段
+            "_ths_inflow_yi": _parse_money_to_yi(row.get("流入资金")),
+            "_ths_outflow_yi": _parse_money_to_yi(row.get("流出资金")),
+            "_degraded_ths": True,
+        })
+    return records, "ths/stock_fund_flow_individual"
+
+
 def fetch_individual_flow(
     d: date | str | None = None, indicator: str = "今日",
 ) -> IndividualFlowDay:
@@ -200,25 +324,53 @@ def fetch_individual_flow(
 
     :param indicator: ``今日`` / ``3日`` / ``5日`` / ``10日``
 
+    Fallback 链：
+        1. 东财 ``stock_individual_fund_flow_rank``（主，含主力拆分）
+        2. 同花顺 ``stock_fund_flow_individual`` 即时（兜底；仅 indicator='今日' 可用，
+           且没有"主力"概念，用『净额』近似填）
+        3. 全空 + degraded source 标记
+
     Note:
-        新浪源没有等价的全市场主力净流入排行；东财失败时仅打降级 log，
-        返回 ``items=[]`` + ``error`` + ``source`` 标记，上游按"暂无数据"显示。
+        新浪没有等价的全市场资金流排行接口。
     """
     iso = _iso_date(d)
     out = IndividualFlowDay(date=iso)
-    try:
-        import akshare as ak
 
-        df = ak.stock_individual_fund_flow_rank(indicator=indicator)
-        out.items = _df_to_records(df)
+    def _east() -> tuple[list[dict[str, Any]], str]:
+        return _fetch_individual_flow_east(indicator)
+
+    def _ths() -> tuple[list[dict[str, Any]], str]:
+        if indicator != "今日":
+            logger.info(
+                "individual_flow ths fallback skipped: indicator=%s 仅支持今日即时",
+                indicator,
+            )
+            return [], f"ths/no_window({indicator})"
+        return _fetch_individual_flow_ths()
+
+    try:
+        items, src = with_fallback_chain(
+            sources=[("east_money", _east), ("ths", _ths)],
+            label=f"individual_flow/{indicator}",
+            skip_empty=True,
+        )
+        out.items = items
+        out.source = src
+        if not items:
+            # 两个数据源都没拿到数据 → degraded（不算硬错误）
+            out.source = (
+                f"east_money(unreachable)/ths({src})/no_sina_equiv"
+                if src else "east_money(unreachable)/ths(unreachable)/no_sina_equiv"
+            )
+            out.error = out.error or "all fallback sources returned empty"
     except Exception as exc:  # noqa: BLE001
         out.error = f"{type(exc).__name__}: {str(exc)[:200]}"
         if is_connection_error(exc):
             logger.info(
-                "east_money[individual_flow] connection failed, no sina equivalent → "
-                "degraded empty: %s", exc,
+                "individual_flow all sources connection failed → degraded empty: %s",
+                exc,
             )
-            out.source = "east_money(unreachable)/no_sina_equiv"
+            out.source = "east_money(unreachable)/ths(unreachable)/no_sina_equiv"
         else:
             logger.warning("fetch_individual_flow(%s) 失败: %s", indicator, exc)
     return out
@@ -257,22 +409,83 @@ def main_money_flow_bottom(flow: IndividualFlowDay, n: int = 20) -> list[dict[st
 # ---------------------------------------------------------------------- #
 # 板块资金流
 # ---------------------------------------------------------------------- #
+def _fetch_sector_flow_ths(sector_type: str) -> tuple[list[dict[str, Any]], str]:
+    """同花顺板块资金流（即时）.
+
+    - 行业：``stock_fund_flow_industry``（90 行业）
+    - 概念：``stock_fund_flow_concept``（387 概念）
+
+    字段映射：
+        行业       → 名称
+        行业-涨跌幅 → 今日涨跌幅 (float)
+        净额        → 今日主力净流入-净额（已是亿元 float）
+        流入资金/流出资金 → _ths_inflow_yi / _ths_outflow_yi
+
+    Note:
+        同花顺『净额』≈ 净主动单（含散户），与东财『主力净流入』口径不同；
+        但作为东财+新浪都不可用时的兜底，UI 排序结果近似可用。
+    """
+    import akshare as ak
+
+    is_industry = "行业" in sector_type
+    df = (
+        ak.stock_fund_flow_industry(symbol="即时")
+        if is_industry
+        else ak.stock_fund_flow_concept(symbol="即时")
+    )
+    api_name = "stock_fund_flow_industry" if is_industry else "stock_fund_flow_concept"
+    if df is None or df.empty:
+        return [], f"ths/{api_name}/empty"
+
+    records: list[dict[str, Any]] = []
+    for _, row in df.iterrows():
+        # 同花顺行业/概念净额已是 float（单位亿）；上游 _yi() 会再除 1e8 → 乘 1e8 还原元
+        net_yi = _parse_money_to_yi(row.get("净额"))
+        change_pct = row.get("行业-涨跌幅")
+        try:
+            change_pct_f = (
+                float(change_pct) if change_pct not in (None, "", "-") else None
+            )
+            if change_pct_f is not None and pd.isna(change_pct_f):
+                change_pct_f = None
+        except (TypeError, ValueError):
+            change_pct_f = None
+        records.append({
+            "名称": str(row.get("行业") or ""),
+            "今日涨跌幅": change_pct_f,
+            # 与东财对齐存元，上游 _yi 再转亿
+            "今日主力净流入-净额": net_yi * 1e8,
+            "今日主力净流入-净占比": None,
+            "_ths_inflow_yi": _parse_money_to_yi(row.get("流入资金")),
+            "_ths_outflow_yi": _parse_money_to_yi(row.get("流出资金")),
+            "_degraded_ths": True,
+        })
+    return records, f"ths/{api_name}"
+
+
 def fetch_sector_flow(
     d: date | str | None = None,
     indicator: str = "今日",
     sector_type: str = "行业资金流",
 ) -> SectorFlowDay:
-    """板块资金流排名（东财主源 → 新浪 stock_sector_spot 兜底）.
+    """板块资金流排名（东财 → 新浪 → 同花顺 三档 fallback）.
 
     :param sector_type: ``行业资金流`` / ``概念资金流``
 
+    Fallback 链：
+        1. 东财 ``stock_sector_fund_flow_rank``（主源；完整主力拆分）
+        2. 新浪 ``stock_sector_spot``（兜底；仅板块名+涨跌幅+成交额，无主力净额）
+        3. 同花顺 ``stock_fund_flow_industry`` / ``stock_fund_flow_concept``
+           （兜底；有『净额』可填充主力字段，仅 indicator='今日' 可用）
+
     Sina 兜底说明：
         - ``stock_sector_spot`` 只有实时快照（无 5日 / 10日 indicator）。
-          当 ``indicator != "今日"`` 时 sina fallback 直接返回空 + degraded
-          标记，避免假装拿到了历史窗口数据。
         - Sina 没有"主力净流入"概念；items 行的资金相关字段（净流入额、占比）
-          填 None，仅保留板块名 + 涨跌幅 + 总成交额。下游 ``sector_money_flow_top``
-          排序基准退化为成交额，UI 自行决定是否展示降级提示。
+          填 None，仅保留板块名 + 涨跌幅 + 总成交额。
+
+    THS 兜底说明：
+        - 与 Sina 一样仅支持 indicator='今日'；行业/概念两接口分别覆盖。
+        - 『净额』含散户，但 UI 排序近似可用，比 Sina 强（Sina 完全没有净额）。
     """
     iso = _iso_date(d)
     out = SectorFlowDay(date=iso, source=f"akshare/stock_sector_fund_flow_rank({sector_type})")
@@ -299,10 +512,6 @@ def fetch_sector_flow(
         df = ak.stock_sector_spot(indicator=sina_indicator)
         if df is None or df.empty:
             return [], f"sina/stock_sector_spot({sina_indicator})/empty"
-        # 行字段适配为下游可用 schema：保留中文 key 让 _sector_flow_item_to_model
-        # 和 sector_money_flow_top 的 cand 列表能识别（"净流入"-等候选）。
-        # Sina 无净流入额；填 None。把 总成交额 折成"亿"挂到 "今日主力净流入-净额"
-        # 一列让排序仍有可比性 —— 但加 `_degraded_sina=True` 标志。
         records: list[dict[str, Any]] = []
         for _, row in df.iterrows():
             turnover = row.get("总成交额")
@@ -323,11 +532,20 @@ def fetch_sector_flow(
             })
         return records, f"sina/stock_sector_spot({sina_indicator})"
 
+    def _ths() -> tuple[list[dict[str, Any]], str]:
+        if indicator != "今日":
+            logger.info(
+                "sector_flow ths fallback skipped: indicator=%s 仅支持今日即时",
+                indicator,
+            )
+            return [], f"ths/no_window({indicator})"
+        return _fetch_sector_flow_ths(sector_type)
+
     try:
-        items, src = with_sina_fallback(
-            primary=_east,
-            fallback=_sina,
+        items, src = with_fallback_chain(
+            sources=[("east_money", _east), ("sina", _sina), ("ths", _ths)],
             label=f"sector_flow:{sector_type}/{indicator}",
+            skip_empty=True,
         )
         out.items = items
         out.source = src

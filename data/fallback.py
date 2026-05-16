@@ -130,6 +130,87 @@ def with_sina_fallback(
         return fallback()
 
 
+def with_fallback_chain(
+    *,
+    sources: list[tuple[str, Callable[[], T]]],
+    label: str = "<unnamed>",
+    fallback_on_any_exception: bool = True,
+    skip_empty: bool = False,
+) -> T:
+    """按顺序尝试 N 个数据源；每个失败 → 尝试下一个；全失败 → raise 最后异常.
+
+    与 :func:`with_sina_fallback` 的区别：
+        - 支持 N 个 fallback 源（east → sina → ths …）
+        - 每个源带名字标签，便于 log 排查
+        - ``skip_empty=True``：源返回空（``items=[]`` 或 ``(items=[], src)``）也视为
+          失败，自动尝试下一个；适用于"宁可换源也别返回空"的场景
+
+    :param sources: ``[(name, fn), ...]`` 按优先级排列；name 仅用于 log
+    :param label: 日志标签
+    :param fallback_on_any_exception: 同 :func:`with_sina_fallback`
+    :param skip_empty: 若源返回 ``(empty_list, _)`` 也跳过；要求源返回 tuple
+    :raises: 全部失败时抛最后一个源的异常；若 ``skip_empty=True`` 且所有源都返回空，
+        返回最后一个源的结果（即空），不 raise
+    """
+    if not sources:
+        raise ValueError("with_fallback_chain: sources 不能为空")
+
+    last_exc: BaseException | None = None
+    last_result: T | None = None
+    for i, (name, fn) in enumerate(sources):
+        try:
+            result = fn()
+            if skip_empty and _is_empty_result(result):
+                logger.info(
+                    "fallback_chain[%s/%s] source=%s returned empty → try next",
+                    label, i, name,
+                )
+                last_result = result
+                continue
+            if i > 0:
+                logger.info(
+                    "fallback_chain[%s] succeeded with source=%s (after %d failed)",
+                    label, name, i,
+                )
+            return result
+        except Exception as exc:  # noqa: BLE001
+            last_exc = exc
+            if not fallback_on_any_exception and not is_connection_error(exc):
+                raise
+            if is_connection_error(exc):
+                logger.info(
+                    "fallback_chain[%s] source=%s connection failed → try next: %s",
+                    label, name, _short_repr(exc),
+                )
+            else:
+                logger.warning(
+                    "fallback_chain[%s] source=%s failed (non-network) → try next: %s: %s",
+                    label, name, type(exc).__name__, _short_repr(exc),
+                )
+
+    if last_exc is not None and (not skip_empty or last_result is None):
+        raise last_exc
+    return last_result  # type: ignore[return-value]
+
+
+def _is_empty_result(result: object) -> bool:
+    """判断 source 返回值是否"空"——支持 list / tuple(items, src) 两种 shape."""
+    if result is None:
+        return True
+    if isinstance(result, tuple) and len(result) >= 1:
+        first = result[0]
+        if first is None:
+            return True
+        try:
+            return len(first) == 0  # type: ignore[arg-type]
+        except TypeError:
+            return False
+    try:
+        return len(result) == 0  # type: ignore[arg-type]
+    except TypeError:
+        return False
+
+
 def safe_call(
     fn: Callable[[], T],
     *,
@@ -160,5 +241,6 @@ __all__ = [
     "CONNECTION_ERRORS",
     "is_connection_error",
     "with_sina_fallback",
+    "with_fallback_chain",
     "safe_call",
 ]
