@@ -994,6 +994,16 @@ function DetailContent({ code }: { code: string }) {
   const highlightDate = searchParamsForHL?.get("highlight") ?? null;
   const highlightLabel = searchParamsForHL?.get("hl_label") ?? undefined;
 
+  // 查股票名，方便 K 线详情 Frame 顶部直观显示『茅台(600519)』
+  // 走 stock_names 24h 缓存，零额外网络开销
+  const lookup = useQuery({
+    queryKey: ["market", "lookup", code],
+    queryFn: () => api<StockSuggestion>(`/api/market/stocks/lookup?code=${code}`),
+    enabled: !!code,
+    staleTime: 24 * 60 * 60 * 1000,
+  });
+  const stockName = lookup.data?.name ?? "";
+
   // 粒度切换：localStorage 持久化（不入 URL，避免污染深链）
   const [granularity, setGranularityState] = useState<ChartGranularity>("daily");
   useEffect(() => {
@@ -1105,7 +1115,7 @@ function DetailContent({ code }: { code: string }) {
   );
 
   return (
-    <Frame title="K 线详情" meta={code}>
+    <Frame title="K 线详情" meta={stockName ? `${stockName} · ${code}` : code}>
       <div className="px-3 pt-2 pb-2 flex items-center justify-between border-b border-line-subtle">
         {granularityChips}
         <span className="mono text-[10.5px] text-ink-tertiary">
