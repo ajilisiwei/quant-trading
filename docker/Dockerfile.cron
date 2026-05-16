@@ -28,9 +28,9 @@ ENV PYTHONPATH=/app
 
 # 覆盖 api 镜像继承下来的 HEALTHCHECK —— api 那条会 curl :3040/api/health，
 # 但 cron 容器内没有 uvicorn，必然 fail → 容器永远 unhealthy（C2）。
-# 这里只确认 supercronic 进程在跑即可。
+# 镜像里没装 procps（无 pgrep/ps），所以扫 /proc/*/comm 找 supercronic，零依赖。
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD pgrep -x supercronic >/dev/null || exit 1
+    CMD for p in /proc/[0-9]*/comm; do [ -r "$p" ] && [ "$(cat $p)" = supercronic ] && exit 0; done; exit 1
 
 # -no-reap：v0.2.33 的 PID 1 reaper 在某些内核下会立即 fatal "Failed to fork exec"。
 #   compose 那边用 init: true（docker-init / tini）替代 supercronic 自带 reaper。

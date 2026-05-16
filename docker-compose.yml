@@ -108,10 +108,13 @@ services:
     depends_on:
       api:
         condition: service_healthy
-    # 覆盖从 api 镜像继承的 HEALTHCHECK（那条会去 curl :3040/api/health，cron
-    # 容器内没有 uvicorn，必然 unhealthy）。直接检查 supercronic 进程存活。
+    # 覆盖从 api 镜像继承的 HEALTHCHECK（那条会 curl :3040/api/health，cron
+    # 容器内没有 uvicorn，必然 unhealthy）。直接检查 supercronic 进程存活：
+    # 镜像里没装 procps（无 pgrep/ps），所以走 /proc/*/comm 扫描，零依赖。
     healthcheck:
-      test: ["CMD-SHELL", "pgrep -x supercronic >/dev/null || exit 1"]
+      test:
+        - "CMD-SHELL"
+        - "for p in /proc/[0-9]*/comm; do [ -r \"$$p\" ] && [ \"$$(cat $$p)\" = supercronic ] && exit 0; done; exit 1"
       interval: 30s
       timeout: 5s
       retries: 3
