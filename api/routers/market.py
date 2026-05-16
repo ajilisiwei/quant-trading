@@ -505,21 +505,40 @@ def get_indexes() -> Envelope:
     if now - float(_INDEX_CACHE["ts"]) < _INDEX_TTL and _INDEX_CACHE["items"]:
         return success({"items": _INDEX_CACHE["items"], "cached": True})
 
+    from data.fallback import with_sina_fallback
+
+    target = {
+        "000001": "SH",
+        "399001": "SZ",
+        "000300": "CSI300",
+    }
+
+    def _east() -> tuple[Any, str]:
+        import akshare as ak  # 延迟 import，启动时不付出代价
+
+        df = ak.stock_zh_index_spot_em(symbol="沪深重要指数")
+        return df, "east_money"
+
+    def _sina() -> tuple[Any, str]:
+        import akshare as ak
+
+        df = ak.stock_zh_index_spot_sina()
+        return df, "sina"
+
     items: list[dict[str, Any]] = []
     note: str | None = None
     try:
-        import akshare as ak  # 延迟 import，启动时不付出代价
-
-        # AKShare 实时指数：返回带涨跌幅的 spot 数据
-        df = ak.stock_zh_index_spot_em(symbol="沪深重要指数")
+        df, source = with_sina_fallback(
+            primary=_east, fallback=_sina, label="market.indexes",
+        )
         if df is not None and not df.empty:
-            target = {
-                "000001": "SH",
-                "399001": "SZ",
-                "000300": "CSI300",
-            }
             for _, row in df.iterrows():
-                code = str(row.get("代码") or "").zfill(6)
+                raw_code = str(row.get("代码") or "")
+                # 新浪 code 形如 "sh000001" → 剥前缀
+                code = (
+                    raw_code.replace("sh", "").replace("sz", "").replace("bj", "")
+                    if source == "sina" else raw_code
+                ).zfill(6)
                 if code in target:
                     items.append(
                         {
@@ -530,8 +549,10 @@ def get_indexes() -> Envelope:
                             "change_pct": _to_float(row.get("涨跌幅")),
                         }
                     )
+        if source != "east_money":
+            note = "sina_fallback"
     except Exception as exc:  # noqa: BLE001
-        logger.warning("AKShare 指数拉取失败: %s", exc)
+        logger.warning("AKShare 指数拉取失败（含 sina fallback）: %s", exc)
         note = "akshare unavailable"
 
     _INDEX_CACHE["ts"] = now
