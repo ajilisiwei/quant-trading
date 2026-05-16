@@ -482,9 +482,11 @@ class TestFundFlowSinaFallback:
         def _raise_east(*a, **kw):  # noqa: ANN002, ANN003, ARG001
             raise RemoteDisconnected("push2 down")
 
+        # fallback 顺序为 east → ths → sina；同时 mock ths 失败让链路走到 sina
         with patch("akshare.stock_sector_fund_flow_rank", side_effect=_raise_east):
-            with patch("akshare.stock_sector_spot", return_value=sina_df) as sina_mock:
-                r = fetch_sector_flow("2026-05-07", sector_type="行业资金流")
+            with patch("akshare.stock_fund_flow_industry", side_effect=_raise_east):
+                with patch("akshare.stock_sector_spot", return_value=sina_df) as sina_mock:
+                    r = fetch_sector_flow("2026-05-07", sector_type="行业资金流")
 
         sina_mock.assert_called_once()
         assert "sina/stock_sector_spot" in r.source

@@ -542,8 +542,11 @@ def fetch_sector_flow(
         return _fetch_sector_flow_ths(sector_type)
 
     try:
+        # 优先级调整：east → ths（含主力字段）→ sina（仅涨跌幅，无主力净额，
+        # 仅用于兜底展示板块名）。sina 返回非空但主力字段全 None 会让上游
+        # sector_money_flow_top 解析后是 0 项，所以 ths 必须在 sina 之前。
         items, src = with_fallback_chain(
-            sources=[("east_money", _east), ("sina", _sina), ("ths", _ths)],
+            sources=[("east_money", _east), ("ths", _ths), ("sina", _sina)],
             label=f"sector_flow:{sector_type}/{indicator}",
             skip_empty=True,
         )
