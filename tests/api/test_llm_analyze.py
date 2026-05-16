@@ -64,8 +64,12 @@ class _StubProvider:
         raise NotImplementedError
 
 
-def _patch_prefetch(monkeypatch):
-    """避开真实 akshare 调用，让 _prefetch 返回固定数据."""
+def _patch_prefetch(monkeypatch, *, with_evidence: bool = False):
+    """避开真实 akshare 调用，让 _prefetch 返回固定数据.
+
+    :param with_evidence: True 时同时 mock build_fingerprint_from_code /
+        compute_evidence 返回一组样本，验 endpoint payload 含 evidence。
+    """
     import llm.qa.analyze as mod
 
     def fake_score(_args):
@@ -89,6 +93,30 @@ def _patch_prefetch(monkeypatch):
     monkeypatch.setattr(mod, "score_stock", fake_score)
     monkeypatch.setattr(mod, "get_kline", fake_kline)
     monkeypatch.setattr(mod, "get_stock_news", fake_news)
+
+    if with_evidence:
+        from llm.qa.analyze_backtest import HistoricalEvidence
+
+        def fake_fp(_code):
+            return {
+                "rsi14": 65.0, "ma_align": 1, "vol_ratio": 1.5, "bias5": 2.0,
+            }
+
+        def fake_evidence(_code, operation, _fp, **_kw):
+            if operation in ("持有", "观望"):
+                return None
+            return HistoricalEvidence(
+                operation=operation, sample_count=35, hit_rate=0.72,
+                avg_return_pct=4.2, median_return_pct=3.8,
+                n_days=5, horizon_label="T+5",
+            )
+
+        monkeypatch.setattr(mod, "build_fingerprint_from_code", fake_fp)
+        monkeypatch.setattr(mod, "compute_evidence", fake_evidence)
+    else:
+        # 默认禁用历史回测，避免无数据时 build_fingerprint 调用真实 IO
+        monkeypatch.setattr(mod, "build_fingerprint_from_code", lambda _c: None)
+        monkeypatch.setattr(mod, "compute_evidence", lambda *_a, **_kw: None)
 
 
 # ---------------------------------------------------------------------- #
@@ -221,3 +249,51 @@ class TestAnalyzeEndpoint:
             "/api/llm/chat/analyze?code=ABCDEF", headers=auth_headers
         )
         assert resp.status_code in (400, 422)
+
+    def test_endpoint_includes_historical_evidence(
+        self, client: TestClient, auth_headers: dict, monkeypatch,
+    ):
+        """M3：endpoint 响应应包含 historical_evidence 字段（mock 充足样本）."""
+        _patch_prefetch(monkeypatch, with_evidence=True)
+        prov = _StubProvider()
+        import llm.qa.analyze as mod
+
+        monkeypatch.setattr(mod, "get_provider", lambda: prov)
+
+        resp = client.post(
+            "/api/llm/chat/analyze?code=600506", headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        d = resp.json()["data"]
+        # 持有操作 → mock 返回 None，验业务联动
+        # 但 _good_payload 操作是 "持有" → fake_evidence 返回 None
+        # 改用一个买入 payload 验
+        assert "historical_evidence" in d
+        assert d["historical_evidence"] is None  # 持有 → None
+
+    def test_endpoint_evidence_filled_for_buy_operation(
+        self, client: TestClient, auth_headers: dict, monkeypatch,
+    ):
+        """买入操作 + 充足样本 → endpoint 响应 historical_evidence 完整字段."""
+        _patch_prefetch(monkeypatch, with_evidence=True)
+        # 构造『买入』的 LLM 返回
+        buy_payload = _good_payload()
+        buy_payload["operation"] = "买入"
+        prov = _StubProvider(payload=buy_payload)
+        import llm.qa.analyze as mod
+
+        monkeypatch.setattr(mod, "get_provider", lambda: prov)
+
+        resp = client.post(
+            "/api/llm/chat/analyze?code=600506", headers=auth_headers,
+        )
+        assert resp.status_code == 200, resp.text
+        d = resp.json()["data"]
+        ev = d["historical_evidence"]
+        assert ev is not None
+        assert ev["operation"] == "买入"
+        assert ev["sample_count"] == 35
+        assert ev["hit_rate"] == pytest.approx(0.72)
+        assert ev["avg_return_pct"] == pytest.approx(4.2)
+        assert ev["n_days"] == 5
+        assert ev["horizon_label"] == "T+5"

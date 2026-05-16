@@ -1238,6 +1238,21 @@ export type StockTrend =
 export type StockSentimentLabel =
   | "极度恐惧" | "恐惧" | "中性" | "贪婪" | "极度贪婪";
 
+/** M3 历史同场景命中率（操作方向的概率校准） */
+export interface HistoricalEvidence {
+  operation: StockOperation;
+  /** 历史匹配样本数（同 fingerprint 的日期个数） */
+  sample_count: number;
+  /** 命中率 0-1（操作方向对的比例） */
+  hit_rate: number;
+  /** T+N 平均收益率（百分比，4.2 表示 +4.2%） */
+  avg_return_pct: number;
+  median_return_pct: number;
+  n_days: number;
+  /** 人类可读 horizon 标签，如 "T+5" */
+  horizon_label: string;
+}
+
 export interface StockAnalysis {
   code: string;
   name: string;
@@ -1253,6 +1268,8 @@ export interface StockAnalysis {
   positive_catalysts: string[];
   technical_summary: string;
   chips_health: string;
+  /** M3：历史同场景命中率（样本不足 / 持有观望 / 数据缺失 时为 null） */
+  historical_evidence: HistoricalEvidence | null;
   provider: string;
   tokens_in: number;
   tokens_out: number;

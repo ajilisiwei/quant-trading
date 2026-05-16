@@ -14,6 +14,7 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import { ErrorBanner } from "@/components/domain/States";
 import type {
+  HistoricalEvidence,
   StockAnalysis,
   StockOperation,
   StockSentimentLabel,
@@ -51,6 +52,49 @@ function trendTone(t: StockTrend): string {
   if (t === "看多" || t === "震荡偏多") return "text-up";
   if (t === "震荡") return "text-ink-secondary";
   return "text-down";
+}
+
+/** M3：操作建议下方的历史命中率小标签 */
+function EvidenceLine({
+  evidence,
+  operation,
+}: {
+  evidence: HistoricalEvidence | null | undefined;
+  operation: StockOperation;
+}) {
+  // 持有 / 观望：业务上无方向，不显示命中率
+  const actionable =
+    operation === "买入" ||
+    operation === "加仓" ||
+    operation === "减仓" ||
+    operation === "卖出";
+  if (!actionable) {
+    return null;
+  }
+  if (!evidence) {
+    return (
+      <div className="mt-1.5 text-[10.5px] text-ink-tertiary leading-snug">
+        历史样本不足 (&lt; 5)，仅供参考
+      </div>
+    );
+  }
+  const pct = Math.round(evidence.hit_rate * 100);
+  const hits = Math.round(evidence.hit_rate * evidence.sample_count);
+  const avg = evidence.avg_return_pct;
+  const sign = avg >= 0 ? "+" : "";
+  const tone = pct >= 60 ? "text-up" : pct >= 40 ? "text-warn" : "text-down";
+  return (
+    <div className="mt-1.5 text-[10.5px] text-ink-secondary leading-snug">
+      历史同场景{" "}
+      <span className={cn("mono", tone)}>{pct}%</span> 命中 ({hits}/
+      {evidence.sample_count}) · 平均{" "}
+      <span className={cn("mono", avg >= 0 ? "text-up" : "text-down")}>
+        {sign}
+        {avg.toFixed(1)}%
+      </span>{" "}
+      ({evidence.horizon_label})
+    </div>
+  );
 }
 
 function labelTone(l: StockSentimentLabel): string {
@@ -232,6 +276,10 @@ export function StockAnalysisCard({
                   >
                     {data.operation}
                   </div>
+                  <EvidenceLine
+                    evidence={data.historical_evidence}
+                    operation={data.operation}
+                  />
                 </div>
                 <div className="border border-line-subtle px-3 py-2.5">
                   <div className="text-[10px] text-ink-tertiary label-caps mb-1">趋势预测</div>
