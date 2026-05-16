@@ -317,3 +317,38 @@ class TestFetchStockIndustry:
             assert fetcher.fetch_stock_industry("600519") == ""
         # 空结果也要缓存，避免对坏码反复请求
         assert calls == ["600519"]
+
+
+# ---------------------------------------------------------------------- #
+# Bug H4 回归：fetch_realtime_close 必须过滤 NaN / 0 / 负数
+# ---------------------------------------------------------------------- #
+class TestFetchRealtimeCloseFiltersInvalid:
+    """新浪 1min 偶发返回 NaN / 0；不过滤就会被 30s 缓存污染估值。"""
+
+    def setup_method(self) -> None:
+        fetcher.reset_realtime_cache()
+
+    def teardown_method(self) -> None:
+        fetcher.reset_realtime_cache()
+
+    @pytest.mark.parametrize(
+        "raw_close",
+        [float("nan"), 0.0, -1.5, float("inf"), float("-inf")],
+    )
+    def test_fetch_realtime_close_filters_nan(self, raw_close: float) -> None:
+        df = pd.DataFrame({"close": [10.0, 11.0, raw_close]})
+        with patch.object(
+            fetcher.ak, "stock_zh_a_minute", return_value=df
+        ):
+            assert fetcher.fetch_realtime_close("600519") is None
+        # 确认坏价被缓存为 None，而不是被强转后的 nan
+        cached = fetcher._REALTIME_CACHE.get("600519")
+        assert cached is not None
+        assert cached[0] is None
+
+    def test_fetch_realtime_close_returns_valid_price(self) -> None:
+        df = pd.DataFrame({"close": [10.0, 11.0, 12.34]})
+        with patch.object(
+            fetcher.ak, "stock_zh_a_minute", return_value=df
+        ):
+            assert fetcher.fetch_realtime_close("600519") == pytest.approx(12.34)

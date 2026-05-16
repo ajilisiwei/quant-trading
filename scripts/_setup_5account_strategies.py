@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from llm.strategy.store import get_strategy_store
@@ -300,19 +301,21 @@ def main() -> None:
         bind_pairs.append((cfg["account_id"], rec.runtime_id()))
 
     # Step 4: UPDATE accounts.strategy_id
+    # 用 closing(...) 包裹保证异常时连接也能释放，避免 sqlite WAL 残留
     logger.info("\n== Step 4: 更新账户绑定 ==")
-    conn = sqlite3.connect(ACCOUNTS_DB)
-    for aid, sid in bind_pairs:
-        conn.execute(
-            "UPDATE accounts SET strategy_id=?, updated_at=datetime('now') WHERE id=?",
-            (sid, aid),
-        )
-    conn.commit()
+    with closing(sqlite3.connect(ACCOUNTS_DB)) as conn:
+        for aid, sid in bind_pairs:
+            conn.execute(
+                "UPDATE accounts SET strategy_id=?, updated_at=datetime('now') WHERE id=?",
+                (sid, aid),
+            )
+        conn.commit()
 
-    logger.info("\n== Step 5: 现状 ==")
-    for r in conn.execute("SELECT id, name, strategy_id FROM accounts WHERE archived=0 ORDER BY id"):
-        logger.info("  acct %d %s → %s", r[0], r[1], r[2])
-    conn.close()
+        logger.info("\n== Step 5: 现状 ==")
+        for r in conn.execute(
+            "SELECT id, name, strategy_id FROM accounts WHERE archived=0 ORDER BY id"
+        ):
+            logger.info("  acct %d %s → %s", r[0], r[1], r[2])
 
     logger.info("\n✅ 完成。下次 EOD pipeline (cron 17:00) 会按新策略生成信号。")
 

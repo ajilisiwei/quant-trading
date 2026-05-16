@@ -11,9 +11,10 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from datetime import date as _date
 
 import scripts  # noqa: F401  load .env
+
+from utils.clock import today as clock_today
 
 from data.lhb_fetcher import (
     famous_seat_active_today,
@@ -42,7 +43,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    target = args.date or _date.today().isoformat()
+    target = args.date or clock_today().isoformat()
     logger.info("开始抓龙虎榜 date=%s enrich_top=%d", target, args.enrich_top)
 
     lhb = fetch_lhb_day(target, enrich_top_n=args.enrich_top)

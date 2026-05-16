@@ -11,9 +11,10 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from datetime import date as _date
 
 import scripts  # noqa: F401  load .env
+
+from utils.clock import today as clock_today
 
 from data.zt_pool_fetcher import (
     fetch_dt_pool,
@@ -40,7 +41,7 @@ def main() -> int:
     parser.add_argument("--quiet", action="store_true", help="静默模式，不打 summary")
     args = parser.parse_args()
 
-    target = args.date or _date.today().isoformat()
+    target = args.date or clock_today().isoformat()
     logger.info("开始抓涨跌停四池 date=%s", target)
 
     zt = fetch_zt_pool(target)

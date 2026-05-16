@@ -41,7 +41,7 @@ from risk import filter_signals, load_risk_rules
 from signals.atr import compute_atr, compute_atr_stops
 from signals import feishu as feishu_mod
 from signals import store as signal_store_mod
-from utils.clock import now_iso, today
+from utils.clock import now_iso, today as clock_today
 
 logger = logging.getLogger(__name__)
 
@@ -271,7 +271,7 @@ def _signals_for_dsl(
         logger.warning("DSL %s 校验失败: %s", strategy_id, exc)
         return []
 
-    today = target_date or date.today()
+    today = target_date or clock_today()
 
     out: list[dict[str, Any]] = []
     for code, data in research_bundle.items():
@@ -683,7 +683,7 @@ def main(
         注入临时 store 隔离订单队列。
     """
     started = time.perf_counter()
-    target = target_date or today()
+    target = target_date or clock_today()
     logs_dir = logs_dir or DEFAULT_LOGS_DIR
 
     if manager is None:

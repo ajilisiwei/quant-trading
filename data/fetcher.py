@@ -7,6 +7,7 @@ macOS Clash TUN 模式下的 curl 子进程回退。
 from __future__ import annotations
 
 import logging
+import math
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -456,7 +457,15 @@ def fetch_realtime_close(code: str) -> float | None:
         symbol = _sina_symbol(code)  # e.g. "sh600506"
         df = ak.stock_zh_a_minute(symbol=symbol, period="1", adjust="qfq")
         if df is not None and not df.empty and "close" in df.columns:
-            price = float(df["close"].iloc[-1])
+            raw = float(df["close"].iloc[-1])
+            # 过滤 NaN / inf / 0 / 负数 —— 上游偶发会塞 NaN，
+            # 不过滤就会被缓存 30s 导致整页持仓估值错乱
+            if math.isfinite(raw) and raw > 0:
+                price = raw
+            else:
+                logger.debug(
+                    "fetch_realtime_close(%s) 丢弃非法价 %r", code, raw,
+                )
     except Exception as exc:  # noqa: BLE001
         logger.debug("fetch_realtime_close(%s) 失败: %s", code, exc)
         price = None

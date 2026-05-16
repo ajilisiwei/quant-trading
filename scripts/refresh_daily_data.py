@@ -36,6 +36,7 @@ from data.storage import (
     stock_data_exists,
 )
 from data.watchlist_store import get_default_store
+from utils.clock import today as clock_today
 
 logger = logging.getLogger("refresh_daily_data")
 
@@ -84,7 +85,7 @@ def main(
 ) -> dict[str, int]:
     _setup_logging()
 
-    end = end_date or date.today()
+    end = end_date or clock_today()
     start = end - timedelta(days=lookback_days)
     start_str = start.strftime("%Y%m%d")
     end_str = end.strftime("%Y%m%d")

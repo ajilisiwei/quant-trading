@@ -22,11 +22,11 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from datetime import date as _date
 
 import scripts  # noqa: F401  load .env
 
 from analytics.market_brief import build_market_snapshot, save_snapshot
+from utils.clock import today as clock_today
 from data.fund_flow_fetcher import (
     fetch_individual_flow,
     fetch_north_flow_today,
@@ -145,7 +145,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    target = args.date or _date.today().isoformat()
+    target = args.date or clock_today().isoformat()
     logger.info("market_brief pipeline start: target=%s", target)
 
     # 1. 跑 M1 三件 fetcher 落盘

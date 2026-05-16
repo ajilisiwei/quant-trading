@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import logging
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -35,6 +36,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 DAILY_DIR = PROJECT_ROOT / "data" / "daily"
 INTRADAY_5MIN_DIR = PROJECT_ROOT / "data" / "intraday" / "5min"
 
+# 并发拉 realtime 价的线程数；持仓 10 只时 ~5 倍提速。
+_REALTIME_MAX_WORKERS = 5
+# 整体超时（秒）：超过则放弃未返回的代码，走 intraday/daily 兜底。
+_REALTIME_TOTAL_TIMEOUT_SEC = 8.0
+
 
 def _latest_prices(
     codes: Iterable[str],
@@ -56,18 +62,50 @@ def _latest_prices(
     out: dict[str, float] = {}
     src: dict[str, str] = {}
     today = clock_today()
-    for code in codes:
-        # 1) realtime（新浪 1min 末根，30s 缓存）
-        try:
-            rt = fetch_realtime_close(code)
-            if rt is not None and rt > 0:
-                out[code] = rt
-                src[code] = "realtime"
-                continue
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("latest_prices realtime %s 跳过: %s", code, exc)
+    code_list = list(codes)
+    if not code_list:
+        return out, src
 
-        # 2) intraday 今日最新
+    # 1) 并发拉 realtime（新浪 1min 末根，30s 缓存）。
+    #    每只 0.5-2s，串行下持仓 10 只就 5-20s；线程池 5 并发可压到 1-4s。
+    realtime_prices: dict[str, float] = {}
+    workers = min(_REALTIME_MAX_WORKERS, len(code_list))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        future_map = {
+            pool.submit(fetch_realtime_close, c): c for c in code_list
+        }
+        try:
+            for fut in as_completed(future_map, timeout=_REALTIME_TOTAL_TIMEOUT_SEC):
+                code = future_map[fut]
+                try:
+                    rt = fut.result()
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug(
+                        "latest_prices realtime %s 跳过: %s", code, exc
+                    )
+                    continue
+                if rt is not None and rt > 0:
+                    realtime_prices[code] = float(rt)
+        except TimeoutError:
+            # 整体超时：未返回的 future 取消，剩下的代码走 intraday/daily 兜底
+            done_codes = {future_map[f] for f in future_map if f.done()}
+            missing = [c for c in code_list if c not in done_codes]
+            logger.warning(
+                "latest_prices realtime 整体超时 %.1fs，%d 只走兜底: %s",
+                _REALTIME_TOTAL_TIMEOUT_SEC, len(missing), missing[:5],
+            )
+            for f in future_map:
+                if not f.done():
+                    f.cancel()
+
+    for code in code_list:
+        rt = realtime_prices.get(code)
+        if rt is not None and rt > 0:
+            out[code] = rt
+            src[code] = "realtime"
+            continue
+
+        # 2) intraday 今日最新（同步本地文件，无需并发）
         intra_path = INTRADAY_5MIN_DIR / f"{code}.parquet"
         if intra_path.exists():
             try:

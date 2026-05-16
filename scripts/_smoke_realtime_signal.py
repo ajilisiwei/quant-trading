@@ -31,10 +31,10 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from datetime import datetime
 from typing import Any
 
 from data.granularity import Granularity
+from utils.clock import today_str
 from data.signal_subscription_store import get_default_store as get_sub_store
 from llm.strategy.store import get_strategy_store
 from scripts.intraday_signal_scan import run as run_intraday_scan
@@ -166,7 +166,7 @@ def _list_today_signals_for_strategies(strategy_ids: set[str]) -> list[dict[str,
     import sqlite3
 
     store = get_signal_store()
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = today_str()
     conn = sqlite3.connect(store._db_path if hasattr(store, "_db_path") else "data/signals.db")
     conn.row_factory = sqlite3.Row
     placeholders = ",".join("?" for _ in strategy_ids)

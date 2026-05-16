@@ -25,6 +25,8 @@ from typing import Any
 
 import pandas as pd
 
+from utils.clock import now as clock_now
+
 from analytics.market_brief_schema import (
     BoardItem,
     DTStock,
@@ -831,7 +833,7 @@ def build_market_snapshot(
 
     snapshot = MarketBriefSnapshot(
         date=target_date_obj,
-        captured_at=datetime.now(),
+        captured_at=clock_now(),
         indices=indices,
         market_breadth=breadth,
         zt_pool=zt_view,

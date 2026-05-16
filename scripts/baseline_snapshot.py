@@ -75,9 +75,11 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
+
+from utils.clock import now as clock_now, today as clock_today
 
 # 触发 .env 加载（业务变量）
 import scripts  # noqa: F401
@@ -435,7 +437,7 @@ def main() -> int:
         args.fee_preset, commission, slippage_pct, preset["description"],
     )
 
-    today = date.today()
+    today = clock_today()
     output_path = Path(args.output)
     if not output_path.parent.exists():
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -511,7 +513,7 @@ def main() -> int:
     bt_fee_version = 1 if args.fee_preset == "v1" else 2
     snapshot = {
         "metadata": {
-            "captured_at": datetime.now().isoformat(timespec="seconds"),
+            "captured_at": clock_now().isoformat(timespec="seconds"),
             "label": args.label,
             "today": today.isoformat(),
             "git_commit": _git_commit_short(),

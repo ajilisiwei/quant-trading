@@ -21,7 +21,8 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from datetime import datetime
+
+from utils.clock import now as clock_now
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,7 @@ _VALID_SLOTS = {"morning", "evening", "auto"}
 
 def _auto_slot() -> str:
     """按当前时间自动判断 slot：14:30 后 → evening；其余 → morning."""
-    h = datetime.now().hour
+    h = clock_now().hour
     return "evening" if h >= 14 else "morning"
 
 
@@ -69,7 +70,7 @@ def main() -> int:
         return 1
 
     payload = briefing.model_dump()
-    briefing_date = (payload.get("as_of") or "")[:10] or datetime.now().strftime(
+    briefing_date = (payload.get("as_of") or "")[:10] or clock_now().strftime(
         "%Y-%m-%d"
     )
     payload["briefing_date"] = briefing_date

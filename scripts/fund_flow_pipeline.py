@@ -9,9 +9,10 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from datetime import date as _date
 
 import scripts  # noqa: F401  load .env
+
+from utils.clock import today as clock_today
 
 from data.fund_flow_fetcher import (
     fetch_individual_flow,
@@ -37,7 +38,7 @@ def main() -> int:
     parser.add_argument("--quiet", action="store_true")
     args = parser.parse_args()
 
-    target = args.date or _date.today().isoformat()
+    target = args.date or clock_today().isoformat()
     logger.info("开始抓资金流向 date=%s", target)
 
     # 1. 北向资金

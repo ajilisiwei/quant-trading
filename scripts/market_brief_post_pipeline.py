@@ -20,10 +20,11 @@ import json
 import logging
 import os
 import sys
-from datetime import date as _date
 from pathlib import Path
 
 import scripts  # noqa: F401  load .env
+
+from utils.clock import today as clock_today
 
 from analytics.market_brief_llm import generate_ai_summary
 from analytics.market_brief_schema import MarketBriefSnapshot
@@ -137,7 +138,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    target = args.date or _date.today().isoformat()
+    target = args.date or clock_today().isoformat()
     return run(
         target=target,
         skip_llm=args.no_llm,

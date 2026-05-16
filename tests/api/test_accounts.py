@@ -456,3 +456,43 @@ def test_trades_404(client: TestClient, auth_headers: dict) -> None:
     )
     assert resp.status_code == 404
     assert resp.json()["error"]["code"] == "NOT_FOUND"
+
+
+# ---------------------------------------------------------------------- #
+# Bug H1 回归：_latest_prices 必须并发拉 realtime
+# ---------------------------------------------------------------------- #
+def test_latest_prices_runs_concurrent(monkeypatch) -> None:
+    """串行 vs 并发：8 只持仓，每只 sleep 0.5s。
+
+    串行 ≈ 4s；并发（max_workers=5）≤ ~1.5s。给宽松上限 2.5s 防 CI 抖动。
+    """
+    import time
+
+    from api.routers import accounts as accounts_router
+
+    codes = [f"00000{i}" for i in range(1, 9)]  # 8 只虚拟代码（≥workers=5）
+    per_call_sleep = 0.5
+
+    def slow_fetch(code: str) -> float:
+        time.sleep(per_call_sleep)
+        return 10.0 + int(code[-1])
+
+    monkeypatch.setattr(
+        "data.fetcher.fetch_realtime_close", slow_fetch
+    )
+
+    started = time.perf_counter()
+    prices, sources = accounts_router._latest_prices(codes)
+    elapsed = time.perf_counter() - started
+
+    # 1) 返回签名保留：(prices, sources) 都是 dict
+    assert isinstance(prices, dict)
+    assert isinstance(sources, dict)
+    # 2) 8 只全部命中 realtime
+    assert len(prices) == len(codes)
+    assert all(sources[c] == "realtime" for c in codes)
+    # 3) 真正并发：5 worker 拉 8 只 ≈ 2 批 ≈ 1.0s。设宽松 2.5s 上限
+    serial_min = per_call_sleep * len(codes)  # 4.0s
+    assert elapsed < serial_min * 0.7, (
+        f"_latest_prices 仍在串行：耗时 {elapsed:.2f}s，串行下限 {serial_min:.2f}s"
+    )

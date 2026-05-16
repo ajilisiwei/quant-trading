@@ -21,10 +21,10 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
-from datetime import datetime
 
 from data import news_fetcher
 from llm.session import get_session_store
+from utils.clock import today_str
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ def main() -> int:
         logger.error("非法 windows: %s", bad_w)
         return 2
 
-    snapshot_date = args.date or datetime.now().strftime("%Y-%m-%d")
+    snapshot_date = args.date or today_str()
     store = get_session_store()
 
     total_rows = 0
