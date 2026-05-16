@@ -20,6 +20,7 @@ import type {
   LHBStockItem,
   LianbanLadderItem,
   MarketBriefSnapshot,
+  NewsItem,
   SectorMoneyFlowItem,
   StockMoneyFlowItem,
   WatchObservationItem,
@@ -28,6 +29,7 @@ import type {
 import { Frame } from "@/components/domain/Frame";
 import { KPI, KPIStrip } from "@/components/domain/KPI";
 import { PageHeader } from "@/components/domain/PageHeader";
+import { Pagination, type PageSize } from "@/components/domain/Pagination";
 import { StockLink } from "@/components/domain/StockLink";
 import { Tabs } from "@/components/domain/Tabs";
 import { TabPanel } from "@/components/ui/TabPanel";
@@ -90,6 +92,25 @@ function ChangePct({
 }
 
 // 数据源 key → 中文（用于 sources_status 标签）
+// ───── 表格容器统一规范（与 docs/web/ui-conventions.md §13.5 对齐）───── //
+//   - grid 主流 Frame（2 列布局，单卡）使用 SCROLL_BOX_MAIN
+//   - 长卡片 / Frame 占满一行：SCROLL_BOX_WIDE
+//   - 小数据/侧栏式的固定上限：SCROLL_BOX_SIDE
+const SCROLL_BOX_MAIN =
+  "overflow-x-auto overflow-y-auto border-t border-line-subtle " +
+  "max-h-[calc(100vh-540px)] min-h-[260px]";
+const SCROLL_BOX_WIDE =
+  "overflow-x-auto overflow-y-auto border-t border-line-subtle " +
+  "max-h-[calc(100vh-420px)] min-h-[280px]";
+const SCROLL_BOX_SIDE =
+  "overflow-x-auto overflow-y-auto border-t border-line-subtle " +
+  "max-h-[480px] min-h-[220px]";
+
+// 默认分页大小（与 Pagination 一致）。`PageSize` 限制 20|50|100。
+const DEFAULT_PAGE_SIZE: PageSize = 20;
+// 紧凑分页选项（适用于市场速览这种多卡片网格场景）
+const COMPACT_PAGE_SIZE_OPTIONS = [20, 50] as const;
+
 const SOURCE_LABEL: Record<string, string> = {
   zt_pool: "涨停池",
   dt_pool: "跌停池",
@@ -243,9 +264,9 @@ function BoardTable({ items, kind }: { items: BoardItem[]; kind: "gain" | "loss"
     return <EmptyState title="暂无板块数据" />;
   }
   return (
-    <div className="overflow-x-auto">
+    <div className={SCROLL_BOX_MAIN}>
       <table className="w-full text-[12px]">
-        <thead>
+        <thead className="sticky top-0 bg-base z-[1]">
           <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
             <SortableTh sortKey="name" label="板块" align="left" state={sort} onToggle={toggle} />
             <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
@@ -317,9 +338,9 @@ function SectorFlowTable({
     return <EmptyState title="暂无资金流向数据" />;
   }
   return (
-    <div className="overflow-x-auto">
+    <div className={SCROLL_BOX_MAIN}>
       <table className="w-full text-[12px]">
-        <thead>
+        <thead className="sticky top-0 bg-base z-[1]">
           <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
             <SortableTh sortKey="name" label="板块" align="left" state={sort} onToggle={toggle} />
             <SortableTh sortKey="net_flow_yi" label={`净${kind === "in" ? "流入" : "流出"}`} align="right" state={sort} onToggle={toggle} />
@@ -357,59 +378,87 @@ function StockFlowTable({ items }: { items: StockMoneyFlowItem[] }) {
     main_net_inflow_yi: (r) => r.main_net_inflow_yi,
     main_net_inflow_pct: (r) => r.main_net_inflow_pct,
   });
+  const [pageIndex, setPageIndex] = useState(0);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
+  const total = sorted.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const pageRows = useMemo(
+    () => sorted.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize),
+    [sorted, pageIndex, pageSize],
+  );
+  const showPagination = total > pageSize;
+
   if (items.length === 0) {
     return <EmptyState title="暂无个股资金数据" />;
   }
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-[12px]">
-        <thead>
-          <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
-            <SortableTh sortKey="code" label="代码" align="left" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="name" label="名称" align="left" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="main_net_inflow_yi" label="主力净流入" align="right" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="main_net_inflow_pct" label="主力占比" align="right" state={sort} onToggle={toggle} />
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((it) => (
-            <tr
-              key={it.code}
-              className="border-b border-line-subtle/60 hover:bg-elevated/40"
-            >
-              <td className="px-3 py-1.5 mono text-[11.5px]">
-                <StockLink code={it.code} name={it.name} show="code" />
-              </td>
-              <td className="px-3 py-1.5">
-                <StockLink code={it.code} name={it.name} show="name" />
-              </td>
-              <td className="px-3 py-1.5 text-right">
-                <ChangePct value={it.change_pct} />
-              </td>
-              <td className="px-3 py-1.5 text-right mono">
-                {it.main_net_inflow_yi != null ? (
-                  <span className={changeColor(it.main_net_inflow_yi)}>
-                    {fmtYi(it.main_net_inflow_yi, 2)}
-                  </span>
-                ) : (
-                  <span className="text-ink-tertiary">—</span>
-                )}
-              </td>
-              <td className="px-3 py-1.5 text-right mono text-[11.5px]">
-                {it.main_net_inflow_pct != null ? (
-                  <span className={changeColor(it.main_net_inflow_pct)}>
-                    {it.main_net_inflow_pct.toFixed(2)}%
-                  </span>
-                ) : (
-                  <span className="text-ink-tertiary">—</span>
-                )}
-              </td>
+    <>
+      <div className={SCROLL_BOX_MAIN}>
+        <table className="w-full text-[12px]">
+          <thead className="sticky top-0 bg-base z-[1]">
+            <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
+              <SortableTh sortKey="code" label="代码" align="left" state={sort} onToggle={toggle} />
+              <SortableTh sortKey="name" label="名称" align="left" state={sort} onToggle={toggle} />
+              <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
+              <SortableTh sortKey="main_net_inflow_yi" label="主力净流入" align="right" state={sort} onToggle={toggle} />
+              <SortableTh sortKey="main_net_inflow_pct" label="主力占比" align="right" state={sort} onToggle={toggle} />
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {pageRows.map((it) => (
+              <tr
+                key={it.code}
+                className="border-b border-line-subtle/60 hover:bg-elevated/40"
+              >
+                <td className="px-3 py-1.5 mono text-[11.5px]">
+                  <StockLink code={it.code} name={it.name} show="code" />
+                </td>
+                <td className="px-3 py-1.5">
+                  <StockLink code={it.code} name={it.name} show="name" />
+                </td>
+                <td className="px-3 py-1.5 text-right">
+                  <ChangePct value={it.change_pct} />
+                </td>
+                <td className="px-3 py-1.5 text-right mono">
+                  {it.main_net_inflow_yi != null ? (
+                    <span className={changeColor(it.main_net_inflow_yi)}>
+                      {fmtYi(it.main_net_inflow_yi, 2)}
+                    </span>
+                  ) : (
+                    <span className="text-ink-tertiary">—</span>
+                  )}
+                </td>
+                <td className="px-3 py-1.5 text-right mono text-[11.5px]">
+                  {it.main_net_inflow_pct != null ? (
+                    <span className={changeColor(it.main_net_inflow_pct)}>
+                      {it.main_net_inflow_pct.toFixed(2)}%
+                    </span>
+                  ) : (
+                    <span className="text-ink-tertiary">—</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {showPagination && (
+        <div className="px-3">
+          <Pagination
+            pageIndex={pageIndex}
+            pageSize={pageSize}
+            total={total}
+            totalPages={totalPages}
+            onPageChange={setPageIndex}
+            onPageSizeChange={(s) => {
+              setPageSize(s);
+              setPageIndex(0);
+            }}
+            pageSizeOptions={COMPACT_PAGE_SIZE_OPTIONS}
+          />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -420,28 +469,49 @@ function StockFlowTable({ items }: { items: StockMoneyFlowItem[] }) {
 function ThemesAndFlowsSection({ data }: { data: MarketBriefSnapshot }) {
   return (
     <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 mt-5">
-      <Frame title="行业涨幅榜 Top 10">
+      <Frame
+        title="行业涨幅榜 Top 10"
+        meta={`${data.industry_top_gain.length} 项`}
+      >
         <BoardTable items={data.industry_top_gain} kind="gain" />
       </Frame>
-      <Frame title="行业跌幅榜 Top 5">
+      <Frame
+        title="行业跌幅榜 Top 5"
+        meta={`${data.industry_top_loss.length} 项`}
+      >
         <BoardTable items={data.industry_top_loss} kind="loss" />
       </Frame>
-      <Frame title="概念涨幅榜 Top 10">
+      <Frame
+        title="概念涨幅榜 Top 10"
+        meta={`${data.concept_top_gain.length} 项`}
+      >
         <BoardTable items={data.concept_top_gain} kind="gain" />
       </Frame>
       <Frame title="北向资金">
         <NorthFlowCard data={data} />
       </Frame>
-      <Frame title="板块主力净流入 Top 5">
+      <Frame
+        title="板块主力净流入 Top 5"
+        meta={`${data.sector_money_flow_top.length} 项`}
+      >
         <SectorFlowTable items={data.sector_money_flow_top} kind="in" />
       </Frame>
-      <Frame title="板块主力净流出 Top 5">
+      <Frame
+        title="板块主力净流出 Top 5"
+        meta={`${data.sector_money_flow_bottom.length} 项`}
+      >
         <SectorFlowTable items={data.sector_money_flow_bottom} kind="out" />
       </Frame>
-      <Frame title="个股主力净流入 Top 10">
+      <Frame
+        title="个股主力净流入 Top 10"
+        meta={`${data.main_money_flow_top.length} 项`}
+      >
         <StockFlowTable items={data.main_money_flow_top} />
       </Frame>
-      <Frame title="个股主力净流出 Top 10">
+      <Frame
+        title="个股主力净流出 Top 10"
+        meta={`${data.main_money_flow_bottom.length} 项`}
+      >
         <StockFlowTable items={data.main_money_flow_bottom} />
       </Frame>
     </div>
@@ -533,10 +603,17 @@ function LianbanLadder({ items }: { items: LianbanLadderItem[] }) {
     return <EmptyState title="今日暂无连板数据" />;
   }
   return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 px-3 pb-3">
-      {items.map((it) => (
-        <LianbanLadderColumn key={it.level} item={it} />
-      ))}
+    <div
+      className={cn(
+        "overflow-y-auto border-t border-line-subtle",
+        "max-h-[calc(100vh-420px)] min-h-[280px]",
+      )}
+    >
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-3">
+        {items.map((it) => (
+          <LianbanLadderColumn key={it.level} item={it} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -549,9 +626,9 @@ function IndustryDistribution({ items }: { items: IndustryHotItem[] }) {
   });
   if (items.length === 0) return <EmptyState title="暂无行业分布" />;
   return (
-    <div className="overflow-x-auto">
+    <div className={SCROLL_BOX_SIDE}>
       <table className="w-full text-[12px]">
-        <thead>
+        <thead className="sticky top-0 bg-base z-[1]">
           <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
             <SortableTh sortKey="industry" label="行业" align="left" state={sort} onToggle={toggle} />
             <SortableTh sortKey="count" label="涨停数" align="right" state={sort} onToggle={toggle} />
@@ -602,58 +679,86 @@ function LHBTable({ items }: { items: LHBStockItem[] }) {
     net_buy_yi: (r) => r.net_buy_yi,
     famous_seat: (r) => r.famous_seat?.alias ?? null,
   });
+  const [pageIndex, setPageIndex] = useState(0);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
+  const total = sorted.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const pageRows = useMemo(
+    () => sorted.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize),
+    [sorted, pageIndex, pageSize],
+  );
+  const showPagination = total > pageSize;
+
   if (items.length === 0) return <EmptyState title="暂无龙虎榜数据" />;
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-[12px]">
-        <thead>
-          <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
-            <SortableTh sortKey="code" label="代码" align="left" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="name" label="名称" align="left" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="net_buy_yi" label="净买入" align="right" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="famous_seat" label="席位 / 原因" align="left" state={sort} onToggle={toggle} />
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((it) => (
-            <tr
-              key={`${it.code}-${it.famous_seat?.alias ?? "x"}`}
-              className="border-b border-line-subtle/60 hover:bg-elevated/40"
-            >
-              <td className="px-3 py-1.5 mono text-[11.5px]">
-                <StockLink code={it.code} name={it.name} show="code" />
-              </td>
-              <td className="px-3 py-1.5">
-                <StockLink code={it.code} name={it.name} show="name" />
-              </td>
-              <td className="px-3 py-1.5 text-right">
-                <ChangePct value={it.change_pct} />
-              </td>
-              <td className="px-3 py-1.5 text-right mono">
-                {it.net_buy_yi != null ? (
-                  <span className={changeColor(it.net_buy_yi)}>
-                    {fmtYi(it.net_buy_yi, 2)}
-                  </span>
-                ) : (
-                  <span className="text-ink-tertiary">—</span>
-                )}
-              </td>
-              <td className="px-3 py-1.5">
-                <div className="flex flex-col gap-0.5">
-                  <FamousSeatBadge item={it} />
-                  {it.reason && (
-                    <span className="text-[11px] text-ink-tertiary truncate">
-                      {it.reason}
-                    </span>
-                  )}
-                </div>
-              </td>
+    <>
+      <div className={SCROLL_BOX_MAIN}>
+        <table className="w-full text-[12px]">
+          <thead className="sticky top-0 bg-base z-[1]">
+            <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
+              <SortableTh sortKey="code" label="代码" align="left" state={sort} onToggle={toggle} />
+              <SortableTh sortKey="name" label="名称" align="left" state={sort} onToggle={toggle} />
+              <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
+              <SortableTh sortKey="net_buy_yi" label="净买入" align="right" state={sort} onToggle={toggle} />
+              <SortableTh sortKey="famous_seat" label="席位 / 原因" align="left" state={sort} onToggle={toggle} />
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {pageRows.map((it) => (
+              <tr
+                key={`${it.code}-${it.famous_seat?.alias ?? "x"}`}
+                className="border-b border-line-subtle/60 hover:bg-elevated/40"
+              >
+                <td className="px-3 py-1.5 mono text-[11.5px]">
+                  <StockLink code={it.code} name={it.name} show="code" />
+                </td>
+                <td className="px-3 py-1.5">
+                  <StockLink code={it.code} name={it.name} show="name" />
+                </td>
+                <td className="px-3 py-1.5 text-right">
+                  <ChangePct value={it.change_pct} />
+                </td>
+                <td className="px-3 py-1.5 text-right mono">
+                  {it.net_buy_yi != null ? (
+                    <span className={changeColor(it.net_buy_yi)}>
+                      {fmtYi(it.net_buy_yi, 2)}
+                    </span>
+                  ) : (
+                    <span className="text-ink-tertiary">—</span>
+                  )}
+                </td>
+                <td className="px-3 py-1.5">
+                  <div className="flex flex-col gap-0.5">
+                    <FamousSeatBadge item={it} />
+                    {it.reason && (
+                      <span className="text-[11px] text-ink-tertiary truncate">
+                        {it.reason}
+                      </span>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {showPagination && (
+        <div className="px-3">
+          <Pagination
+            pageIndex={pageIndex}
+            pageSize={pageSize}
+            total={total}
+            totalPages={totalPages}
+            onPageChange={setPageIndex}
+            onPageSizeChange={(s) => {
+              setPageSize(s);
+              setPageIndex(0);
+            }}
+            pageSizeOptions={COMPACT_PAGE_SIZE_OPTIONS}
+          />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -667,6 +772,16 @@ function WatchlistTable({ items }: { items: WatchObservationItem[] }) {
       // 优先级排序：涨停 > 跌停 > 龙虎榜 > 风险数 > 无
       (r.is_zt ? 4 : 0) + (r.is_dt ? 3 : 0) + (r.on_lhb ? 2 : 0) + (r.risk_warnings.length > 0 ? 1 : 0),
   });
+  const [pageIndex, setPageIndex] = useState(0);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
+  const total = sorted.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const pageRows = useMemo(
+    () => sorted.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize),
+    [sorted, pageIndex, pageSize],
+  );
+  const showPagination = total > pageSize;
+
   if (items.length === 0) {
     return (
       <EmptyState
@@ -676,19 +791,20 @@ function WatchlistTable({ items }: { items: WatchObservationItem[] }) {
     );
   }
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-[12px]">
-        <thead>
-          <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
-            <SortableTh sortKey="code" label="代码" align="left" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="name" label="名称" align="left" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="main_net_inflow_yi" label="主力净流入" align="right" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="flags" label="标记" align="left" state={sort} onToggle={toggle} />
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((it) => (
+    <>
+      <div className={SCROLL_BOX_MAIN}>
+        <table className="w-full text-[12px]">
+          <thead className="sticky top-0 bg-base z-[1]">
+            <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
+              <SortableTh sortKey="code" label="代码" align="left" state={sort} onToggle={toggle} />
+              <SortableTh sortKey="name" label="名称" align="left" state={sort} onToggle={toggle} />
+              <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
+              <SortableTh sortKey="main_net_inflow_yi" label="主力净流入" align="right" state={sort} onToggle={toggle} />
+              <SortableTh sortKey="flags" label="标记" align="left" state={sort} onToggle={toggle} />
+            </tr>
+          </thead>
+          <tbody>
+            {pageRows.map((it) => (
             <tr
               key={it.code}
               className="border-b border-line-subtle/60 hover:bg-elevated/40"
@@ -738,9 +854,26 @@ function WatchlistTable({ items }: { items: WatchObservationItem[] }) {
               </td>
             </tr>
           ))}
-        </tbody>
-      </table>
-    </div>
+          </tbody>
+        </table>
+      </div>
+      {showPagination && (
+        <div className="px-3">
+          <Pagination
+            pageIndex={pageIndex}
+            pageSize={pageSize}
+            total={total}
+            totalPages={totalPages}
+            onPageChange={setPageIndex}
+            onPageSizeChange={(s) => {
+              setPageSize(s);
+              setPageIndex(0);
+            }}
+            pageSizeOptions={COMPACT_PAGE_SIZE_OPTIONS}
+          />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -753,24 +886,132 @@ function ZTAndLHBSection({ data }: { data: MarketBriefSnapshot }) {
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
         <Frame
           title="龙虎榜 · 净买额 Top"
-          meta={data.lhb.data_as_of ?? undefined}
+          meta={
+            data.lhb.data_as_of
+              ? `${data.lhb.top_net_buy.length} 项 · ${data.lhb.data_as_of}`
+              : `${data.lhb.top_net_buy.length} 项`
+          }
         >
           <LHBTable items={data.lhb.top_net_buy} />
         </Frame>
         <Frame
           title="龙虎榜 · 知名席位"
-          meta={data.lhb.data_as_of ?? undefined}
+          meta={
+            data.lhb.data_as_of
+              ? `${data.lhb.famous_seat_active.length} 项 · ${data.lhb.data_as_of}`
+              : `${data.lhb.famous_seat_active.length} 项`
+          }
         >
           <LHBTable items={data.lhb.famous_seat_active} />
         </Frame>
-        <Frame title="涨停行业分布 Top 5">
+        <Frame
+          title="涨停行业分布 Top 5"
+          meta={`${data.zt_pool.industry_distribution.length} 项`}
+        >
           <IndustryDistribution items={data.zt_pool.industry_distribution} />
         </Frame>
-        <Frame title="自选 / 持仓观察">
+        <Frame
+          title="自选 / 持仓观察"
+          meta={`${data.watchlist_observation.length} 项`}
+        >
           <WatchlistTable items={data.watchlist_observation} />
         </Frame>
       </div>
     </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────── //
+// 头条新闻列表（满 20 条自动分页）
+// ─────────────────────────────────────────────────────────── //
+
+function HeadlineNewsList({ items }: { items: NewsItem[] }) {
+  const [pageIndex, setPageIndex] = useState(0);
+  const [pageSize, setPageSize] = useState<PageSize>(DEFAULT_PAGE_SIZE);
+  const total = items.length;
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const pageRows = useMemo(
+    () => items.slice(pageIndex * pageSize, (pageIndex + 1) * pageSize),
+    [items, pageIndex, pageSize],
+  );
+  const showPagination = total > pageSize;
+
+  if (total === 0) {
+    return (
+      <EmptyState
+        title="暂无头条资讯"
+        description="盘后任务拉取财经头条后会出现在这里"
+      />
+    );
+  }
+  return (
+    <>
+      <ul
+        className={cn(
+          "overflow-y-auto border-t border-line-subtle",
+          "max-h-[calc(100vh-540px)] min-h-[260px]",
+          "divide-y divide-line-subtle/60",
+        )}
+      >
+        {pageRows.map((n, i) => {
+          const key = `${n.url ?? n.title}-${i}`;
+          const titleEl = (
+            <span className="text-[12.5px] text-ink-primary leading-snug">
+              {n.title}
+            </span>
+          );
+          return (
+            <li key={key} className="px-3 py-2 hover:bg-elevated/40">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0 flex flex-col gap-1">
+                  {n.url ? (
+                    <a
+                      href={n.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="hover:text-accent"
+                    >
+                      {titleEl}
+                    </a>
+                  ) : (
+                    titleEl
+                  )}
+                  {n.summary && (
+                    <span className="text-[11.5px] text-ink-tertiary line-clamp-2">
+                      {n.summary}
+                    </span>
+                  )}
+                </div>
+                <div className="shrink-0 flex flex-col items-end gap-0.5 mono text-[10.5px] text-ink-tertiary">
+                  <span>{n.source || "—"}</span>
+                  {n.publish_at && (
+                    <span title={n.publish_at}>
+                      {formatTimestamp(n.publish_at)}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {showPagination && (
+        <div className="px-3">
+          <Pagination
+            pageIndex={pageIndex}
+            pageSize={pageSize}
+            total={total}
+            totalPages={totalPages}
+            onPageChange={setPageIndex}
+            onPageSizeChange={(s) => {
+              setPageSize(s);
+              setPageIndex(0);
+            }}
+            pageSizeOptions={COMPACT_PAGE_SIZE_OPTIONS}
+          />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -1138,6 +1379,12 @@ export default function MarketBriefPage() {
               )}
               <ThemesAndFlowsSection data={data} />
               <ZTAndLHBSection data={data} />
+              <Frame
+                title="头条资讯"
+                meta={`${data.headline_news.length} 条`}
+              >
+                <HeadlineNewsList items={data.headline_news} />
+              </Frame>
             </div>
           </TabPanel>
 
