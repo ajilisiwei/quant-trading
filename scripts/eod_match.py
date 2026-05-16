@@ -638,11 +638,43 @@ def main(
         logger.warning("expire_stale 失败（不阻塞）: %s", exc)
 
     # 6. take_snapshot —— 每个账户都跑一次（成交后状态）
-    today_prices = {
+    # 注意：仅用 pending 订单的 open_price 会漏掉「持仓但今日无单」的代码，
+    # 导致 PaperBroker 退化到 avg_cost 兜底估值（C1：连续多日 portfolio_value 冻结）。
+    # 这里先收齐所有账户的持仓 code，再对缺失的代码补拉收盘价（优先 close，回退 open）。
+    today_prices: dict[str, float] = {
         code: float(d.open_price)
         for code, d in match_data.items()
         if not d.is_missing and d.open_price > 0
     }
+    held_codes: set[str] = set()
+    for spec in all_specs:
+        try:
+            broker = manager.get_broker(spec.id)
+            held_codes.update(broker.get_positions({}).keys())
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("账户 #%d 取持仓失败（继续）: %s", spec.id, exc)
+    missing_for_snapshot = held_codes - today_prices.keys()
+    if missing_for_snapshot:
+        extra_data = _fetch_match_data(missing_for_snapshot, target)
+        for code, d in extra_data.items():
+            if d.is_missing:
+                # 历史 close 兜底（target_date 当日缺失时退到前一日收盘）
+                df = _read_daily_parquet(code)
+                if df is None or df.empty or "close" not in df.columns:
+                    continue
+                try:
+                    close_series = (
+                        df.assign(date=pd.to_datetime(df["date"]).dt.date)
+                        .sort_values("date")
+                    )
+                    on_or_before = close_series[close_series["date"] <= target]
+                    if on_or_before.empty:
+                        continue
+                    today_prices[code] = float(on_or_before.iloc[-1]["close"])
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("兜底读取 %s close 失败: %s", code, exc)
+            elif d.open_price > 0:
+                today_prices[code] = float(d.open_price)
     snapshotted: list[int] = []
     for spec in all_specs:
         try:

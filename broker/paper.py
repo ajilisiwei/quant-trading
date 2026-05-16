@@ -688,10 +688,31 @@ class PaperBroker:
     def take_snapshot(
         self, prices: dict[str, float], date: str | None = None
     ) -> AccountSnapshot:
-        """记录今日（或指定日期）的账户净值快照."""
+        """记录今日（或指定日期）的账户净值快照.
+
+        :param prices: ``{code: last_close}``。**强烈建议**包含全部持仓代码 ——
+            缺失的代码会用 ``avg_cost`` 兜底估值（与 :meth:`get_positions` 行为一致），
+            这会导致连续多日 ``portfolio_value`` 冻结在成本价、市值无变化的假象。
+            一旦出现兜底，会按 ``WARNING`` 级别记录缺失的 code 列表，便于排障。
+        """
         snap_date = date or self._today_str()
         cash = self.get_cash()
-        positions_value = sum(p.market_value for p in self.get_positions(prices).values())
+        positions = self.get_positions(prices or {})
+        # 价格兜底告警：识别用了 avg_cost 兜底的持仓，避免净值“看似冻结”问题被静默吞掉
+        missing = sorted(
+            code
+            for code, pos in positions.items()
+            if (prices or {}).get(code) is None
+            and (prices or {}).get(f"{pos.market}:{code}") is None
+        )
+        if missing:
+            logger.warning(
+                "take_snapshot(%s) 缺失 %d 只持仓的实时价，按 avg_cost 兜底: %s",
+                snap_date,
+                len(missing),
+                ",".join(missing),
+            )
+        positions_value = sum(p.market_value for p in positions.values())
         portfolio_value = cash + positions_value
 
         with self._connect() as conn:

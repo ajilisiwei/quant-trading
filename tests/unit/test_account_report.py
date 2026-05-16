@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
+import sqlite3
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -128,3 +130,45 @@ class TestMain:
         # 第二个空
         a2 = next(a for a in accounts if a["id"] == 6)
         assert a2["positions"] == []
+
+    def test_take_snapshot_uses_real_prices_not_cost(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """C1 回归：account_report 必须把真实价传给 take_snapshot，
+        而不是让 PaperBroker 退化到 avg_cost 兜底（连续多日 portfolio_value 冻结）。
+        """
+        from broker import PaperBroker
+
+        broker = PaperBroker(db_path=tmp_path / "p.db", initial_cash=100_000.0)
+        broker.submit_order("600506", "统一股份", "BUY", 18.45, 5400)
+
+        spec = _MockSpec(5, "[AI] 600506", "dsl_55", 100_000.0)
+        fake_mgr = MagicMock()
+        fake_mgr.list.return_value = [spec]
+        fake_mgr.get_broker.side_effect = lambda aid: broker
+        monkeypatch.setattr(ar, "get_default_manager", lambda: fake_mgr)
+        monkeypatch.setattr(ar, "get_webhook_url", lambda: "https://x")
+        # 关键：模拟真实 last close 与 avg_cost(18.45) 不一样
+        real_last_close = 22.64
+        monkeypatch.setattr(ar, "_collect_prices", lambda codes: {"600506": real_last_close})
+
+        with patch.object(ar, "send_multi_account_summary", return_value=True):
+            ar.main()
+
+        # 验证 daily_snapshots 写入的 positions_value 基于真实价（22.64），
+        # 而不是 avg_cost 18.45 × 5400 = 99630
+        with closing(sqlite3.connect(tmp_path / "p.db")) as conn:
+            row = conn.execute(
+                "SELECT positions_value, portfolio_value FROM daily_snapshots "
+                "ORDER BY date DESC LIMIT 1"
+            ).fetchone()
+        assert row is not None, "应当至少写一条 snapshot"
+        positions_value, portfolio_value = row
+        expected_positions_value = real_last_close * 5400  # = 122_256
+        assert positions_value == pytest.approx(expected_positions_value, rel=1e-6), (
+            f"positions_value={positions_value} 没用真实价，疑似 avg_cost 兜底（应为 {expected_positions_value}）"
+        )
+        # 兜底反例：99630 一定不应该出现
+        assert abs(positions_value - 18.45 * 5400) > 1.0, (
+            "positions_value 恰好等于 avg_cost × qty，C1 bug 复现"
+        )

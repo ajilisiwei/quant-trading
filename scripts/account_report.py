@@ -145,6 +145,18 @@ def main() -> None:
         all_codes.update(broker.get_positions({}).keys())
 
     prices = _collect_prices(all_codes) if all_codes else {}
+    if all_codes and not prices:
+        logger.warning(
+            "未能为任何持仓拉到收盘价（共 %d 只）；snapshot 将退化为 avg_cost 估值",
+            len(all_codes),
+        )
+    elif all_codes:
+        missing = sorted(set(all_codes) - prices.keys())
+        if missing:
+            logger.warning(
+                "%d / %d 只持仓缺收盘价（avg_cost 兜底）: %s",
+                len(missing), len(all_codes), ",".join(missing),
+            )
 
     accounts: list[dict] = []
     for spec, broker in brokers:
@@ -164,12 +176,22 @@ def main() -> None:
     ok = send_multi_account_summary(date=today, accounts=accounts)
     logger.info("飞书推送结果: %s", ok)
 
-    # 写每个账户今日快照（明日盈亏基线）
+    # 写每个账户今日快照（明日盈亏基线）—— 每个账户都必须跑一次，
+    # 即使 prices 为空也要落库（避免 H6：snapshot 严重断档）。
+    # 空仓账户会写入 portfolio_value == cash；有持仓但缺价的，paper.py 内部
+    # 会按 avg_cost 兜底并 WARN，本函数仅保证“一定写一行”。
+    snap_failures = 0
     for spec, broker in brokers:
         try:
             broker.take_snapshot(prices)
         except Exception as exc:  # noqa: BLE001
+            snap_failures += 1
             logger.warning("账户 #%d take_snapshot 失败（跳过）: %s", spec.id, exc)
+    if snap_failures:
+        logger.warning(
+            "snapshot 失败 %d / %d 账户；请检查 daily_snapshots 表",
+            snap_failures, len(brokers),
+        )
 
 
 if __name__ == "__main__":

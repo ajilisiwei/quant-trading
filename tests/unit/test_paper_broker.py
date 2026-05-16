@@ -221,6 +221,21 @@ class TestSnapshot:
         dates = [s.date for s in broker.list_snapshots()]
         assert dates == ["2026-04-30", "2026-04-29", "2026-04-28"]
 
+    def test_take_snapshot_warns_when_prices_missing_for_held_positions(
+        self, broker: PaperBroker, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """C1 回归：缺价兜底必须发 WARNING，否则净值连续多日冻结被静默吞掉."""
+        import logging
+        broker.submit_order("000001", "平安", "BUY", 10.0, 100)
+        with caplog.at_level(logging.WARNING, logger="broker.paper"):
+            broker.take_snapshot({}, date="2026-04-30")
+        # 至少有一条 WARNING 提及 take_snapshot 与缺失代码
+        assert any(
+            "take_snapshot" in r.message and "000001" in r.message
+            for r in caplog.records
+            if r.levelno == logging.WARNING
+        ), f"未发出价格缺失 WARNING，实际日志: {[r.message for r in caplog.records]}"
+
 
 # ---------------------------------------------------------------------- #
 # Trade 流水

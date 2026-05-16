@@ -53,10 +53,20 @@ def _reset_settings_cache(
         db_path=tmp_path / "_sub_isolated.db",
     )
 
+    # 隔离 SignalStore 单例 —— 避免任何用 get_default_store() 的测试
+    # （如 tests/api/test_signals_read.py::_seed_signal）把 smoke / seed 数据
+    # 写到生产 data/signals.db（H8：历史信号被测试污染甚至覆盖）。
+    from signals import store as sig_store_mod
+
+    sig_store_mod._DEFAULT = sig_store_mod.SignalStore(
+        db_path=tmp_path / "_signals_isolated.db",
+    )
+
     yield
     settings_mod._cached = None
     wl_store_mod._DEFAULT = None
     sub_store_mod._DEFAULT = None
+    sig_store_mod._DEFAULT = None
 
 
 @pytest.fixture()

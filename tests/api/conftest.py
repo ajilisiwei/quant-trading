@@ -22,6 +22,7 @@ from data import (
     watchlist_store as wl_store_mod,
 )
 from llm.strategy import store as strategy_store_mod
+from signals import store as sig_store_mod
 
 
 TEST_TOKEN = "test-token-fixture"
@@ -79,6 +80,14 @@ def client(
         db_path=tmp_path / "llm.db"
     )
     monkeypatch.setattr(strategy_store_mod, "_default_store", isolated_strat)
+    # 隔离 SignalStore —— 防 test_signals_read::_seed_signal 等测试把 smoke
+    # 数据写入生产 data/signals.db（H8）。tests/conftest.py 也做了一次，这里
+    # 显式 setattr 是为了在 client fixture 生命周期内对依赖 get_default_store()
+    # 的 API 路由可见。
+    isolated_sig = sig_store_mod.SignalStore(
+        db_path=tmp_path / "signals_api_isolated.db"
+    )
+    monkeypatch.setattr(sig_store_mod, "_DEFAULT", isolated_sig)
     app.dependency_overrides[get_broker] = lambda: broker
     try:
         with TestClient(app) as c:
@@ -90,3 +99,4 @@ def client(
         accounts_mod._DEFAULT = None
         sub_store_mod._DEFAULT = None
         strategy_store_mod._default_store = None
+        sig_store_mod._DEFAULT = None
