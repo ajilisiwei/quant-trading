@@ -15,13 +15,10 @@ import { api, ApiError } from "@/lib/api";
 import { changeColor, formatPercent, formatTimestamp } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import type {
-  BoardItem,
   IndustryHotItem,
   LHBStockItem,
   LianbanLadderItem,
   MarketBriefSnapshot,
-  SectorMoneyFlowItem,
-  StockMoneyFlowItem,
   WatchObservationItem,
   ZTStock,
 } from "@/lib/types";
@@ -223,265 +220,6 @@ function MarketBriefKPI({ data }: { data: MarketBriefSnapshot }) {
           hint={`炸板 ${breadth.zb_count}`}
         />
       </KPIStrip>
-    </div>
-  );
-}
-
-// ─────────────────────────────────────────────────────────── //
-// 板块表格（行业 / 概念）
-// ─────────────────────────────────────────────────────────── //
-
-function BoardTable({ items, kind }: { items: BoardItem[]; kind: "gain" | "loss" }) {
-  const { sorted, sort, toggle } = useSortable<BoardItem, "name" | "change_pct" | "leader" | "leader_change_pct" | "up_count">(items, {
-    name: (r) => r.name,
-    change_pct: (r) => r.change_pct,
-    leader: (r) => r.leader_stock,
-    leader_change_pct: (r) => r.leader_change_pct,
-    up_count: (r) => r.up_count,
-  });
-  if (items.length === 0) {
-    return <EmptyState title="暂无板块数据" />;
-  }
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-[12px]">
-        <thead>
-          <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
-            <SortableTh sortKey="name" label="板块" align="left" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="leader" label="龙头" align="left" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="leader_change_pct" label="龙头涨跌" align="right" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="up_count" label="涨/跌家" align="right" state={sort} onToggle={toggle} />
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((it) => (
-            <tr
-              key={`${kind}-${it.name}`}
-              className="border-b border-line-subtle/60 hover:bg-elevated/40"
-            >
-              <td className="px-3 py-1.5">{it.name}</td>
-              <td className="px-3 py-1.5 text-right">
-                <ChangePct value={it.change_pct} />
-              </td>
-              <td className="px-3 py-1.5 text-ink-secondary">
-                {it.leader_stock ? (
-                  it.leader_code ? (
-                    <StockLink
-                      code={it.leader_code}
-                      name={it.leader_stock}
-                      show="name"
-                    />
-                  ) : (
-                    it.leader_stock
-                  )
-                ) : (
-                  "—"
-                )}
-              </td>
-              <td className="px-3 py-1.5 text-right">
-                <ChangePct value={it.leader_change_pct} />
-              </td>
-              <td className="px-3 py-1.5 text-right mono text-[11.5px]">
-                {it.up_count != null && it.down_count != null ? (
-                  <>
-                    <span className="text-up">{it.up_count}</span>
-                    <span className="text-ink-tertiary"> / </span>
-                    <span className="text-down">{it.down_count}</span>
-                  </>
-                ) : (
-                  <span className="text-ink-tertiary">—</span>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function SectorFlowTable({
-  items,
-  kind,
-}: {
-  items: SectorMoneyFlowItem[];
-  kind: "in" | "out";
-}) {
-  const { sorted, sort, toggle } = useSortable<SectorMoneyFlowItem, "name" | "net_flow_yi" | "change_pct">(items, {
-    name: (r) => r.name,
-    net_flow_yi: (r) => r.net_flow_yi,
-    change_pct: (r) => r.change_pct,
-  });
-  if (items.length === 0) {
-    return <EmptyState title="暂无资金流向数据" />;
-  }
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-[12px]">
-        <thead>
-          <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
-            <SortableTh sortKey="name" label="板块" align="left" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="net_flow_yi" label={`净${kind === "in" ? "流入" : "流出"}`} align="right" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((it) => (
-            <tr
-              key={`${kind}-${it.name}`}
-              className="border-b border-line-subtle/60 hover:bg-elevated/40"
-            >
-              <td className="px-3 py-1.5">{it.name}</td>
-              <td className="px-3 py-1.5 text-right mono">
-                <span className={changeColor(it.net_flow_yi)}>
-                  {fmtYi(it.net_flow_yi, 2)}
-                </span>
-              </td>
-              <td className="px-3 py-1.5 text-right">
-                <ChangePct value={it.change_pct} />
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function StockFlowTable({ items }: { items: StockMoneyFlowItem[] }) {
-  const { sorted, sort, toggle } = useSortable<StockMoneyFlowItem, "code" | "name" | "change_pct" | "main_net_inflow_yi" | "main_net_inflow_pct">(items, {
-    code: (r) => r.code,
-    name: (r) => r.name,
-    change_pct: (r) => r.change_pct,
-    main_net_inflow_yi: (r) => r.main_net_inflow_yi,
-    main_net_inflow_pct: (r) => r.main_net_inflow_pct,
-  });
-  if (items.length === 0) {
-    return <EmptyState title="暂无个股资金数据" />;
-  }
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-[12px]">
-        <thead>
-          <tr className="text-ink-tertiary label-caps border-b border-line-subtle">
-            <SortableTh sortKey="code" label="代码" align="left" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="name" label="名称" align="left" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="change_pct" label="涨跌" align="right" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="main_net_inflow_yi" label="主力净流入" align="right" state={sort} onToggle={toggle} />
-            <SortableTh sortKey="main_net_inflow_pct" label="主力占比" align="right" state={sort} onToggle={toggle} />
-          </tr>
-        </thead>
-        <tbody>
-          {sorted.map((it) => (
-            <tr
-              key={it.code}
-              className="border-b border-line-subtle/60 hover:bg-elevated/40"
-            >
-              <td className="px-3 py-1.5 mono text-[11.5px]">
-                <StockLink code={it.code} name={it.name} show="code" />
-              </td>
-              <td className="px-3 py-1.5">
-                <StockLink code={it.code} name={it.name} show="name" />
-              </td>
-              <td className="px-3 py-1.5 text-right">
-                <ChangePct value={it.change_pct} />
-              </td>
-              <td className="px-3 py-1.5 text-right mono">
-                {it.main_net_inflow_yi != null ? (
-                  <span className={changeColor(it.main_net_inflow_yi)}>
-                    {fmtYi(it.main_net_inflow_yi, 2)}
-                  </span>
-                ) : (
-                  <span className="text-ink-tertiary">—</span>
-                )}
-              </td>
-              <td className="px-3 py-1.5 text-right mono text-[11.5px]">
-                {it.main_net_inflow_pct != null ? (
-                  <span className={changeColor(it.main_net_inflow_pct)}>
-                    {it.main_net_inflow_pct.toFixed(2)}%
-                  </span>
-                ) : (
-                  <span className="text-ink-tertiary">—</span>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-// ─────────────────────────────────────────────────────────── //
-// 第二屏：题材热力 + 资金流向
-// ─────────────────────────────────────────────────────────── //
-
-function ThemesAndFlowsSection({ data }: { data: MarketBriefSnapshot }) {
-  return (
-    <div className="grid grid-cols-1 xl:grid-cols-2 gap-4 mt-5">
-      <Frame title="行业涨幅榜 Top 10">
-        <BoardTable items={data.industry_top_gain} kind="gain" />
-      </Frame>
-      <Frame title="行业跌幅榜 Top 5">
-        <BoardTable items={data.industry_top_loss} kind="loss" />
-      </Frame>
-      <Frame title="概念涨幅榜 Top 10">
-        <BoardTable items={data.concept_top_gain} kind="gain" />
-      </Frame>
-      <Frame title="北向资金">
-        <NorthFlowCard data={data} />
-      </Frame>
-      <Frame title="板块主力净流入 Top 5">
-        <SectorFlowTable items={data.sector_money_flow_top} kind="in" />
-      </Frame>
-      <Frame title="板块主力净流出 Top 5">
-        <SectorFlowTable items={data.sector_money_flow_bottom} kind="out" />
-      </Frame>
-      <Frame title="个股主力净流入 Top 10">
-        <StockFlowTable items={data.main_money_flow_top} />
-      </Frame>
-      <Frame title="个股主力净流出 Top 10">
-        <StockFlowTable items={data.main_money_flow_bottom} />
-      </Frame>
-    </div>
-  );
-}
-
-function NorthFlowCard({ data }: { data: MarketBriefSnapshot }) {
-  const n = data.north_flow;
-  const Row = ({
-    label,
-    value,
-  }: {
-    label: string;
-    value: number | null | undefined;
-  }) => (
-    <div className="flex items-center justify-between py-1.5 border-b border-line-subtle/60 last:border-b-0">
-      <span className="text-[12px] text-ink-secondary">{label}</span>
-      <span className="mono text-[12px]">
-        {value != null ? (
-          <span className={changeColor(value)}>{fmtYi(value, 2)}</span>
-        ) : (
-          <span className="text-ink-tertiary">—</span>
-        )}
-      </span>
-    </div>
-  );
-  return (
-    <div className="px-3 pb-3">
-      <Row label="今日合计" value={n.today_net_inflow_yi} />
-      <Row label="沪股通" value={n.sh_net_inflow_yi} />
-      <Row label="深股通" value={n.sz_net_inflow_yi} />
-      <Row label="近 5 日累计" value={n.last_5d_net_inflow_yi} />
-      <div className="flex items-center justify-between py-1.5">
-        <span className="text-[12px] text-ink-secondary">趋势</span>
-        <span
-          className={cn("mono text-[12px]", trendBadgeTone(n.trend))}
-        >
-          {n.trend}
-        </span>
-      </div>
     </div>
   );
 }
@@ -1005,9 +743,25 @@ export default function MarketBriefPage() {
                   </>
                 );
               })()}
+              <span className="px-1.5 text-ink-tertiary">·</span>
+              <a
+                href="/sectors?tab=flow"
+                className="mono text-[11px] text-ink-tertiary hover:text-accent underline-offset-2 hover:underline"
+              >
+                想看完整板块 / 资金 / 轮动 → 板块资金
+              </a>
             </span>
           ) : (
-            <span>尚无数据</span>
+            <span>
+              尚无数据
+              <span className="px-1.5 text-ink-tertiary">·</span>
+              <a
+                href="/sectors?tab=flow"
+                className="mono text-[11px] text-ink-tertiary hover:text-accent underline-offset-2 hover:underline"
+              >
+                想看完整板块 / 资金 / 轮动 → 板块资金
+              </a>
+            </span>
           )
         }
         actions={
@@ -1136,7 +890,6 @@ export default function MarketBriefPage() {
                   </ul>
                 </Frame>
               )}
-              <ThemesAndFlowsSection data={data} />
               <ZTAndLHBSection data={data} />
             </div>
           </TabPanel>

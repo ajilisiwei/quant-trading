@@ -16,6 +16,7 @@ import { SectorRotationPanel } from "@/components/sectors/SectorRotationPanel";
 import { SectorLandscapeCard } from "@/components/sectors/SectorLandscapeCard";
 import { SectorAnalysisHistoryList } from "@/components/sectors/SectorAnalysisHistoryList";
 import { SectorBriefingTab } from "@/components/sectors/SectorBriefingTab";
+import { SectorFlowDashboard } from "@/components/sectors/SectorFlowDashboard";
 import type {
   SectorAnalysisHistoryDetail,
   SectorAnalysisHistoryItem,
@@ -24,7 +25,7 @@ import type {
   SectorWindow,
 } from "@/lib/types";
 
-type TabId = "rank" | "rotation" | "ai" | "briefing";
+type TabId = "rank" | "flow" | "rotation" | "ai" | "briefing";
 
 /**
  * 板块资金流页面 —— 看「钱在去哪 / 撤哪」并推主线判断.
@@ -51,7 +52,13 @@ export default function SectorFlowPage() {
 
   useEffect(() => {
     const t = searchParams?.get("tab");
-    if (t === "briefing" || t === "rank" || t === "rotation" || t === "ai") {
+    if (
+      t === "briefing" ||
+      t === "rank" ||
+      t === "flow" ||
+      t === "rotation" ||
+      t === "ai"
+    ) {
       setTab(t as TabId);
     }
   }, [searchParams]);
@@ -120,8 +127,15 @@ export default function SectorFlowPage() {
           </span>
         }
         meta={
-          <span>
-            行业 / 概念资金流向 · 轮动雷达 · AI 主线判断
+          <span className="flex items-center gap-2 flex-wrap">
+            <span>行业 / 概念资金流向 · 轮动雷达 · AI 主线判断</span>
+            <span className="text-ink-tertiary">·</span>
+            <a
+              href="/market?tab=brief"
+              className="mono text-[11px] text-ink-tertiary hover:text-accent underline-offset-2 hover:underline"
+            >
+              想看大盘 + 持仓决策 → 市场速览
+            </a>
           </span>
         }
         actions={
@@ -191,6 +205,7 @@ export default function SectorFlowPage() {
         onChange={(id) => setTab(id as TabId)}
         tabs={[
           { id: "rank", label: "排行" },
+          { id: "flow", label: "资金流" },
           { id: "rotation", label: "轮动" },
           { id: "briefing", label: "📰 日报" },
           { id: "ai", label: "AI 主线" },
@@ -199,6 +214,10 @@ export default function SectorFlowPage() {
 
       <TabPanel active={tab === "rank"}>
         <SectorRankTable kind={kind} window={window} top={30} />
+      </TabPanel>
+
+      <TabPanel active={tab === "flow"}>
+        <SectorFlowDashboard />
       </TabPanel>
 
       <TabPanel active={tab === "rotation"}>
