@@ -450,11 +450,18 @@ def _build_fund_flow_section(
         flow = _load_individual_flow_cached(target_iso) if not force_refresh else None
         if flow is None:
             flow = fetch_individual_flow(target_iso)
-            if flow.error is None:
-                status["individual_flow"] = "ok"
-            elif "no_sina_equiv" in (flow.source or ""):
-                # 东财断，但 sina 没等价；不当 error，标 degraded 让上游不报警
-                status["individual_flow"] = "degraded (east unreachable, no sina equiv)"
+            src = flow.source or ""
+            if flow.error is None and flow.items:
+                # 标注来源：east_money / ths / cached
+                if "ths" in src:
+                    status["individual_flow"] = "ok(ths)"
+                elif "east_money" in src or "stock_individual_fund_flow_rank" in src:
+                    status["individual_flow"] = "ok"
+                else:
+                    status["individual_flow"] = "ok"
+            elif "no_sina_equiv" in src or "unreachable" in src:
+                # 所有源都不可达；不当 error，标 degraded 让上游不报警
+                status["individual_flow"] = "degraded (all sources unreachable)"
             else:
                 status["individual_flow"] = f"error: {flow.error}"
             # 落盘以便 _build_observation_for_codes（M5 自选 join）下游复用
@@ -487,9 +494,16 @@ def _build_fund_flow_section(
             sector_money_flow_top(cpt_flow, n=5, ascending=True)
         sector_top = [_sector_flow_item_to_model(it) for it in sector_top_raw]
         sector_bot = [_sector_flow_item_to_model(it) for it in sector_bot_raw]
-        # 状态：以行业为主，concept 失败不致命
+        # 状态：以行业为主，concept 失败不致命；并标注来源（ths/sina/east_money）
+        def _src_tag(src: str) -> str:
+            if "ths" in src:
+                return "ok(ths)"
+            if "sina" in src:
+                return "ok(sina)"
+            return "ok"
+
         if ind_flow.error is None and cpt_flow.error is None:
-            status["sector_flow"] = "ok"
+            status["sector_flow"] = _src_tag(ind_flow.source or "")
         elif ind_flow.error and cpt_flow.error:
             status["sector_flow"] = f"error: {ind_flow.error}"
         else:

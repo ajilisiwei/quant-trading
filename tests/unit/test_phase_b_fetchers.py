@@ -497,8 +497,8 @@ class TestFundFlowSinaFallback:
         # 但有成交额(亿) 兜底
         assert any(it.get("成交额(亿)") is not None for it in r.items)
 
-    def test_sector_flow_sina_skipped_for_non_today_window(self) -> None:
-        """Sina 没有 5日/10日 窗口 → fallback 直接降级空，不假装拿到了数据."""
+    def test_sector_flow_sina_and_ths_skipped_for_non_today_window(self) -> None:
+        """Sina 和 THS 都没有 5日/10日 窗口 → fallback chain 跑完返回最后一个空标记."""
         from http.client import RemoteDisconnected
 
         def _raise_east(*a, **kw):  # noqa: ANN002, ANN003, ARG001
@@ -510,25 +510,315 @@ class TestFundFlowSinaFallback:
             )
 
         assert r.items == []
-        assert "sina/no_window" in r.source
+        # chain 跑到最后：sina/no_window 也跳过，落到 ths/no_window
+        assert "no_window" in r.source
+        # 关键：不应有 stock_sector_spot 假数据
+        assert "stock_sector_spot" not in r.source or "no_window" in r.source
 
-    def test_individual_flow_connection_error_marks_degraded(
+    def test_individual_flow_all_sources_down_marks_degraded(
         self, caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """个股 fund flow 无 sina 等价品 → 标 degraded source + error，不抛."""
+        """东财 + 同花顺都不可达 → 标 degraded source + error，不抛."""
         from http.client import RemoteDisconnected
 
         def _raise(*a, **kw):  # noqa: ANN002, ANN003, ARG001
             raise RemoteDisconnected("push2 down")
 
         with patch("akshare.stock_individual_fund_flow_rank", side_effect=_raise):
-            with caplog.at_level("INFO"):
-                r = fetch_individual_flow("2026-05-07")
+            with patch("akshare.stock_fund_flow_individual", side_effect=_raise):
+                with caplog.at_level("INFO"):
+                    r = fetch_individual_flow("2026-05-07")
 
         assert r.items == []
         assert r.error is not None
         assert "RemoteDisconnected" in r.error
         assert "no_sina_equiv" in r.source
+        assert "unreachable" in r.source
+
+
+# ---------------------------------------------------------------------- #
+# 同花顺 (THS) 三档 fallback（east → sina → ths）
+# ---------------------------------------------------------------------- #
+class TestFundFlowTHSFallback:
+    """覆盖 east 网络异常 + sina 兜底数据缺失时 ths 兜底路径."""
+
+    @staticmethod
+    def _ths_individual_df() -> pd.DataFrame:
+        return pd.DataFrame([
+            {"序号": 1, "股票代码": 1393, "股票简称": "维通利",
+             "最新价": 120.67, "涨跌幅": "297.20%", "换手率": "75.45%",
+             "流入资金": "23.26亿", "流出资金": "23.87亿",
+             "净额": "-6043.55万", "成交额": "47.13亿"},
+            {"序号": 2, "股票代码": 688549, "股票简称": "中巨芯",
+             "最新价": 16.79, "涨跌幅": "20.01%", "换手率": "12.13%",
+             "流入资金": "1.97亿", "流出资金": "10.00亿",
+             "净额": "-8.03亿", "成交额": "11.96亿"},
+            {"序号": 3, "股票代码": "300750", "股票简称": "宁德时代",
+             "最新价": 250.00, "涨跌幅": "5.00%", "换手率": "2.0%",
+             "流入资金": "12.5亿", "流出资金": "5.0亿",
+             "净额": "7.5亿", "成交额": "17.5亿"},
+        ])
+
+    @staticmethod
+    def _ths_industry_df() -> pd.DataFrame:
+        return pd.DataFrame([
+            {"序号": 1, "行业": "电机", "行业指数": 4105.09,
+             "行业-涨跌幅": 4.77, "流入资金": 54.63, "流出资金": 43.03,
+             "净额": 11.6, "公司家数": 26, "领涨股": "三协电机",
+             "领涨股-涨跌幅": 17.02, "当前价": 66.91},
+            {"序号": 2, "行业": "煤炭", "行业指数": 1234.5,
+             "行业-涨跌幅": -1.2, "流入资金": 10.0, "流出资金": 22.0,
+             "净额": -12.0, "公司家数": 30, "领涨股": "中国神华",
+             "领涨股-涨跌幅": 0.5, "当前价": 35.0},
+        ])
+
+    def test_individual_flow_falls_back_to_ths_when_east_down(self) -> None:
+        """东财断 → 同花顺兜底；字段映射 + 单位换算正确."""
+        from http.client import RemoteDisconnected
+
+        def _raise(*a, **kw):  # noqa: ANN002, ANN003, ARG001
+            raise RemoteDisconnected("push2 down")
+
+        ths_df = self._ths_individual_df()
+        with patch("akshare.stock_individual_fund_flow_rank", side_effect=_raise):
+            with patch("akshare.stock_fund_flow_individual",
+                       return_value=ths_df) as ths_mock:
+                r = fetch_individual_flow("2026-05-07")
+
+        ths_mock.assert_called_once_with(symbol="即时")
+        assert r.error is None
+        assert "ths/stock_fund_flow_individual" in r.source
+        assert len(r.items) == 3
+        # 字段映射核对
+        first = r.items[0]
+        assert first["代码"] == "001393"  # int → zfill(6)
+        assert first["名称"] == "维通利"
+        assert first["今日涨跌幅"] == pytest.approx(297.20)
+        # 净额 '-6043.55万' = -0.604355 亿；存元（× 1e8）让上游 _yi() 通用
+        assert first["今日主力净流入-净额"] == pytest.approx(-0.604355 * 1e8, rel=1e-4)
+        # 流入资金 '23.26亿' → 23.26（辅助字段保留亿）
+        assert first["_ths_inflow_yi"] == pytest.approx(23.26)
+        assert first["_degraded_ths"] is True
+        # 第 3 行 '300750' 已是 6 位字符串；净额 '7.5亿' 存为 7.5e8 元
+        assert r.items[2]["代码"] == "300750"
+        assert r.items[2]["今日主力净流入-净额"] == pytest.approx(7.5 * 1e8)
+
+    def test_individual_flow_ths_skipped_for_non_today_window(self) -> None:
+        """THS 仅 indicator='今日' 可用；其它窗口直接 degraded."""
+        from http.client import RemoteDisconnected
+
+        def _raise(*a, **kw):  # noqa: ANN002, ANN003, ARG001
+            raise RemoteDisconnected("push2 down")
+
+        with patch("akshare.stock_individual_fund_flow_rank", side_effect=_raise):
+            with patch("akshare.stock_fund_flow_individual") as ths_mock:
+                r = fetch_individual_flow("2026-05-07", indicator="5日")
+
+        # THS 不应被调用（被 indicator='5日' 短路）
+        ths_mock.assert_not_called()
+        assert r.items == []
+        # source 标 degraded（含 unreachable 或 no_window）
+        src = r.source or ""
+        assert "unreachable" in src or "no_window" in src
+        # 一定不要假装拿到数据
+        assert "stock_fund_flow_individual" not in src or "no_window" in src
+
+    def test_sector_flow_falls_back_to_ths_when_east_and_sina_down(self) -> None:
+        """东财 + 新浪都断 → 同花顺兜底；行业资金流字段映射正确."""
+        from http.client import RemoteDisconnected
+
+        def _raise(*a, **kw):  # noqa: ANN002, ANN003, ARG001
+            raise RemoteDisconnected("push2 down")
+
+        ths_df = self._ths_industry_df()
+        with patch("akshare.stock_sector_fund_flow_rank", side_effect=_raise):
+            with patch("akshare.stock_sector_spot", side_effect=_raise):
+                with patch("akshare.stock_fund_flow_industry",
+                           return_value=ths_df) as ths_mock:
+                    r = fetch_sector_flow("2026-05-07", sector_type="行业资金流")
+
+        ths_mock.assert_called_once_with(symbol="即时")
+        assert r.error is None
+        assert "ths/stock_fund_flow_industry" in r.source
+        assert len(r.items) == 2
+        # 字段映射
+        first = r.items[0]
+        assert first["名称"] == "电机"
+        assert first["今日涨跌幅"] == pytest.approx(4.77)
+        # 11.6 亿 → 存元 11.6e8（上游 _yi 还原）
+        assert first["今日主力净流入-净额"] == pytest.approx(11.6 * 1e8)
+        assert first["_degraded_ths"] is True
+
+    def test_sector_flow_concept_uses_concept_ths_api(self) -> None:
+        """sector_type=概念资金流 → 调 stock_fund_flow_concept."""
+        from http.client import RemoteDisconnected
+
+        def _raise(*a, **kw):  # noqa: ANN002, ANN003, ARG001
+            raise RemoteDisconnected("push2 down")
+
+        ths_df = self._ths_industry_df()  # 字段结构相同
+        with patch("akshare.stock_sector_fund_flow_rank", side_effect=_raise):
+            with patch("akshare.stock_sector_spot", side_effect=_raise):
+                with patch("akshare.stock_fund_flow_concept",
+                           return_value=ths_df) as concept_mock:
+                    with patch("akshare.stock_fund_flow_industry") as industry_mock:
+                        r = fetch_sector_flow(
+                            "2026-05-07", sector_type="概念资金流",
+                        )
+
+        concept_mock.assert_called_once_with(symbol="即时")
+        industry_mock.assert_not_called()
+        assert "ths/stock_fund_flow_concept" in r.source
+        assert len(r.items) == 2
+
+    def test_sector_flow_skip_empty_sina_falls_through_to_ths(self) -> None:
+        """新浪源返回空 DataFrame → 跳过空结果，尝试 THS（skip_empty=True）."""
+        from http.client import RemoteDisconnected
+
+        def _raise(*a, **kw):  # noqa: ANN002, ANN003, ARG001
+            raise RemoteDisconnected("push2 down")
+
+        # Sina 返回空 DataFrame
+        empty_df = pd.DataFrame()
+        ths_df = self._ths_industry_df()
+        with patch("akshare.stock_sector_fund_flow_rank", side_effect=_raise):
+            with patch("akshare.stock_sector_spot", return_value=empty_df):
+                with patch("akshare.stock_fund_flow_industry",
+                           return_value=ths_df) as ths_mock:
+                    r = fetch_sector_flow("2026-05-07", sector_type="行业资金流")
+
+        ths_mock.assert_called_once()
+        assert "ths/stock_fund_flow_industry" in r.source
+        assert len(r.items) == 2
+
+
+# ---------------------------------------------------------------------- #
+# _parse_money_to_yi 单位换算
+# ---------------------------------------------------------------------- #
+class TestParseMoneyToYi:
+    @pytest.mark.parametrize("inp,expected", [
+        ("23.26亿", 23.26),
+        ("-6043.55万", -0.604355),
+        ("8.03亿", 8.03),
+        ("-8.03亿", -8.03),
+        ("12.3", 12.3 / 1e8),     # 无后缀（字符串路径）→ 元，需 /1e8 转亿
+        ("3877.00", 3877.0 / 1e8),  # 同花顺小额行实际示例
+        ("0.5万", 0.00005),
+        ("100万", 0.01),
+        ("0", 0.0),
+        ("0亿", 0.0),
+    ])
+    def test_basic_conversions(self, inp: str, expected: float) -> None:
+        from data.fund_flow_fetcher import _parse_money_to_yi
+
+        assert _parse_money_to_yi(inp) == pytest.approx(expected, rel=1e-6)
+
+    @pytest.mark.parametrize("inp", [None, "", "--", "nan", "None"])
+    def test_empty_returns_zero(self, inp: object) -> None:
+        from data.fund_flow_fetcher import _parse_money_to_yi
+
+        assert _parse_money_to_yi(inp) == 0.0
+
+    def test_invalid_string_returns_zero(self) -> None:
+        from data.fund_flow_fetcher import _parse_money_to_yi
+
+        assert _parse_money_to_yi("abc亿") == 0.0
+        assert _parse_money_to_yi("xyz") == 0.0
+
+    @pytest.mark.parametrize("inp,expected", [
+        (12.3, 12.3),
+        (-5, -5.0),
+        (0, 0.0),
+    ])
+    def test_numeric_passthrough(self, inp: float, expected: float) -> None:
+        from data.fund_flow_fetcher import _parse_money_to_yi
+
+        assert _parse_money_to_yi(inp) == pytest.approx(expected)
+
+    def test_nan_float_returns_zero(self) -> None:
+        from data.fund_flow_fetcher import _parse_money_to_yi
+
+        assert _parse_money_to_yi(float("nan")) == 0.0
+
+
+# ---------------------------------------------------------------------- #
+# with_fallback_chain（多档源 fallback）
+# ---------------------------------------------------------------------- #
+class TestWithFallbackChain:
+    def test_first_source_success(self) -> None:
+        from data.fallback import with_fallback_chain
+
+        out = with_fallback_chain(
+            sources=[
+                ("east", lambda: "east_data"),
+                ("sina", lambda: "sina_data"),
+            ],
+            label="t",
+        )
+        assert out == "east_data"
+
+    def test_first_fails_second_succeeds(self) -> None:
+        from data.fallback import with_fallback_chain
+
+        def boom() -> str:
+            raise ConnectionError("down")
+
+        out = with_fallback_chain(
+            sources=[
+                ("east", boom),
+                ("sina", lambda: "sina_data"),
+            ],
+            label="t",
+        )
+        assert out == "sina_data"
+
+    def test_all_fail_raises_last(self) -> None:
+        from data.fallback import with_fallback_chain
+
+        def boom1() -> None:
+            raise ConnectionError("east down")
+
+        def boom2() -> None:
+            raise ValueError("sina dead")
+
+        with pytest.raises(ValueError, match="sina dead"):
+            with_fallback_chain(
+                sources=[("east", boom1), ("sina", boom2)], label="t",
+            )
+
+    def test_skip_empty_falls_through(self) -> None:
+        """skip_empty=True：源返回 (empty_list, src) 也跳过."""
+        from data.fallback import with_fallback_chain
+
+        out = with_fallback_chain(
+            sources=[
+                ("east", lambda: ([], "east_src")),
+                ("ths", lambda: ([{"x": 1}], "ths_src")),
+            ],
+            label="t",
+            skip_empty=True,
+        )
+        assert out == ([{"x": 1}], "ths_src")
+
+    def test_skip_empty_returns_last_empty_if_all_empty(self) -> None:
+        """所有源都返回空 → 返回最后一个空结果（不 raise）."""
+        from data.fallback import with_fallback_chain
+
+        out = with_fallback_chain(
+            sources=[
+                ("east", lambda: ([], "east_src")),
+                ("sina", lambda: ([], "sina_src")),
+            ],
+            label="t",
+            skip_empty=True,
+        )
+        assert out == ([], "sina_src")
+
+    def test_empty_sources_raises(self) -> None:
+        from data.fallback import with_fallback_chain
+
+        with pytest.raises(ValueError, match="sources 不能为空"):
+            with_fallback_chain(sources=[], label="t")
 
 
 # ---------------------------------------------------------------------- #
