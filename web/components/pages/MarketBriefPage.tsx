@@ -29,6 +29,8 @@ import { Frame } from "@/components/domain/Frame";
 import { KPI, KPIStrip } from "@/components/domain/KPI";
 import { PageHeader } from "@/components/domain/PageHeader";
 import { StockLink } from "@/components/domain/StockLink";
+import { Tabs } from "@/components/domain/Tabs";
+import { TabPanel } from "@/components/ui/TabPanel";
 import {
   EmptyState,
   ErrorBanner,
@@ -785,33 +787,20 @@ function AISummarySection({
   generateError: string | null;
   aiStatus: string | null;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const hasContent = !!data.ai_summary_md?.trim();
 
   return (
-    <Frame title="AI 综合判断" className="mt-5">
-      <div className="px-3 pb-3 space-y-2">
-        <div className="flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={() => setExpanded((v) => !v)}
-            className="flex items-center justify-between gap-2 py-2 text-[12.5px] text-ink-primary hover:text-accent transition-colors flex-1 min-w-0"
-            aria-expanded={expanded}
-          >
-            <span className="flex items-center gap-2">
-              {expanded ? (
-                <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.5} />
-              ) : (
-                <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />
-              )}
-              <span>{hasContent ? "查看 AI 分析" : "AI 分析尚未生成"}</span>
-            </span>
-            <span className="mono text-[10px] text-ink-tertiary">
-              {hasContent ? "MARKDOWN" : "PENDING"}
-            </span>
-          </button>
+    <Frame
+      title="AI 综合判断"
+      meta={hasContent ? "MARKDOWN" : "PENDING"}
+    >
+      <div className="px-3 pb-3 space-y-3">
+        <div className="flex items-center justify-between gap-3 py-2 border-b border-line-subtle">
+          <div className="text-[12px] text-ink-tertiary">
+            基于本日所有数据（指数 / 涨跌停 / 龙虎榜 / 板块 / 资金流 / 自选持仓 / 头条新闻）一次性出 AI 解读，~10-20s。
+          </div>
           <Button
-            variant="ghost"
+            variant="primary"
             leftIcon={
               <RefreshCw
                 strokeWidth={2}
@@ -821,7 +810,7 @@ function AISummarySection({
             onClick={onGenerate}
             disabled={isGenerating}
           >
-            {isGenerating ? "生成中…" : hasContent ? "重新生成 AI" : "生成 AI 综合判断"}
+            {isGenerating ? "生成中…" : hasContent ? "重新生成" : "生成 AI 综合判断"}
           </Button>
         </div>
         {generateError && (
@@ -834,17 +823,15 @@ function AISummarySection({
             ⚠ AI 段状态：{aiStatus}
           </div>
         )}
-        {expanded && (
-          <div className="mt-2 pt-3 border-t border-line-subtle">
-            {hasContent ? (
-              <Markdown>{data.ai_summary_md}</Markdown>
-            ) : (
-              <EmptyState
-                title="AI 分析尚未生成"
-                description="点击右上『生成 AI 综合判断』，或等待盘后聚合任务（M4）自动产出"
-              />
-            )}
+        {hasContent ? (
+          <div className="pt-2">
+            <Markdown>{data.ai_summary_md}</Markdown>
           </div>
+        ) : (
+          <EmptyState
+            title="AI 综合判断尚未生成"
+            description="点击右上『生成 AI 综合判断』即可，或等待盘后聚合任务（M4）自动产出"
+          />
         )}
       </div>
     </Frame>
@@ -855,8 +842,11 @@ function AISummarySection({
 // 主页面
 // ─────────────────────────────────────────────────────────── //
 
+type BriefSubTab = "overview" | "ai";
+
 export default function MarketBriefPage() {
   const queryClient = useQueryClient();
+  const [briefTab, setBriefTab] = useState<BriefSubTab>("overview");
   const router = useRouter();
   const searchParams = useSearchParams();
   const [useMockFallback, setUseMockFallback] = useState(false);
@@ -1106,40 +1096,62 @@ export default function MarketBriefPage() {
       )}
 
       {data && (
-        <div className="space-y-5">
+        <div className="space-y-4">
           {fallback && (
             <div className="px-3 py-2 bg-warn/10 border border-warn/40 mono text-[11px] text-warn">
               当前显示 dev mock 数据，后端 /api/market-brief 未就绪。
             </div>
           )}
-          <MarketBriefKPI data={data} />
-          {!isHistoryView && <TrendSparklines days={7} />}
-          {data.risk_warnings.length > 0 && (
-            <Frame title="风险提示">
-              <ul className="px-3 pb-3 space-y-1">
-                {data.risk_warnings.map((rw, i) => (
-                  <li
-                    key={`brief-rw-${i}-${String(rw).slice(0, 24)}`}
-                    className="text-[12px] text-warn flex gap-2"
-                  >
-                    <span className="text-ink-tertiary mono">·</span>
-                    <span>{rw}</span>
-                  </li>
-                ))}
-              </ul>
-            </Frame>
-          )}
-          <ThemesAndFlowsSection data={data} />
-          <ZTAndLHBSection data={data} />
-          <AISummarySection
-            data={data}
-            onGenerate={() => generateAi.mutate()}
-            isGenerating={generateAi.isPending}
-            generateError={
-              generateAi.error ? (generateAi.error as Error).message : null
-            }
-            aiStatus={data.sources_status?.ai_summary ?? null}
+
+          <Tabs
+            active={briefTab}
+            onChange={(id) => setBriefTab(id as BriefSubTab)}
+            tabs={[
+              { id: "overview", label: "市场速览" },
+              {
+                id: "ai",
+                label: data.ai_summary_md?.trim()
+                  ? "AI 综合判断"
+                  : "AI 综合判断 ·待生成",
+              },
+            ]}
           />
+
+          <TabPanel active={briefTab === "overview"}>
+            <div className="space-y-5">
+              <MarketBriefKPI data={data} />
+              {!isHistoryView && <TrendSparklines days={7} />}
+              {data.risk_warnings.length > 0 && (
+                <Frame title="风险提示">
+                  <ul className="px-3 pb-3 space-y-1">
+                    {data.risk_warnings.map((rw, i) => (
+                      <li
+                        key={`brief-rw-${i}-${String(rw).slice(0, 24)}`}
+                        className="text-[12px] text-warn flex gap-2"
+                      >
+                        <span className="text-ink-tertiary mono">·</span>
+                        <span>{rw}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </Frame>
+              )}
+              <ThemesAndFlowsSection data={data} />
+              <ZTAndLHBSection data={data} />
+            </div>
+          </TabPanel>
+
+          <TabPanel active={briefTab === "ai"}>
+            <AISummarySection
+              data={data}
+              onGenerate={() => generateAi.mutate()}
+              isGenerating={generateAi.isPending}
+              generateError={
+                generateAi.error ? (generateAi.error as Error).message : null
+              }
+              aiStatus={data.sources_status?.ai_summary ?? null}
+            />
+          </TabPanel>
         </div>
       )}
     </div>
