@@ -19,6 +19,7 @@ import type {
   LHBStockItem,
   LianbanLadderItem,
   MarketBriefSnapshot,
+  NewsItem,
   WatchObservationItem,
   ZTStock,
 } from "@/lib/types";
