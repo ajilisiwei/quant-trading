@@ -148,7 +148,12 @@ def get_recent(
 )
 def regenerate(
     date: str | None = Query(default=None, description="目标日期 YYYY-MM-DD；默认今日"),
-    enrich_top_n: int = Query(default=0, ge=0, le=100),
+    enrich_top_n: int = Query(
+        default=20, ge=0, le=100,
+        description="对净买额 Top N 调单股营业部明细 enrich 以识别知名席位"
+        "（深股通/机构专用/章盟主 等）。0 = 跳过（快但『知名席位』栏会空）；"
+        "20 ≈ 5-20s，默认开启保证席位列非空。",
+    ),
     include_ai: bool = Query(
         default=False,
         description="是否同步生成 AI 综合判断（耗 token；默认 false）",
