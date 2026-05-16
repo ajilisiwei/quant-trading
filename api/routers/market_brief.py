@@ -60,6 +60,36 @@ def _snapshot_payload(snap: MarketBriefSnapshot) -> dict[str, Any]:
     return snap.model_dump(mode="json")
 
 
+def _enrich_ai_summary(snap: MarketBriefSnapshot) -> MarketBriefSnapshot:
+    """Run sentiment + risk_warnings + LLM ai_summary_md in-place on ``snap``.
+
+    Fail-open per stage: any exception is logged and stamped onto
+    ``snap.sources_status`` so the UI can surface the partial degradation
+    instead of dropping the whole response.
+    """
+    # 情绪 + 风险规则（纯函数，几乎不可能失败；但仍兜底以防 schema 漂移）
+    try:
+        from analytics.sentiment import compute_risk_warnings, compute_sentiment
+
+        snap.sentiment = compute_sentiment(snap)
+        snap.risk_warnings = compute_risk_warnings(snap)
+        snap.sources_status["sentiment"] = "ok"
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("compute_sentiment / risk_warnings 失败: %s", exc)
+        snap.sources_status["sentiment"] = f"error: {exc}"
+
+    # LLM ai_summary_md（成本 + 网络敏感；任何异常都不能拖垮 /today）
+    try:
+        from analytics.market_brief_llm import generate_ai_summary
+
+        snap.ai_summary_md = generate_ai_summary(snap)
+        snap.sources_status["ai_summary"] = "ok" if snap.ai_summary_md.strip() else "empty"
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("generate_ai_summary 失败: %s", exc)
+        snap.sources_status["ai_summary"] = f"error: {exc}"
+    return snap
+
+
 # ---------------------------------------------------------------------- #
 # GET /today
 # ---------------------------------------------------------------------- #
@@ -68,7 +98,12 @@ def _snapshot_payload(snap: MarketBriefSnapshot) -> dict[str, Any]:
     response_model=Envelope,
     summary="当日市场速览（缓存命中走 JSON，不命中实时 build）",
 )
-def get_today() -> Envelope:
+def get_today(
+    include_ai: bool = Query(
+        default=False,
+        description="是否同步生成 AI 综合判断（耗 token；默认 false）",
+    ),
+) -> Envelope:
     today = clock_today()
     snap = mb.load_snapshot(today)
     if snap is None:
@@ -78,6 +113,12 @@ def get_today() -> Envelope:
             mb.save_snapshot(snap)
         except Exception as exc:  # noqa: BLE001
             logger.warning("save_snapshot 失败（不影响响应）: %s", exc)
+    if include_ai and not (snap.ai_summary_md or "").strip():
+        snap = _enrich_ai_summary(snap)
+        try:
+            mb.save_snapshot(snap)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("save_snapshot (ai) 失败: %s", exc)
     return success(_snapshot_payload(snap))
 
 
@@ -108,19 +149,66 @@ def get_recent(
 def regenerate(
     date: str | None = Query(default=None, description="目标日期 YYYY-MM-DD；默认今日"),
     enrich_top_n: int = Query(default=0, ge=0, le=100),
+    include_ai: bool = Query(
+        default=False,
+        description="是否同步生成 AI 综合判断（耗 token；默认 false）",
+    ),
 ) -> Envelope:
     target = _parse_date(date) if date else clock_today()
-    logger.info("regenerate market_brief date=%s enrich_top_n=%d", target, enrich_top_n)
+    logger.info(
+        "regenerate market_brief date=%s enrich_top_n=%d include_ai=%s",
+        target, enrich_top_n, include_ai,
+    )
     try:
         snap = mb.build_market_snapshot(
             target, enrich_top_n=enrich_top_n, force_refresh=True,
         )
+        if include_ai:
+            snap = _enrich_ai_summary(snap)
         mb.save_snapshot(snap)
     except Exception as exc:  # noqa: BLE001
         raise APIError(
             f"重新生成 snapshot 失败: {exc}",
             code=Code.INTERNAL_ERROR,
         ) from exc
+    return success(_snapshot_payload(snap))
+
+
+# ---------------------------------------------------------------------- #
+# POST /{date}/ai-summary  独立 LLM 段（不重跑数据聚合）
+# ---------------------------------------------------------------------- #
+@router.post(
+    "/today/ai-summary",
+    response_model=Envelope,
+    summary="为今日已聚合的 snapshot 单独生成 AI 综合判断（不重跑数据）",
+)
+def regenerate_today_ai_summary() -> Envelope:
+    target = clock_today()
+    return _regenerate_ai_for(target)
+
+
+@router.post(
+    "/{date}/ai-summary",
+    response_model=Envelope,
+    summary="为指定日 snapshot 单独生成 AI 综合判断（不重跑数据）",
+)
+def regenerate_ai_summary(date: str) -> Envelope:
+    target = _parse_date(date)
+    return _regenerate_ai_for(target)
+
+
+def _regenerate_ai_for(target: _date) -> Envelope:
+    snap = mb.load_snapshot(target)
+    if snap is None:
+        raise APIError(
+            f"market_brief {target.isoformat()} 不存在；请先 regenerate 数据段",
+            code=Code.NOT_FOUND,
+        )
+    snap = _enrich_ai_summary(snap)
+    try:
+        mb.save_snapshot(snap)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("save_snapshot (ai-only) 失败: %s", exc)
     return success(_snapshot_payload(snap))
 
 

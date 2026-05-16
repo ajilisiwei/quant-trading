@@ -285,12 +285,19 @@ def _build_lhb_section(
             cached = load_lhb_day(target_iso)
             if cached.items:
                 lhb = cached
+                lhb.data_as_of = target_iso
                 status["lhb"] = "cached"
             else:
-                lhb = fetch_lhb_day(target_iso, enrich_top_n=enrich_top_n)
+                lhb = fetch_lhb_day(
+                    target_iso, enrich_top_n=enrich_top_n,
+                    fallback_to_last_trading=True,
+                )
                 status["lhb"] = "ok" if lhb.error is None else f"error: {lhb.error}"
         else:
-            lhb = fetch_lhb_day(target_iso, enrich_top_n=enrich_top_n)
+            lhb = fetch_lhb_day(
+                target_iso, enrich_top_n=enrich_top_n,
+                fallback_to_last_trading=True,
+            )
             status["lhb"] = "ok" if lhb.error is None else f"error: {lhb.error}"
     except Exception as exc:  # noqa: BLE001
         status["lhb"] = f"error: {exc}"
@@ -301,6 +308,11 @@ def _build_lhb_section(
         top = [_lhb_item_to_model(it) for it in top_net_buy(lhb, n=10)]
         famous = [_lhb_item_to_model(it) for it in famous_seat_active_today(lhb)]
         inst = institution_net_position(lhb)
+        # data_as_of 标注：fallback 命中前一交易日时附说明（前端 Frame meta 显示）
+        data_as_of = lhb.data_as_of or target_iso
+        if data_as_of != target_iso:
+            data_as_of = f"{data_as_of} (来自上一交易日)"
+            status["lhb"] = f"ok (fallback to {lhb.data_as_of})"
         view = LHBView(
             total=len(lhb.items),
             famous_seat_count=lhb.famous_seat_count,
@@ -308,6 +320,7 @@ def _build_lhb_section(
             institution_net_sell_yi=(_yi(inst.get("institution_net_sell")) or 0.0),
             top_net_buy=top,
             famous_seat_active=famous,
+            data_as_of=data_as_of,
         )
     except Exception as exc:  # noqa: BLE001
         status["lhb"] = f"transform_error: {exc}"
@@ -518,11 +531,47 @@ def _build_fund_flow_section(
 # ---------------------------------------------------------------------- #
 # 行业 / 概念实时涨跌（akshare 实时接口）
 # ---------------------------------------------------------------------- #
+def _resolve_leader_code(leader_name: str | None) -> str | None:
+    """领涨股名 → 6 位 code（用 ``data.stock_names`` 全市场反查）.
+
+    AKShare 板块接口只给『领涨股票』中文名，缺 code；前端要跳 K 线就必须
+    自带 code。这里走 stock_names 的 24h 缓存映射，失败 / 找不到 → None
+    （前端 StockLink 看到 None 自动退化为纯文本）。
+    """
+    if not leader_name:
+        return None
+    try:
+        from data.stock_names import get_name_map
+
+        name_map = get_name_map()
+        if not name_map:
+            return None
+        # 反向索引；重名时取第一个（A 股重名极少）
+        for code, name in name_map.items():
+            if name == leader_name:
+                return code
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("resolve_leader_code(%s) 失败: %s", leader_name, exc)
+    return None
+
+
 def _board_row_to_model(row: dict[str, Any]) -> BoardItem:
+    leader_name = (
+        str(row.get("领涨股票") or row.get("领涨股"))
+        if row.get("领涨股票") or row.get("领涨股")
+        else None
+    )
+    # row 里若已被 fetcher 提前填好 code，则直接采纳；否则反查 stock_names
+    leader_code = (
+        str(row.get("领涨股票-代码") or row.get("领涨股-代码"))
+        if row.get("领涨股票-代码") or row.get("领涨股-代码")
+        else _resolve_leader_code(leader_name)
+    )
     return BoardItem(
         name=str(row.get("板块名称") or row.get("名称") or ""),
         change_pct=_to_float(row.get("涨跌幅")),
-        leader_stock=(str(row.get("领涨股票") or row.get("领涨股")) if row.get("领涨股票") or row.get("领涨股") else None),
+        leader_stock=leader_name,
+        leader_code=leader_code,
         leader_change_pct=_to_float(row.get("领涨股票-涨跌幅") or row.get("领涨股-涨跌幅")),
         up_count=_to_int(row.get("上涨家数"), 0) or None,
         down_count=_to_int(row.get("下跌家数"), 0) or None,

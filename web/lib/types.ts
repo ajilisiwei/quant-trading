@@ -1071,6 +1071,8 @@ export interface BoardItem {
   name: string;
   change_pct: number | null;
   leader_stock: string | null;
+  /** 领涨股 6 位代码（用于跳 K 线）；AKShare 不直接给，后端反查 stock_names */
+  leader_code: string | null;
   leader_change_pct: number | null;
   up_count: number | null;
   down_count: number | null;
@@ -1130,6 +1132,8 @@ export interface LHBView {
   institution_net_sell_yi: number;
   top_net_buy: LHBStockItem[];
   famous_seat_active: LHBStockItem[];
+  /** 实际命中的数据日期；非交易日 fallback 时含 "来自上一交易日" 后缀 */
+  data_as_of: string | null;
 }
 
 /** 自选 / 持仓股当日观察 */

@@ -99,6 +99,7 @@ class BoardItem(BaseModel):
     name: str
     change_pct: float | None = None
     leader_stock: str | None = None
+    leader_code: str | None = None        # AKShare 不直接给，需 name→code 反查
     leader_change_pct: float | None = None
     up_count: int | None = None
     down_count: int | None = None
@@ -161,6 +162,9 @@ class LHBView(BaseModel):
     institution_net_sell_yi: float = 0.0
     top_net_buy: list[LHBStockItem] = Field(default_factory=list)
     famous_seat_active: list[LHBStockItem] = Field(default_factory=list)
+    # 实际命中的数据日期；非交易日 fallback 时与 snapshot.date 不同。
+    # 形如 "2026-05-15"，或 "2026-05-15 (来自上一交易日)"。
+    data_as_of: str | None = None
 
 
 # ---------------------------------------------------------------------- #

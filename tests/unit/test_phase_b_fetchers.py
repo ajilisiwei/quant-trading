@@ -843,3 +843,78 @@ class TestRealSeatsYAML:
         )
         assert zhang is not None
         assert zhang.type == "游资"
+
+
+# ---------------------------------------------------------------------- #
+# Fix 3 · fetch_lhb_day fallback_to_last_trading
+# ---------------------------------------------------------------------- #
+class TestLHBFallback:
+    def test_fallback_disabled_returns_empty_on_weekend(self) -> None:
+        """周末 + fallback 关闭 → 空结果，data_as_of == 请求日."""
+        with patch("akshare.stock_lhb_detail_em", return_value=None):
+            r = fetch_lhb_day("2026-05-16")  # Saturday
+        assert r.items == []
+        assert r.error is None
+        assert r.data_as_of == "2026-05-16"
+
+    def test_fallback_enabled_walks_back_to_friday(self) -> None:
+        """周六请求 + fallback 启用 → 回退到周五（最近一交易日）."""
+        df_fri = pd.DataFrame([
+            {
+                "代码": "600506", "名称": "统一股份",
+                "上榜日": "2026-05-15", "解读": "—",
+                "龙虎榜净买额": 1.5e8, "上榜原因": "日涨幅偏离值达 7%",
+            },
+        ])
+
+        def _stub_em(start_date: str, end_date: str) -> pd.DataFrame | None:
+            # 周六（20260516）空；周五（20260515）有数据
+            if start_date == "20260515":
+                return df_fri
+            return None
+
+        with patch("akshare.stock_lhb_detail_em", side_effect=_stub_em):
+            r = fetch_lhb_day(
+                "2026-05-16",
+                fallback_to_last_trading=True,
+                fallback_max_days=5,
+            )
+        # date 保留原请求日；data_as_of 标实际数据日期
+        assert r.date == "2026-05-16"
+        assert r.data_as_of == "2026-05-15"
+        assert len(r.items) == 1
+        assert r.items[0]["代码"] == "600506"
+
+    def test_fallback_max_days_exhausted_returns_empty(self) -> None:
+        """所有 fallback 天都空 → 返回空结果，date_as_of == 请求日."""
+        with patch("akshare.stock_lhb_detail_em", return_value=None):
+            r = fetch_lhb_day(
+                "2026-05-16",
+                fallback_to_last_trading=True,
+                fallback_max_days=3,
+            )
+        assert r.items == []
+        assert r.data_as_of == "2026-05-16"
+
+    def test_fallback_skips_holidays(self) -> None:
+        """fallback 跳过法定假日 / 周末，只挑交易日."""
+        df_thu = pd.DataFrame([
+            {"代码": "600519", "名称": "贵州茅台", "龙虎榜净买额": 5e8,
+             "上榜原因": "—", "解读": "—"},
+        ])
+
+        def _stub_em(start_date: str, end_date: str) -> pd.DataFrame | None:
+            # 仅周四（20260514）有数据；周五（20260515）空
+            if start_date == "20260514":
+                return df_thu
+            return None
+
+        with patch("akshare.stock_lhb_detail_em", side_effect=_stub_em):
+            r = fetch_lhb_day(
+                "2026-05-17",  # Sunday
+                fallback_to_last_trading=True,
+                fallback_max_days=5,
+            )
+        # 应该回退跳过周日/周六/空周五 → 命中周四
+        assert r.data_as_of == "2026-05-14"
+        assert len(r.items) == 1

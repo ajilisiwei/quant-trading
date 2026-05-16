@@ -263,7 +263,19 @@ function BoardTable({ items, kind }: { items: BoardItem[]; kind: "gain" | "loss"
                 <ChangePct value={it.change_pct} />
               </td>
               <td className="px-3 py-1.5 text-ink-secondary">
-                {it.leader_stock ?? "—"}
+                {it.leader_stock ? (
+                  it.leader_code ? (
+                    <StockLink
+                      code={it.leader_code}
+                      name={it.leader_stock}
+                      show="name"
+                    />
+                  ) : (
+                    it.leader_stock
+                  )
+                ) : (
+                  "—"
+                )}
               </td>
               <td className="px-3 py-1.5 text-right">
                 <ChangePct value={it.leader_change_pct} />
@@ -737,10 +749,16 @@ function ZTAndLHBSection({ data }: { data: MarketBriefSnapshot }) {
         <LianbanLadder items={data.zt_pool.ladder} />
       </Frame>
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-        <Frame title="龙虎榜 · 净买额 Top">
+        <Frame
+          title="龙虎榜 · 净买额 Top"
+          meta={data.lhb.data_as_of ?? undefined}
+        >
           <LHBTable items={data.lhb.top_net_buy} />
         </Frame>
-        <Frame title="龙虎榜 · 知名席位">
+        <Frame
+          title="龙虎榜 · 知名席位"
+          meta={data.lhb.data_as_of ?? undefined}
+        >
           <LHBTable items={data.lhb.famous_seat_active} />
         </Frame>
         <Frame title="涨停行业分布 Top 5">
@@ -754,31 +772,68 @@ function ZTAndLHBSection({ data }: { data: MarketBriefSnapshot }) {
   );
 }
 
-function AISummarySection({ data }: { data: MarketBriefSnapshot }) {
+function AISummarySection({
+  data,
+  onGenerate,
+  isGenerating,
+  generateError,
+  aiStatus,
+}: {
+  data: MarketBriefSnapshot;
+  onGenerate: () => void;
+  isGenerating: boolean;
+  generateError: string | null;
+  aiStatus: string | null;
+}) {
   const [expanded, setExpanded] = useState(false);
   const hasContent = !!data.ai_summary_md?.trim();
 
   return (
     <Frame title="AI 综合判断" className="mt-5">
-      <div className="px-3 pb-3">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="w-full flex items-center justify-between gap-2 py-2 text-[12.5px] text-ink-primary hover:text-accent transition-colors"
-          aria-expanded={expanded}
-        >
-          <span className="flex items-center gap-2">
-            {expanded ? (
-              <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.5} />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />
-            )}
-            <span>{hasContent ? "查看 AI 分析" : "AI 分析尚未生成"}</span>
-          </span>
-          <span className="mono text-[10px] text-ink-tertiary">
-            {hasContent ? "MARKDOWN" : "PENDING"}
-          </span>
-        </button>
+      <div className="px-3 pb-3 space-y-2">
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="flex items-center justify-between gap-2 py-2 text-[12.5px] text-ink-primary hover:text-accent transition-colors flex-1 min-w-0"
+            aria-expanded={expanded}
+          >
+            <span className="flex items-center gap-2">
+              {expanded ? (
+                <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.5} />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+              )}
+              <span>{hasContent ? "查看 AI 分析" : "AI 分析尚未生成"}</span>
+            </span>
+            <span className="mono text-[10px] text-ink-tertiary">
+              {hasContent ? "MARKDOWN" : "PENDING"}
+            </span>
+          </button>
+          <Button
+            variant="ghost"
+            leftIcon={
+              <RefreshCw
+                strokeWidth={2}
+                className={isGenerating ? "animate-spin" : undefined}
+              />
+            }
+            onClick={onGenerate}
+            disabled={isGenerating}
+          >
+            {isGenerating ? "生成中…" : hasContent ? "重新生成 AI" : "生成 AI 综合判断"}
+          </Button>
+        </div>
+        {generateError && (
+          <div className="px-2 py-1.5 bg-down/5 border border-down/30 mono text-[11px] text-down">
+            ⚠ AI 生成失败：{generateError}
+          </div>
+        )}
+        {aiStatus && aiStatus.startsWith("error") && (
+          <div className="px-2 py-1.5 bg-warn/10 border border-warn/30 mono text-[11px] text-warn">
+            ⚠ AI 段状态：{aiStatus}
+          </div>
+        )}
         {expanded && (
           <div className="mt-2 pt-3 border-t border-line-subtle">
             {hasContent ? (
@@ -786,7 +841,7 @@ function AISummarySection({ data }: { data: MarketBriefSnapshot }) {
             ) : (
               <EmptyState
                 title="AI 分析尚未生成"
-                description="盘后聚合任务（M4）会自动产出综合判断；当前未生成"
+                description="点击右上『生成 AI 综合判断』，或等待盘后聚合任务（M4）自动产出"
               />
             )}
           </div>
@@ -831,6 +886,19 @@ export default function MarketBriefPage() {
         }`,
         { method: "POST" },
       ),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["market-brief"] });
+    },
+  });
+
+  // AI 综合判断：手动触发（不重跑数据，仅跑 sentiment + LLM）
+  const generateAi = useMutation({
+    mutationFn: async () => {
+      const path = isHistoryView
+        ? `/api/market-brief/${dateParam}/ai-summary`
+        : `/api/market-brief/today/ai-summary`;
+      return api<MarketBriefSnapshot>(path, { method: "POST" });
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["market-brief"] });
     },
@@ -1063,7 +1131,15 @@ export default function MarketBriefPage() {
           )}
           <ThemesAndFlowsSection data={data} />
           <ZTAndLHBSection data={data} />
-          <AISummarySection data={data} />
+          <AISummarySection
+            data={data}
+            onGenerate={() => generateAi.mutate()}
+            isGenerating={generateAi.isPending}
+            generateError={
+              generateAi.error ? (generateAi.error as Error).message : null
+            }
+            aiStatus={data.sources_status?.ai_summary ?? null}
+          />
         </div>
       )}
     </div>

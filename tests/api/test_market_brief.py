@@ -102,7 +102,9 @@ def stub_zt_pool(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 def stub_lhb(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     state: dict[str, Any] = {"calls": []}
 
-    def _fake_fetch(d: Any, *, enrich_top_n: int = 0) -> LHBDay:
+    def _fake_fetch(
+        d: Any, *, enrich_top_n: int = 0, **_: Any,
+    ) -> LHBDay:
         state["calls"].append((d, enrich_top_n))
         return LHBDay(
             date=str(d),
@@ -615,6 +617,124 @@ class TestAPI:
     ) -> None:
         resp = client.get("/api/market-brief/today")
         assert resp.status_code == 401
+
+    # ------------------------------------------------------------------ #
+    # 新增 · include_ai 同步生成 AI summary（Fix 1）
+    # ------------------------------------------------------------------ #
+    def test_get_today_with_include_ai_triggers_llm(
+        self,
+        client: TestClient, auth_headers: dict[str, str],
+        isolated_api_market_brief_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """``GET /today?include_ai=true`` 命中现有 snapshot → 调 LLM 填 ai_summary_md."""
+        today = date.today()
+        _write_fixture_snapshot(isolated_api_market_brief_dir, today, zt_count=10)
+
+        from api.routers import market_brief as api_mod
+
+        monkeypatch.setattr(
+            api_mod, "_enrich_ai_summary",
+            lambda snap: snap.model_copy(update={"ai_summary_md": "## 由 AI 生成"}),
+        )
+
+        resp = client.get(
+            "/api/market-brief/today?include_ai=true", headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["data"]["ai_summary_md"] == "## 由 AI 生成"
+
+    def test_regenerate_include_ai(
+        self,
+        client: TestClient, auth_headers: dict[str, str],
+        isolated_api_market_brief_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """``POST /regenerate?include_ai=true`` 同步生成 AI 段."""
+        def _fake_build(target_date: Any, **kw: Any) -> MarketBriefSnapshot:
+            return MarketBriefSnapshot(
+                date=date(2026, 4, 30),
+                captured_at=datetime.now(),
+                market_breadth=MarketBreadth(zt_count=12),
+            )
+
+        from api.routers import market_brief as api_mod
+
+        monkeypatch.setattr(api_mod.mb, "build_market_snapshot", _fake_build)
+        monkeypatch.setattr(
+            api_mod, "_enrich_ai_summary",
+            lambda snap: snap.model_copy(update={"ai_summary_md": "AI OK"}),
+        )
+
+        resp = client.post(
+            "/api/market-brief/regenerate?date=2026-04-30&include_ai=true",
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        assert resp.json()["data"]["ai_summary_md"] == "AI OK"
+
+    def test_post_today_ai_summary_endpoint(
+        self,
+        client: TestClient, auth_headers: dict[str, str],
+        isolated_api_market_brief_dir: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """``POST /today/ai-summary`` 单独跑 AI 段（不重跑数据）."""
+        today = date.today()
+        _write_fixture_snapshot(isolated_api_market_brief_dir, today, zt_count=8)
+
+        from api.routers import market_brief as api_mod
+        monkeypatch.setattr(
+            api_mod, "_enrich_ai_summary",
+            lambda snap: snap.model_copy(update={"ai_summary_md": "今日 AI"}),
+        )
+
+        resp = client.post(
+            "/api/market-brief/today/ai-summary", headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        assert resp.json()["data"]["ai_summary_md"] == "今日 AI"
+
+    def test_post_dated_ai_summary_404_when_missing(
+        self,
+        client: TestClient, auth_headers: dict[str, str],
+        isolated_api_market_brief_dir: Path,
+    ) -> None:
+        resp = client.post(
+            "/api/market-brief/2030-01-01/ai-summary", headers=auth_headers,
+        )
+        assert resp.status_code == 404
+
+    # ------------------------------------------------------------------ #
+    # 新增 · BoardItem.leader_code（Fix 2）
+    # ------------------------------------------------------------------ #
+    def test_build_snapshot_includes_leader_code(
+        self,
+        stub_zt_pool: dict[str, Any],
+        stub_lhb: dict[str, Any],
+        stub_fund_flow: dict[str, Any],
+        stub_akshare_realtime: None,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """行业 / 概念榜 leader_code 字段应该被反查填上."""
+        # 打桩 name→code 反向 map
+        from data import stock_names
+
+        monkeypatch.setattr(
+            stock_names, "get_name_map",
+            lambda: {
+                "688981": "中芯国际",
+                "300059": "东方财富",
+            },
+        )
+        # 同时 patch analytics 命名空间里的引用（如果有 from import）
+        snap = mb.build_market_snapshot(date(2026, 5, 2), enrich_top_n=0)
+        assert snap.industry_top_gain[0].name == "半导体"
+        assert snap.industry_top_gain[0].leader_stock == "中芯国际"
+        assert snap.industry_top_gain[0].leader_code == "688981"
+        # concept_top_gain 同理
+        assert snap.concept_top_gain[0].leader_code == "300059"
 
 
 # ====================================================================== #

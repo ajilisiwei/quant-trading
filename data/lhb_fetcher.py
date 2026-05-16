@@ -57,11 +57,14 @@ class LHBSeat:
 class LHBDay:
     """单日龙虎榜全表."""
 
-    date: str               # ISO YYYY-MM-DD
+    date: str               # ISO YYYY-MM-DD（请求的目标日）
     items: list[dict[str, Any]] = field(default_factory=list)
     famous_seat_count: int = 0      # 含知名席位的上榜记录数
     source: str = "akshare/stock_lhb_detail_em"
     error: str | None = None
+    # 实际命中的数据日期；fallback 启用且命中前一交易日时与 ``date`` 不同。
+    # 上层（market_brief snapshot）用它给前端展示 "数据日期"。
+    data_as_of: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -71,6 +74,7 @@ class LHBDay:
             "items": self.items,
             "source": self.source,
             "error": self.error,
+            "data_as_of": self.data_as_of,
         }
 
 
@@ -212,7 +216,13 @@ def _enrich_seats_from_stock_detail(
 # ---------------------------------------------------------------------- #
 # Fetcher
 # ---------------------------------------------------------------------- #
-def fetch_lhb_day(d: date | str | None = None, *, enrich_top_n: int = 0) -> LHBDay:
+def fetch_lhb_day(
+    d: date | str | None = None,
+    *,
+    enrich_top_n: int = 0,
+    fallback_to_last_trading: bool = False,
+    fallback_max_days: int = 5,
+) -> LHBDay:
     """当日龙虎榜.
 
     返回字段（已确认 akshare 1.18.59）::
@@ -220,10 +230,56 @@ def fetch_lhb_day(d: date | str | None = None, *, enrich_top_n: int = 0) -> LHBD
         龙虎榜净买额 / 龙虎榜买入额 / 龙虎榜卖出额 / 龙虎榜成交额 /
         市场总成交额 / 净买额占总成交比 / 成交额占总成交比 / 换手率 /
         流通市值 / 上榜原因 / 上榜后1日 / 上榜后2日 / 上榜后5日 / 上榜后10日
+
+    :param fallback_to_last_trading: 若目标日非交易日 / 当日 17:30 前 lhb
+        尚未发布 → 自动向前回退最多 ``fallback_max_days`` 天找最近一个非
+        空交易日。命中后 ``out.date`` 保留原请求日，``out.data_as_of`` 标
+        实际数据日期。
     """
     iso = _iso_date(d)
-    yyyymmdd = _normalize_date(d)
-    out = LHBDay(date=iso)
+    out = _fetch_lhb_for_iso(iso, enrich_top_n=enrich_top_n)
+    out.date = iso  # 保留请求日
+
+    # 启用 fallback 且当前结果为空（非交易日 / 盘前 / 真错误均回退）
+    if fallback_to_last_trading and not out.items and not out.error:
+        from datetime import date as _date_cls, datetime as _dt, timedelta
+
+        # 解析回退起点
+        try:
+            cursor = _dt.strptime(iso, "%Y-%m-%d").date()
+        except ValueError:
+            return out
+
+        try:
+            from markets.calendar import AShareCalendar
+            cal = AShareCalendar()
+            is_trading = cal.is_trading_day
+        except Exception:  # noqa: BLE001
+            # 极端兜底：只过滤周末
+            def is_trading(x: _date_cls) -> bool:
+                return x.weekday() < 5
+
+        for step in range(1, max(1, fallback_max_days) + 1):
+            cand = cursor - timedelta(days=step)
+            if not is_trading(cand):
+                continue
+            cand_iso = cand.isoformat()
+            attempt = _fetch_lhb_for_iso(cand_iso, enrich_top_n=enrich_top_n)
+            if attempt.items:
+                attempt.date = iso  # 保留请求日
+                attempt.data_as_of = cand_iso
+                logger.info(
+                    "fetch_lhb_day(%s) fallback 命中 %s (%d 条)",
+                    iso, cand_iso, len(attempt.items),
+                )
+                return attempt
+    return out
+
+
+def _fetch_lhb_for_iso(iso: str, *, enrich_top_n: int = 0) -> LHBDay:
+    """fetch + enrich 单日龙虎榜（不含 fallback；供 fetch_lhb_day 复用）."""
+    yyyymmdd = iso.replace("-", "")
+    out = LHBDay(date=iso, data_as_of=iso)
     try:
         import akshare as ak
 
@@ -234,7 +290,6 @@ def fetch_lhb_day(d: date | str | None = None, *, enrich_top_n: int = 0) -> LHBD
             return out
         items = _df_to_records(df)
         seats = load_seats()
-        # Stage 1：从『解读』/『上榜原因』fuzzy 匹配（覆盖率低，akshare 字段简略）
         for it in items:
             text = " ".join(
                 str(it.get(k) or "")
@@ -242,11 +297,9 @@ def fetch_lhb_day(d: date | str | None = None, *, enrich_top_n: int = 0) -> LHBD
             )
             seat = match_seat(text, seats)
             it["famous_seat"] = seat.to_dict() if seat else None
-            it["seat_rows"] = []  # enrichment 兜底空
+            it["seat_rows"] = []
 
-        # Stage 2（可选）：对净买额 Top N 调单股营业部明细 enrich
         if enrich_top_n > 0 and items:
-            # 按净买额绝对值降序排（高金额上榜更可能含知名席位）
             ranked = sorted(
                 enumerate(items),
                 key=lambda iv: abs(iv[1].get("龙虎榜净买额") or 0),
@@ -264,13 +317,10 @@ def fetch_lhb_day(d: date | str | None = None, *, enrich_top_n: int = 0) -> LHBD
         out.items = items
         out.famous_seat_count = sum(1 for it in items if it.get("famous_seat"))
     except Exception as exc:  # noqa: BLE001
-        # akshare 在 17:30 前查询当日时 data_json["result"] 为 None 触发
-        # TypeError: 'NoneType' object is not subscriptable —— 这是『当日
-        # 龙虎榜尚未发布』的合理状态，不应当作硬错误（前端会一直红）。
         msg = str(exc)
         if "NoneType" in msg and "subscriptable" in msg:
             logger.info("fetch_lhb_day(%s): 龙虎榜当日尚未发布", yyyymmdd)
-            return out  # error 留 None，items 留 [] —— status 显示 "ok"
+            return out
         out.error = f"{type(exc).__name__}: {msg[:200]}"
         logger.warning("fetch_lhb_day(%s) 失败: %s", yyyymmdd, exc)
     return out
