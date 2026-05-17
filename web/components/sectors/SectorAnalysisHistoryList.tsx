@@ -57,7 +57,7 @@ export function SectorAnalysisHistoryList({ activeId, onSelect }: Props) {
     mutationFn: (ids: number[]) =>
       api<{ requested: number; deleted: number }>(
         "/api/llm/chat/analyze/sectors/history/batch-delete",
-        { method: "POST", body: JSON.stringify({ ids }) },
+        { method: "POST", body: { ids } },
       ),
     onSuccess: () => {
       setSelected(new Set());
