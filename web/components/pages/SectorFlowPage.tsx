@@ -175,31 +175,6 @@ export default function SectorFlowPage() {
         </div>
       )}
 
-      {/* 全局 kind / window 切换条（rank 和 rotation 共享） */}
-      {(tab === "rank" || tab === "rotation") && (
-        <div className="flex items-center gap-3 flex-wrap">
-          <Segmented
-            label="类别"
-            value={kind}
-            options={[
-              { v: "industry", label: "行业" },
-              { v: "concept", label: "概念" },
-            ]}
-            onChange={(v) => setKind(v as SectorKind)}
-          />
-          <Segmented
-            label="窗口"
-            value={window}
-            options={[
-              { v: "today", label: "今日" },
-              { v: "5d", label: "5 日" },
-              { v: "10d", label: "10 日" },
-            ]}
-            onChange={(v) => setWindow(v as SectorWindow)}
-          />
-        </div>
-      )}
-
       <Tabs
         active={tab}
         onChange={(id) => setTab(id as TabId)}
@@ -213,7 +188,15 @@ export default function SectorFlowPage() {
       />
 
       <TabPanel active={tab === "rank"}>
-        <SectorRankTable kind={kind} window={window} top={30} />
+        <div className="flex flex-col gap-3">
+          <KindWindowBar
+            kind={kind}
+            window={window}
+            onKindChange={setKind}
+            onWindowChange={setWindow}
+          />
+          <SectorRankTable kind={kind} window={window} top={30} />
+        </div>
       </TabPanel>
 
       <TabPanel active={tab === "flow"}>
@@ -221,7 +204,15 @@ export default function SectorFlowPage() {
       </TabPanel>
 
       <TabPanel active={tab === "rotation"}>
-        <SectorRotationPanel kind={kind} window={window} />
+        <div className="flex flex-col gap-3">
+          <KindWindowBar
+            kind={kind}
+            window={window}
+            onKindChange={setKind}
+            onWindowChange={setWindow}
+          />
+          <SectorRotationPanel kind={kind} window={window} />
+        </div>
       </TabPanel>
 
       <TabPanel active={tab === "ai"}>
@@ -267,6 +258,43 @@ export default function SectorFlowPage() {
       <TabPanel active={tab === "briefing"}>
         <SectorBriefingTab initialBriefingId={initialBriefingId} />
       </TabPanel>
+    </div>
+  );
+}
+
+/** rank / rotation 共用的 [类别|窗口] 工具栏 (state 在顶层跨 tab 保留) */
+function KindWindowBar({
+  kind,
+  window: win,
+  onKindChange,
+  onWindowChange,
+}: {
+  kind: SectorKind;
+  window: SectorWindow;
+  onKindChange: (v: SectorKind) => void;
+  onWindowChange: (v: SectorWindow) => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 flex-wrap">
+      <Segmented
+        label="类别"
+        value={kind}
+        options={[
+          { v: "industry", label: "行业" },
+          { v: "concept", label: "概念" },
+        ]}
+        onChange={(v) => onKindChange(v as SectorKind)}
+      />
+      <Segmented
+        label="窗口"
+        value={win}
+        options={[
+          { v: "today", label: "今日" },
+          { v: "5d", label: "5 日" },
+          { v: "10d", label: "10 日" },
+        ]}
+        onChange={(v) => onWindowChange(v as SectorWindow)}
+      />
     </div>
   );
 }
