@@ -173,6 +173,23 @@ def delete_analysis_history(analysis_id: int) -> Envelope:
     return success({"id": analysis_id, "deleted": True})
 
 
+class BatchDeleteBody(BaseModel):
+    ids: list[int] = Field(..., min_length=1, max_length=500)
+
+
+@router.post(
+    "/chat/analyze/history/batch-delete",
+    response_model=Envelope,
+    summary="批量删除个股分析历史",
+)
+def batch_delete_analysis_history(body: BatchDeleteBody) -> Envelope:
+    ids = sorted({i for i in body.ids if i > 0})
+    if not ids:
+        raise APIError("ids 必须非空且为正整数", code=Code.INVALID_INPUT)
+    deleted = get_session_store().batch_delete_analysis(ids)
+    return success({"requested": len(ids), "deleted": deleted})
+
+
 # ---------------------------------------------------------------------- #
 # /chat/analyze/sectors · 板块主线 AI 分析（Tier 2）
 # ---------------------------------------------------------------------- #
@@ -240,6 +257,19 @@ def delete_sector_analysis_history(analysis_id: int) -> Envelope:
     if not get_session_store().delete_sector_analysis(analysis_id):
         raise APIError(f"未找到记录 id={analysis_id}", code=Code.NOT_FOUND)
     return success({"id": analysis_id, "deleted": True})
+
+
+@router.post(
+    "/chat/analyze/sectors/history/batch-delete",
+    response_model=Envelope,
+    summary="批量删除板块主线分析历史",
+)
+def batch_delete_sector_analysis_history(body: BatchDeleteBody) -> Envelope:
+    ids = sorted({i for i in body.ids if i > 0})
+    if not ids:
+        raise APIError("ids 必须非空且为正整数", code=Code.INVALID_INPUT)
+    deleted = get_session_store().batch_delete_sector_analysis(ids)
+    return success({"requested": len(ids), "deleted": deleted})
 
 
 # ---------------------------------------------------------------------- #

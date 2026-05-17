@@ -649,6 +649,18 @@ class SessionStore:
             )
             return (cur.rowcount or 0) > 0
 
+    def batch_delete_analysis(self, analysis_ids: list[int]) -> int:
+        """Delete multiple stock analysis records; return actual rowcount."""
+        if not analysis_ids:
+            return 0
+        placeholders = ",".join("?" * len(analysis_ids))
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                f"DELETE FROM stock_analysis_history WHERE id IN ({placeholders})",
+                analysis_ids,
+            )
+            return int(cur.rowcount or 0)
+
     # ------------------------------------------------------------------ #
     # 板块资金流快照
     # ------------------------------------------------------------------ #
@@ -902,6 +914,18 @@ class SessionStore:
                 (analysis_id,),
             )
             return (cur.rowcount or 0) > 0
+
+    def batch_delete_sector_analysis(self, analysis_ids: list[int]) -> int:
+        """Delete multiple sector analysis records; return actual rowcount."""
+        if not analysis_ids:
+            return 0
+        placeholders = ",".join("?" * len(analysis_ids))
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                f"DELETE FROM sector_analysis_history WHERE id IN ({placeholders})",
+                analysis_ids,
+            )
+            return int(cur.rowcount or 0)
 
     # ------------------------------------------------------------------ #
     # 板块每日简报 (sector_briefings)
