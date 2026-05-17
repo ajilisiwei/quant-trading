@@ -16,6 +16,7 @@ import { SectorRotationPanel } from "@/components/sectors/SectorRotationPanel";
 import { SectorLandscapeCard } from "@/components/sectors/SectorLandscapeCard";
 import { SectorAnalysisHistoryList } from "@/components/sectors/SectorAnalysisHistoryList";
 import { SectorBriefingTab } from "@/components/sectors/SectorBriefingTab";
+import { SectorFlowDashboard } from "@/components/sectors/SectorFlowDashboard";
 import type {
   SectorAnalysisHistoryDetail,
   SectorAnalysisHistoryItem,
@@ -24,7 +25,7 @@ import type {
   SectorWindow,
 } from "@/lib/types";
 
-type TabId = "rank" | "rotation" | "ai" | "briefing";
+type TabId = "rank" | "flow" | "rotation" | "ai" | "briefing";
 
 /**
  * 板块资金流页面 —— 看「钱在去哪 / 撤哪」并推主线判断.
@@ -51,7 +52,13 @@ export default function SectorFlowPage() {
 
   useEffect(() => {
     const t = searchParams?.get("tab");
-    if (t === "briefing" || t === "rank" || t === "rotation" || t === "ai") {
+    if (
+      t === "briefing" ||
+      t === "rank" ||
+      t === "flow" ||
+      t === "rotation" ||
+      t === "ai"
+    ) {
       setTab(t as TabId);
     }
   }, [searchParams]);
@@ -120,8 +127,15 @@ export default function SectorFlowPage() {
           </span>
         }
         meta={
-          <span>
-            行业 / 概念资金流向 · 轮动雷达 · AI 主线判断
+          <span className="flex items-center gap-2 flex-wrap">
+            <span>行业 / 概念资金流向 · 轮动雷达 · AI 主线判断</span>
+            <span className="text-ink-tertiary">·</span>
+            <a
+              href="/market?tab=brief"
+              className="mono text-[11px] text-ink-tertiary hover:text-accent underline-offset-2 hover:underline"
+            >
+              想看大盘 + 持仓决策 → 市场速览
+            </a>
           </span>
         }
         actions={
@@ -161,36 +175,12 @@ export default function SectorFlowPage() {
         </div>
       )}
 
-      {/* 全局 kind / window 切换条（rank 和 rotation 共享） */}
-      {(tab === "rank" || tab === "rotation") && (
-        <div className="flex items-center gap-3 flex-wrap">
-          <Segmented
-            label="类别"
-            value={kind}
-            options={[
-              { v: "industry", label: "行业" },
-              { v: "concept", label: "概念" },
-            ]}
-            onChange={(v) => setKind(v as SectorKind)}
-          />
-          <Segmented
-            label="窗口"
-            value={window}
-            options={[
-              { v: "today", label: "今日" },
-              { v: "5d", label: "5 日" },
-              { v: "10d", label: "10 日" },
-            ]}
-            onChange={(v) => setWindow(v as SectorWindow)}
-          />
-        </div>
-      )}
-
       <Tabs
         active={tab}
         onChange={(id) => setTab(id as TabId)}
         tabs={[
           { id: "rank", label: "排行" },
+          { id: "flow", label: "资金流" },
           { id: "rotation", label: "轮动" },
           { id: "briefing", label: "📰 日报" },
           { id: "ai", label: "AI 主线" },
@@ -198,11 +188,31 @@ export default function SectorFlowPage() {
       />
 
       <TabPanel active={tab === "rank"}>
-        <SectorRankTable kind={kind} window={window} top={30} />
+        <div className="flex flex-col gap-3">
+          <KindWindowBar
+            kind={kind}
+            window={window}
+            onKindChange={setKind}
+            onWindowChange={setWindow}
+          />
+          <SectorRankTable kind={kind} window={window} top={30} />
+        </div>
+      </TabPanel>
+
+      <TabPanel active={tab === "flow"}>
+        <SectorFlowDashboard />
       </TabPanel>
 
       <TabPanel active={tab === "rotation"}>
-        <SectorRotationPanel kind={kind} window={window} />
+        <div className="flex flex-col gap-3">
+          <KindWindowBar
+            kind={kind}
+            window={window}
+            onKindChange={setKind}
+            onWindowChange={setWindow}
+          />
+          <SectorRotationPanel kind={kind} window={window} />
+        </div>
       </TabPanel>
 
       <TabPanel active={tab === "ai"}>
@@ -248,6 +258,43 @@ export default function SectorFlowPage() {
       <TabPanel active={tab === "briefing"}>
         <SectorBriefingTab initialBriefingId={initialBriefingId} />
       </TabPanel>
+    </div>
+  );
+}
+
+/** rank / rotation 共用的 [类别|窗口] 工具栏 (state 在顶层跨 tab 保留) */
+function KindWindowBar({
+  kind,
+  window: win,
+  onKindChange,
+  onWindowChange,
+}: {
+  kind: SectorKind;
+  window: SectorWindow;
+  onKindChange: (v: SectorKind) => void;
+  onWindowChange: (v: SectorWindow) => void;
+}) {
+  return (
+    <div className="flex items-center gap-3 flex-wrap">
+      <Segmented
+        label="类别"
+        value={kind}
+        options={[
+          { v: "industry", label: "行业" },
+          { v: "concept", label: "概念" },
+        ]}
+        onChange={(v) => onKindChange(v as SectorKind)}
+      />
+      <Segmented
+        label="窗口"
+        value={win}
+        options={[
+          { v: "today", label: "今日" },
+          { v: "5d", label: "5 日" },
+          { v: "10d", label: "10 日" },
+        ]}
+        onChange={(v) => onWindowChange(v as SectorWindow)}
+      />
     </div>
   );
 }

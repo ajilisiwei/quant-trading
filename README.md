@@ -60,6 +60,24 @@ export QT_FEISHU_WEBHOOK="https://open.feishu.cn/open-apis/bot/v2/hook/xxxxxxxx"
 非敏感参数（watchlist、回测初始资金、手续费等）在 `config/config.yaml` 中调整。
 **敏感信息（webhook、token）一律走环境变量，不要写进 yaml。**
 
+### 2.1 首次部署：扩 watchlist + 拉满日线（约 30 分钟）
+
+新仓库初始 watchlist 仅 7 只、`data/daily/` 仅 ~20 只 parquet，所有统计 /
+回测 / AI 决策都缺乏样本。提供两个幂等脚本一次性补齐：
+
+```bash
+# 1) 把 data/recommended_watchlist.yaml 里推荐的 105 只核心标的入库
+#    （HS300 龙头 70 + 创业板 20 + 科创板 15；幂等，重复跑只刷新 name/sector）
+.venv/bin/python -m scripts._seed_watchlist
+
+# 2) 批量拉 HS300 + 创业板指 + 科创 50 + 中证 500 前 500 只的 2 年日线
+#    （串行 + 限速 0.3s/股，约 30 分钟；失败 code 写 data/daily/_fetch_failed.log）
+.venv/bin/python -m scripts._bulk_fetch_daily --limit 500
+```
+
+跑完后 watchlist ≥ 100 条，`data/daily/` ≥ 500 只 parquet，可正常使用回测
+/ 信号扫描 / AI 推理。后续 cron 用 `scripts.refresh_daily_data` 增量维护即可。
+
 ### 3. 运行示例
 
 ```bash

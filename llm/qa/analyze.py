@@ -27,6 +27,11 @@ from pydantic import BaseModel, Field, ValidationError
 
 from llm.provider.base import LLMProvider, Message, ProviderError
 from llm.provider.factory import get_provider
+from llm.qa.analyze_backtest import (
+    HistoricalEvidence,
+    build_fingerprint_from_code,
+    compute_evidence,
+)
 from llm.tools.handlers import get_kline, get_stock_news, score_stock
 
 logger = logging.getLogger(__name__)
@@ -78,6 +83,9 @@ class StockAnalysis(BaseModel):
     # 技术 / 筹码 / 资金
     technical_summary: str = Field(..., min_length=20, max_length=600)
     chips_health: str = Field("", max_length=300)
+
+    # 历史同场景命中率（M3 核心差异化）— None 表示样本不足或数据缺失
+    historical_evidence: HistoricalEvidence | None = None
 
     # 元信息
     provider: str = ""
@@ -169,6 +177,7 @@ class _PrefetchedContext:
     kline: dict[str, Any]
     score: dict[str, Any]
     news: dict[str, Any]
+    fingerprint: dict[str, float] | None = None
 
 
 def _prefetch(code: str) -> _PrefetchedContext:
@@ -204,9 +213,18 @@ def _prefetch(code: str) -> _PrefetchedContext:
     as_of = score.get("last_date") or ""
     if not as_of:
         raise ValueError("score_stock 未返回有效 last_date，无法生成分析")
+
+    # 计算当下 fingerprint（用于后续历史同场景匹配）。失败兜底 None。
+    try:
+        fingerprint = build_fingerprint_from_code(code)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("build_fingerprint_from_code(%s) 失败: %s", code, exc)
+        fingerprint = None
+
     return _PrefetchedContext(
         name=name, last_close=last_close, as_of=as_of,
         kline=kline, score=score, news=news,
+        fingerprint=fingerprint,
     )
 
 
@@ -283,6 +301,19 @@ def analyze_stock(
         analysis.tokens_in = resp.tokens_in
         analysis.tokens_out = resp.tokens_out
         analysis.cost_yuan = resp.cost_yuan
+
+        # M3：基于 LLM 给出的 operation + 当前 fingerprint 算历史命中率。
+        # 失败 / 样本不足 / 持有观望 → None，不影响主流程。
+        if ctx.fingerprint is not None:
+            try:
+                evidence = compute_evidence(
+                    code, analysis.operation, ctx.fingerprint,
+                )
+                if evidence is not None:
+                    analysis.historical_evidence = evidence
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("compute_evidence(%s) 失败: %s", code, exc)
+
         return analysis
 
     raise ValueError(
@@ -290,4 +321,9 @@ def analyze_stock(
     )
 
 
-__all__ = ["analyze_stock", "StockAnalysis", "SniperPoints"]
+__all__ = [
+    "analyze_stock",
+    "StockAnalysis",
+    "SniperPoints",
+    "HistoricalEvidence",
+]

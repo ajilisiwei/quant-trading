@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
@@ -30,7 +30,8 @@ import { useConfirm } from "@/components/ui/ConfirmProvider";
  * - ``Frame`` 包裹 + ``Pagination`` 贴底
  * - 列表区域 ``overflow-y-auto`` + ``max-h-[calc(100vh-...)]`` 自适应
  * - 当前选中项左侧 2px accent 竖条 + accent 极浅底色
- * - hover 显示删除按钮
+ * - hover 显示单条删除按钮
+ * - 顶部工具栏支持「全选当前页 + 批量删除」
  */
 interface Props {
   activeId: number | null;
@@ -44,6 +45,7 @@ export function AnalysisHistoryList({ activeId, onSelect }: Props) {
   const confirm = useConfirm();
   const [page, setPage] = useState(0);
   const [size, setSize] = useState<PageSize>(20);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
 
   const q = useQuery({
     queryKey: ["llm", "analyze-history", page, size],
@@ -62,9 +64,60 @@ export function AnalysisHistoryList({ activeId, onSelect }: Props) {
     },
   });
 
+  const batchDel = useMutation({
+    mutationFn: (ids: number[]) =>
+      api<{ requested: number; deleted: number }>(
+        "/api/llm/chat/analyze/history/batch-delete",
+        { method: "POST", body: { ids } },
+      ),
+    onSuccess: () => {
+      setSelected(new Set());
+      qc.invalidateQueries({ queryKey: ["llm", "analyze-history"] });
+    },
+  });
+
   const items = q.data?.items ?? [];
   const total = q.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / size));
+
+  const pageIds = useMemo(() => items.map((i) => i.id), [items]);
+  const allOnPageSelected =
+    pageIds.length > 0 && pageIds.every((id) => selected.has(id));
+  const someOnPageSelected =
+    !allOnPageSelected && pageIds.some((id) => selected.has(id));
+
+  function toggleOne(id: number) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function toggleAllOnPage() {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allOnPageSelected) {
+        pageIds.forEach((id) => next.delete(id));
+      } else {
+        pageIds.forEach((id) => next.add(id));
+      }
+      return next;
+    });
+  }
+
+  async function handleBatchDelete() {
+    const ids = Array.from(selected);
+    if (ids.length === 0) return;
+    const ok = await confirm({
+      title: "批量删除分析记录",
+      description: `选中的 ${ids.length} 条分析记录将被永久删除，无法恢复。`,
+      confirmLabel: "全部删除",
+      tone: "danger",
+    });
+    if (ok) batchDel.mutate(ids);
+  }
 
   return (
     <Frame title="历史分析" meta={total ? `${total} 条` : undefined}>
@@ -77,7 +130,40 @@ export function AnalysisHistoryList({ activeId, onSelect }: Props) {
             description="先在右侧搜索一只股票，分析结果会自动落库"
           />
         )}
-        <ul className="flex-1 space-y-px overflow-y-auto max-h-[calc(100vh-340px)] min-h-[300px]">
+        {items.length > 0 && (
+          <div className="flex items-center justify-between gap-2 px-1.5 py-1 border-b border-line-subtle">
+            <label className="flex items-center gap-1.5 text-[11px] text-ink-secondary cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={allOnPageSelected}
+                ref={(el) => {
+                  if (el) el.indeterminate = someOnPageSelected;
+                }}
+                onChange={toggleAllOnPage}
+                className="w-3 h-3 accent-accent cursor-pointer"
+              />
+              <span>
+                {selected.size > 0
+                  ? `已选 ${selected.size}`
+                  : "全选本页"}
+              </span>
+            </label>
+            <button
+              type="button"
+              disabled={selected.size === 0 || batchDel.isPending}
+              onClick={handleBatchDelete}
+              className={cn(
+                "mono text-[10.5px] px-2 py-0.5 border tracking-wider",
+                selected.size === 0
+                  ? "border-line-subtle text-ink-muted cursor-not-allowed"
+                  : "border-down/40 text-down hover:bg-down/10 cursor-pointer",
+              )}
+            >
+              批量删除
+            </button>
+          </div>
+        )}
+        <ul className="flex-1 space-y-px overflow-y-auto max-h-[calc(100vh-380px)] min-h-[260px]">
           {items.map((item) => (
             <li
               key={item.id}
@@ -89,7 +175,19 @@ export function AnalysisHistoryList({ activeId, onSelect }: Props) {
               )}
               onClick={() => onSelect(item)}
             >
-              <div className="flex-1 min-w-0 px-2.5 py-1.5">
+              <label
+                className="flex items-center px-2 cursor-pointer"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <input
+                  type="checkbox"
+                  checked={selected.has(item.id)}
+                  onChange={() => toggleOne(item.id)}
+                  className="w-3 h-3 accent-accent cursor-pointer"
+                  aria-label={`选择 ${item.code}`}
+                />
+              </label>
+              <div className="flex-1 min-w-0 px-1 py-1.5">
                 <div className="flex items-center gap-1.5 mb-0.5">
                   <span className="mono text-[11.5px] text-ink-primary tabular-nums">
                     {item.code}
