@@ -189,10 +189,13 @@ function AccountListRow({
   onSelect: () => void;
 }) {
   // 行内拉摘要（轻量），用 detail endpoint 但只读 snapshot
+  // refetchInterval 60s 保证持仓现价 / 净值 / 盈亏随后端 daily / intraday 价格刷新
   const detail = useQuery({
     queryKey: ["accounts", "detail", spec.id],
     queryFn: () => api<AccountDetail>(`/api/accounts/${spec.id}`),
     staleTime: 30_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
   });
   const snap = detail.data?.snapshot;
   const pnlPct = snap?.daily_pnl_pct ?? 0;
@@ -251,12 +254,16 @@ function AccountListRow({
 // 中间详情面板
 // ─────────────────────────────────────────────────────────── //
 function AccountDetailPanel({ id }: { id: number }) {
+  // 主面板：持仓现价 / 净值 / 盈亏 — 用户最关注的实时数据，30s 自动刷新
   const detail = useQuery({
     queryKey: ["accounts", "detail", id],
     queryFn: () => api<AccountDetail>(`/api/accounts/${id}`),
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
   });
 
   // 净值曲线：每账户独立读历史快照，按 date 升序
+  // 5min 刷新即可（曲线只在 EOD 快照 cron 落库后才有新点）
   const snapshotsQ = useQuery({
     queryKey: ["accounts", "snapshots", id],
     queryFn: () =>
@@ -264,6 +271,8 @@ function AccountDetailPanel({ id }: { id: number }) {
         `/api/accounts/${id}/snapshots?limit=365`,
       ),
     staleTime: 30_000,
+    refetchInterval: 5 * 60_000,
+    refetchIntervalInBackground: false,
   });
 
   if (detail.isLoading) {
