@@ -263,15 +263,17 @@ function AccountDetailPanel({ id }: { id: number }) {
   });
 
   // 净值曲线：每账户独立读历史快照，按 date 升序
-  // 5min 刷新即可（曲线只在 EOD 快照 cron 落库后才有新点）
+  // include_live=true 让后端在尾巴追加今日实时净值点（live=true 标识），
+  // 否则 EOD cron 没跑前曲线会缺当天数据.
+  // 刷新 60s（实时点跟主面板 detail 同步）
   const snapshotsQ = useQuery({
     queryKey: ["accounts", "snapshots", id],
     queryFn: () =>
       api<{ items: SnapshotItem[]; total: number }>(
-        `/api/accounts/${id}/snapshots?limit=365`,
+        `/api/accounts/${id}/snapshots?limit=365&include_live=true`,
       ),
     staleTime: 30_000,
-    refetchInterval: 5 * 60_000,
+    refetchInterval: 60_000,
     refetchIntervalInBackground: false,
   });
 

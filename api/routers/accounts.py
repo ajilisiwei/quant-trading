@@ -180,27 +180,45 @@ def _manager() -> AccountManager:
     return get_default_manager()
 
 
-def _compute_metrics(broker) -> dict[str, float]:
-    """从 daily_snapshots 推算累计收益与最大回撤.
+def _compute_metrics(
+    broker, *, live_value: float | None = None
+) -> dict[str, float]:
+    """从 daily_snapshots + 实时净值推算累计收益与最大回撤.
 
-    目前 EOD pipeline 尚未跑，可能没有快照；返回 0.0 占位。
+    Args:
+        live_value: 当前实时净值（来自 detail endpoint），作为最后一个点
+            参与计算。**这一步避免「snapshots 滞后于 realtime」导致累计收益
+            跟当日盈亏方向相反**（用户痛点：当日 +10% 但累计仍显示 -1.59%）.
+
+    优先级:
+        - 有 live_value 且 > 0 → 用它做 final_value 算总回报，也加入 dd 计算
+        - 否则退回最新 snapshot
+        - 都没有且 initial<=0 → 返回 0.0
     """
     snapshots = broker.list_snapshots(limit=365)
     initial = broker.get_initial_cash()
-    if initial <= 0 or not snapshots:
-        return {"total_return_pct": 0.0, "max_drawdown_pct": 0.0}
-
-    # 列表按日期降序 → 转升序方便计算
     asc = list(reversed(snapshots))
-    final_value = asc[-1].portfolio_value
-    total_return_pct = (final_value - initial) / initial * 100.0
+
+    use_live = live_value is not None and live_value > 0
+    if use_live:
+        final_value = float(live_value)
+        values: list[float] = [s.portfolio_value for s in asc] + [final_value]
+    else:
+        if not asc:
+            return {"total_return_pct": 0.0, "max_drawdown_pct": 0.0}
+        final_value = asc[-1].portfolio_value
+        values = [s.portfolio_value for s in asc]
+
+    total_return_pct = (
+        (final_value - initial) / initial * 100.0 if initial > 0 else 0.0
+    )
 
     peak = -float("inf")
     max_dd = 0.0
-    for s in asc:
-        peak = max(peak, s.portfolio_value)
+    for v in values:
+        peak = max(peak, v)
         if peak > 0:
-            dd = (s.portfolio_value - peak) / peak * 100.0
+            dd = (v - peak) / peak * 100.0
             max_dd = min(max_dd, dd)
     return {
         "total_return_pct": round(total_return_pct, 4),
@@ -292,7 +310,7 @@ def get_account_detail(account_id: int) -> Envelope:
                 "positions_count": len(positions),
             },
             "positions": positions,
-            "metrics": _compute_metrics(broker),
+            "metrics": _compute_metrics(broker, live_value=portfolio_value),
         }
     )
 
@@ -312,6 +330,13 @@ def get_account_snapshots(
         description="过滤 date >= since（YYYY-MM-DD）",
     ),
     limit: int = Query(365, ge=1, le=3650, description="最多返回多少条"),
+    include_live: bool = Query(
+        False,
+        description=(
+            "尾巴追加今日 live 实时净值点（item.live=true 标识）。"
+            "EOD cron 没跑前曲线会缺当天数据；前端画图建议开启。"
+        ),
+    ),
 ) -> Envelope:
     """读 ``broker.list_snapshots(limit=...)`` 并按 date 升序返回.
 
@@ -331,15 +356,51 @@ def get_account_snapshots(
     if since:
         asc = [s for s in asc if s.date >= since]
 
-    items = [
+    items: list[dict[str, Any]] = [
         {
             "date": s.date,
             "portfolio_value": s.portfolio_value,
             "cash": s.cash,
             "positions_value": s.positions_value,
+            "live": False,
         }
         for s in asc
     ]
+
+    # 尾巴追加「今日 live 点」—— EOD cron 没跑前曲线会缺当天数据，
+    # 用实时价补一个虚拟点，标 live=True 让前端可视化区分.
+    if include_live:
+        from utils.clock import today as clock_today
+
+        today_str = clock_today().isoformat()
+        if not items or items[-1]["date"] < today_str:
+            try:
+                holding_codes = [
+                    p.code for p in broker.get_positions({}).values()
+                ]
+                prices, _src = (
+                    _latest_prices(holding_codes)
+                    if holding_codes
+                    else ({}, {})
+                )
+                live_value = broker.get_portfolio_value(prices)
+                live_cash = broker.get_cash()
+                items.append(
+                    {
+                        "date": today_str,
+                        "portfolio_value": live_value,
+                        "cash": live_cash,
+                        "positions_value": live_value - live_cash,
+                        "live": True,
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "snapshots live tail 追加失败 account_id=%s: %s",
+                    account_id,
+                    exc,
+                )
+
     return success({"items": items, "total": len(items)})
 
 
