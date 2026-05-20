@@ -433,6 +433,59 @@ _REALTIME_CACHE: dict[str, tuple[float | None, float]] = {}
 _REALTIME_TTL_SEC: float = 30.0
 
 
+def _fetch_realtime_hq_sina(code: str) -> float | None:
+    """主源：sina ``hq.sinajs.cn/list=`` —— 简单稳定，盘中实时 / 盘后定格.
+
+    返回行格式 (字段 ; 分隔)::
+
+        var hq_str_sh600506="名称,今开,昨收,当前价,最高,最低,...
+
+    取 index=3 当前价。NaN / 0 / 空 → None.
+    """
+    try:
+        import httpx
+        symbol = _sina_symbol(code)
+        url = f"https://hq.sinajs.cn/list={symbol}"
+        r = httpx.get(
+            url,
+            headers={"Referer": "https://finance.sina.com.cn"},
+            timeout=3,
+        )
+        if r.status_code != 200:
+            return None
+        text = r.text
+        eq = text.find('="')
+        if eq < 0:
+            return None
+        body = text[eq + 2 :].rstrip(';\n').rstrip('"')
+        fields = body.split(",")
+        if len(fields) < 4:
+            return None
+        raw = float(fields[3])
+        if math.isfinite(raw) and raw > 0:
+            return raw
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("fetch_realtime_hq_sina(%s) 失败: %s", code, exc)
+        return None
+
+
+def _fetch_realtime_akshare(code: str) -> float | None:
+    """Fallback：akshare ``stock_zh_a_minute``，部分股票主源失败时备用."""
+    try:
+        symbol = _sina_symbol(code)
+        df = ak.stock_zh_a_minute(symbol=symbol, period="1", adjust="qfq")
+        if df is None or df.empty or "close" not in df.columns:
+            return None
+        raw = float(df["close"].iloc[-1])
+        if math.isfinite(raw) and raw > 0:
+            return raw
+        return None
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("fetch_realtime_akshare(%s) 失败: %s", code, exc)
+        return None
+
+
 def fetch_realtime_close(code: str) -> float | None:
     """返回 ``code`` 当前最新成交价（盘中实时 / 盘后定格收盘）；失败返回 ``None``.
 
@@ -441,8 +494,8 @@ def fetch_realtime_close(code: str) -> float | None:
 
     Note:
         - 30s 内存缓存
-        - **新浪源**（``stock_zh_a_minute period=1``），可绕过东财 push2
-          代理失败问题
+        - **主源**: sina ``hq.sinajs.cn``（最稳）
+        - **Fallback**: akshare ``stock_zh_a_minute``（某些股票主源失败兜底）
         - 永不抛异常
     """
     if not isinstance(code, str) or not code.isdigit() or len(code) != 6:
@@ -452,23 +505,11 @@ def fetch_realtime_close(code: str) -> float | None:
     if hit is not None and (now - hit[1]) < _REALTIME_TTL_SEC:
         return hit[0]
 
-    price: float | None = None
-    try:
-        symbol = _sina_symbol(code)  # e.g. "sh600506"
-        df = ak.stock_zh_a_minute(symbol=symbol, period="1", adjust="qfq")
-        if df is not None and not df.empty and "close" in df.columns:
-            raw = float(df["close"].iloc[-1])
-            # 过滤 NaN / inf / 0 / 负数 —— 上游偶发会塞 NaN，
-            # 不过滤就会被缓存 30s 导致整页持仓估值错乱
-            if math.isfinite(raw) and raw > 0:
-                price = raw
-            else:
-                logger.debug(
-                    "fetch_realtime_close(%s) 丢弃非法价 %r", code, raw,
-                )
-    except Exception as exc:  # noqa: BLE001
-        logger.debug("fetch_realtime_close(%s) 失败: %s", code, exc)
-        price = None
+    price = _fetch_realtime_hq_sina(code)
+    if price is None:
+        price = _fetch_realtime_akshare(code)
+        if price is None:
+            logger.debug("fetch_realtime_close(%s) 两路全失败", code)
 
     _REALTIME_CACHE[code] = (price, now)
     return price
