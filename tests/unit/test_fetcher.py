@@ -336,10 +336,10 @@ class TestFetchRealtimeCloseFiltersInvalid:
         [float("nan"), 0.0, -1.5, float("inf"), float("-inf")],
     )
     def test_fetch_realtime_close_filters_nan(self, raw_close: float) -> None:
+        # 主源返回 None 强制走 akshare fallback；fallback 拿到坏价应被过滤
         df = pd.DataFrame({"close": [10.0, 11.0, raw_close]})
-        with patch.object(
-            fetcher.ak, "stock_zh_a_minute", return_value=df
-        ):
+        with patch.object(fetcher, "_fetch_realtime_hq_sina", return_value=None), \
+             patch.object(fetcher.ak, "stock_zh_a_minute", return_value=df):
             assert fetcher.fetch_realtime_close("600519") is None
         # 确认坏价被缓存为 None，而不是被强转后的 nan
         cached = fetcher._REALTIME_CACHE.get("600519")
@@ -347,8 +347,17 @@ class TestFetchRealtimeCloseFiltersInvalid:
         assert cached[0] is None
 
     def test_fetch_realtime_close_returns_valid_price(self) -> None:
+        # 验 fallback 路径返回合法价
         df = pd.DataFrame({"close": [10.0, 11.0, 12.34]})
-        with patch.object(
-            fetcher.ak, "stock_zh_a_minute", return_value=df
-        ):
+        with patch.object(fetcher, "_fetch_realtime_hq_sina", return_value=None), \
+             patch.object(fetcher.ak, "stock_zh_a_minute", return_value=df):
             assert fetcher.fetch_realtime_close("600519") == pytest.approx(12.34)
+
+    def test_fetch_realtime_close_uses_hq_sinajs_primary(self) -> None:
+        """主源 hq.sinajs.cn 命中时不调用 akshare fallback."""
+        with patch.object(fetcher, "_fetch_realtime_hq_sina", return_value=20.21), \
+             patch.object(
+                 fetcher.ak, "stock_zh_a_minute",
+                 side_effect=AssertionError("不该调 akshare"),
+             ):
+            assert fetcher.fetch_realtime_close("600506") == pytest.approx(20.21)
