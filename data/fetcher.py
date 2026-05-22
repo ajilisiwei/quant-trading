@@ -433,14 +433,14 @@ _REALTIME_CACHE: dict[str, tuple[float | None, float]] = {}
 _REALTIME_TTL_SEC: float = 30.0
 
 
-def _fetch_realtime_hq_sina(code: str) -> float | None:
-    """主源：sina ``hq.sinajs.cn/list=`` —— 简单稳定，盘中实时 / 盘后定格.
+def _fetch_realtime_hq_sina_full(code: str) -> dict[str, float] | None:
+    """主源完整 quote：返回 ``{"current": ..., "prev_close": ..., "open": ...}``.
 
-    返回行格式 (字段 ; 分隔)::
+    hq_str 字段 (sina 标准, 0-indexed)::
 
-        var hq_str_sh600506="名称,今开,昨收,当前价,最高,最低,...
+        0=名称, 1=今开, 2=昨收, 3=当前价, 4=最高, 5=最低, ...
 
-    取 index=3 当前价。NaN / 0 / 空 → None.
+    全部字段必须 finite + > 0 才返回；任何字段坏 → None.
     """
     try:
         import httpx
@@ -461,13 +461,50 @@ def _fetch_realtime_hq_sina(code: str) -> float | None:
         fields = body.split(",")
         if len(fields) < 4:
             return None
-        raw = float(fields[3])
-        if math.isfinite(raw) and raw > 0:
-            return raw
-        return None
+        try:
+            current = float(fields[3])
+            prev_close = float(fields[2])
+            open_px = float(fields[1])
+        except ValueError:
+            return None
+        if not (math.isfinite(current) and current > 0):
+            return None
+        if not (math.isfinite(prev_close) and prev_close > 0):
+            return None
+        return {
+            "current": current,
+            "prev_close": prev_close,
+            "open": open_px if math.isfinite(open_px) and open_px > 0 else current,
+        }
     except Exception as exc:  # noqa: BLE001
-        logger.debug("fetch_realtime_hq_sina(%s) 失败: %s", code, exc)
+        logger.debug("fetch_realtime_hq_sina_full(%s) 失败: %s", code, exc)
         return None
+
+
+def _fetch_realtime_hq_sina(code: str) -> float | None:
+    """主源：sina ``hq.sinajs.cn/list=`` —— 仅返回当前价；详 :func:`_fetch_realtime_hq_sina_full`."""
+    quote = _fetch_realtime_hq_sina_full(code)
+    return quote["current"] if quote else None
+
+
+def fetch_realtime_quote(code: str) -> dict[str, float] | None:
+    """返回 ``{current, prev_close, open}``；30s 缓存；失败返回 None.
+
+    供「当日盈亏」按持仓 (current - prev_close) × qty 精确计算用，
+    不再依赖滞后的 daily snapshot.
+    """
+    if not isinstance(code, str) or not code.isdigit() or len(code) != 6:
+        return None
+    now = time.time()
+    hit = _QUOTE_CACHE.get(code)
+    if hit is not None and (now - hit[1]) < _REALTIME_TTL_SEC:
+        return hit[0]
+    quote = _fetch_realtime_hq_sina_full(code)
+    _QUOTE_CACHE[code] = (quote, now)
+    return quote
+
+
+_QUOTE_CACHE: dict[str, tuple[dict[str, float] | None, float]] = {}
 
 
 def _fetch_realtime_akshare(code: str) -> float | None:
@@ -518,3 +555,4 @@ def fetch_realtime_close(code: str) -> float | None:
 def reset_realtime_cache() -> None:
     """测试 fixture 用 — 清空 realtime 缓存."""
     _REALTIME_CACHE.clear()
+    _QUOTE_CACHE.clear()

@@ -180,6 +180,59 @@ def _manager() -> AccountManager:
     return get_default_manager()
 
 
+def _compute_daily_pnl_pct(
+    *,
+    broker,
+    holding_codes: list[str],
+    prices: dict[str, float],
+    cash: float,
+) -> float:
+    """当日盈亏比例 —— 按持仓逐只用 sina 实时 quote 的 prev_close 精算.
+
+    公式::
+
+        daily_change = Σ (current - prev_close) × qty  （所有命中 quote 的持仓）
+        baseline     = cash + Σ (prev_close × qty)     （昨日收盘净值）
+        pct          = daily_change / baseline × 100
+
+    - 一只持仓拿不到 quote → 单只跳过（不计入 change 也不计入 baseline 持仓段）
+    - 全部持仓都拿不到 quote → fallback 到 broker.get_daily_pnl_pct
+    - 无持仓 → 0.0
+    """
+    if not holding_codes:
+        return 0.0
+
+    from data.fetcher import fetch_realtime_quote
+
+    positions_map = broker.get_positions({})
+    quotes_hit = 0
+    change_total = 0.0
+    baseline_pos_total = 0.0
+    for code in holding_codes:
+        pos = positions_map.get(code)
+        if pos is None or pos.qty <= 0:
+            continue
+        quote = fetch_realtime_quote(code)
+        if quote is None:
+            continue
+        prev_close = quote["prev_close"]
+        # 当前价：优先用 prices 字典里已有的（来自 _latest_prices 主流程），
+        # 命中 quote 的当然也可以用 quote["current"]，两者通常一致.
+        current = prices.get(code) or quote["current"]
+        change_total += (current - prev_close) * pos.qty
+        baseline_pos_total += prev_close * pos.qty
+        quotes_hit += 1
+
+    if quotes_hit == 0:
+        # 全部拿不到 quote → 回退老路径
+        return broker.get_daily_pnl_pct(prices)
+
+    baseline = cash + baseline_pos_total
+    if baseline <= 0:
+        return 0.0
+    return round(change_total / baseline * 100.0, 4)
+
+
 def _compute_metrics(
     broker, *, live_value: float | None = None
 ) -> dict[str, float]:
@@ -276,7 +329,13 @@ def get_account_detail(account_id: int) -> Envelope:
     holding_codes = [p.code for p in broker.get_positions({}).values()]
     prices, price_src = _latest_prices(holding_codes)
     portfolio_value = broker.get_portfolio_value(prices)
-    daily_pnl_pct = broker.get_daily_pnl_pct(prices)
+
+    # 当日盈亏：用 sina 实时 quote 的 prev_close (准确昨收) 算每只持仓的
+    # 当日变动，避开 daily_snapshots 滞后导致方向反转的 bug.
+    # Fallback：拿不到 quote 时回退老路径 broker.get_daily_pnl_pct(prices).
+    daily_pnl_pct = _compute_daily_pnl_pct(
+        broker=broker, holding_codes=holding_codes, prices=prices, cash=cash,
+    )
     positions_map = broker.get_positions(prices)
 
     positions = [
